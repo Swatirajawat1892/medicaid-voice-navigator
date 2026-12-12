@@ -2,9 +2,9 @@
 
 Remaining development window is Saturday evening + Sunday + Monday (14 Dec). Timeboxes are prioritization guides, not guarantees. If behind, cut PDF and extra UI first. Maintain basic working vertical slice.
 
-## TASK-001 — Bootstrap (P0, 45–60 min)
-- [ ] Fresh Next.js TypeScript repo, one package manifest; install verified compatible pinned Mastra packages, CLI and Zod. Local Mastra server and Studio, Next app, sample tool, env validation, gitignore, safe synthetic mode.
-- [ ] Next 3000 and Studio 4111 work; sample typed tool tested; no unresolved peer errors; typecheck and unit test pass. Document commands and package versions. Do not implement voice yet. Commit for review.
+## TASK-001 — Bootstrap (P0, 45–60 min) — DONE 2026-12-12, awaiting review
+- [x] Fresh Next.js TypeScript repo, one package manifest; install verified compatible pinned Mastra packages, CLI and Zod. Local Mastra server and Studio, Next app, sample tool, env validation, gitignore, safe synthetic mode.
+- [x] Next 3000 and Studio 4111 work; sample typed tool tested; no unresolved peer errors; typecheck and unit test pass. Document commands and package versions. Do not implement voice yet. Commit for review.
 
 ## TASK-002 — Voice + tool vertical slice (P0, 2–3h)
 - [ ] Direct WebRTC, server-side control socket and one typed `propose_answers` tool, with a minimal session-scoped state adapter and UI update. Include one confirmation tool before treating any field as confirmed. Record first-audio and interruption metrics; handle disconnect/stop.

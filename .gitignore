@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+
+# build output
+.next/
+.mastra/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# env and secrets: never commit
+.env
+.env.*
+!.env.example
+
+# local data: never commit real transcripts, recordings or patient records
+*.db
+*.db-journal
+*.sqlite
+data/local/
+recordings/
+transcripts/
+
+# logs and OS noise
+*.log
+.DS_Store
+Thumbs.db
