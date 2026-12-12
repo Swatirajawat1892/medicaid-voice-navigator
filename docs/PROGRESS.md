@@ -63,10 +63,27 @@ Not installed yet (versions checked, not needed until later tasks): `@mastra/pg`
 
 **Not done / out of scope**
 - No voice, agent, model call, DB, EMR adapter or harness (TASK-002 to TASK-004).
-- No ESLint configured (Next 16 removed `next lint`). Lint was not run; add it if the reviewer wants it.
 - `mastra build` was not run (only `mastra dev`).
 - No Mastra agent is registered, so Studio shows the tool but no agent. An agent requires a model key and is planned with TASK-002/TASK-004.
 
 **Blockers for TASK-002:** an `OPENAI_API_KEY` with Realtime access in a local `.env` (not committed), and owner approval to send synthetic-only audio and text to OpenAI.
 
 **Review status:** awaiting ChatGPT/owner review.
+
+### 2026-12-12 — TASK-001 follow-up: ESLint (owner request before review)
+
+**Commit:** on `main`, after `be709b3`. SHA reported in the review handoff.
+
+- Added `eslint` 9.39.5 and `eslint-config-next` 16.5.1 (devDependencies, exact pins). Flat config in `eslint.config.mjs` follows Next's bundled docs (`node_modules/next/dist/docs/app/api-reference/config/eslint.md`): `core-web-vitals` plus `typescript`, Next's default ignores, and `.mastra/**`.
+- Script: `npm run lint` runs `eslint . --max-warnings 0`, so warnings fail the run.
+- ESLint 9 rather than latest 10.17.0: `eslint-plugin-import` (bundled by `eslint-config-next`) declares peer `eslint ... || ^9`, so 10 would leave an unresolved peer. `eslint-config-next` 16.5.1 also requires `typescript >=4.8.4 <6.1.0`, which independently confirms the TypeScript 5.9.3 pin.
+
+| Command | Result |
+|---|---|
+| `npm install -D eslint@9.39.5 eslint-config-next@16.5.1` | installed; `npm ls` shows no UNMET/invalid peers; audit unchanged (same 8 dev-only findings, `--omit=dev`: 0) |
+| `npm run lint` | exit 0; 13 files linted, 0 errors, 0 warnings |
+| `eslint --print-config src/app/page.tsx` | 113 rules active |
+| Probe through stdin (no file written) with `any`, an unused var and `<img>` | 1 error and 2 warnings reported, exit 1: rules are live |
+| `npm run typecheck` | exit 0 |
+| `npm test` | 2 files, 12/12 passed |
+| `npm run build:web` | passed |

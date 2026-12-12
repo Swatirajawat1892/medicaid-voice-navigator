@@ -16,6 +16,7 @@ Both bind to localhost only.
 ## Checks
 
 ```bash
+npm run lint
 npm run typecheck
 npm test
 npm run build:web

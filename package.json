@@ -14,7 +14,8 @@
     "start:web": "next start --port 3000 --hostname localhost",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "lint": "eslint . --max-warnings 0"
   },
   "dependencies": {
     "@mastra/core": "1.89.0",
@@ -27,6 +28,8 @@
     "@types/node": "24.19.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "eslint": "9.39.5",
+    "eslint-config-next": "16.5.1",
     "mastra": "1.43.0",
     "typescript": "5.9.3",
     "vitest": "5.1.2"
