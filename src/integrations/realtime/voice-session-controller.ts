@@ -1,5 +1,7 @@
 import type { Executor } from "../../core/harness/executor";
+import type { ConfirmationEvidence, UtteranceTurn } from "../../core/harness/confirmation-evidence";
 import { applyPresentation } from "../../core/harness/presentation";
+import { assessTranscript, type TranscriptQuality } from "../../core/transcript/quality";
 import { transcriptMentionsValue } from "../../core/harness/readback";
 import { ERROR_MESSAGES } from "../../core/harness/errors";
 import { VoiceTurnTracker, type ResponseRecord } from "../../core/harness/voice-turn-tracker";
@@ -32,6 +34,14 @@ type ServerEvent = { type: string; [k: string]: unknown };
 type FunctionCallItem = { type: "function_call"; name: string; arguments: string; call_id?: string; status?: string };
 
 const MAX_TIMELINE = 300;
+const MAX_USER_TURNS = 20;
+
+/** In-memory only, bounded; never logged, persisted or sent to the browser. */
+interface UserTranscript {
+  status: "pending" | "completed" | "failed";
+  transcript: string | null;
+  quality: TranscriptQuality | null;
+}
 
 /**
  * Consumes Realtime server events (from the sideband) in order. Executes only
@@ -43,7 +53,13 @@ export class VoiceSessionController {
   readonly timeline: TimelineEntry[] = [];
   private seq = 0;
   private queue: Promise<void> = Promise.resolve();
+  /** Tool calls run on their own sequential queue so that a confirmation can
+   *  wait for the user's transcript (which arrives as a later event). */
+  private toolQueue: Promise<void> = Promise.resolve();
   private lastSpeechStoppedAt: number | null = null;
+  private readonly turnItems = new Map<number, string>(); // userTurnSeq -> user item_id
+  private readonly transcripts = new Map<string, UserTranscript>();
+  private readonly transcriptWaiters = new Map<string, Array<() => void>>();
 
   constructor(
     private readonly deps: {
@@ -52,8 +68,19 @@ export class VoiceSessionController {
       execute: Executor;
       send: (event: Record<string, unknown>) => void;
       clock: () => number; // ms since session creation
+      /** Max wait for the user's transcript before judging confirmation evidence. */
+      transcriptWaitMs?: number;
     },
   ) {}
+
+  /** Resolves when all queued events and tool calls have been processed. */
+  async idle(): Promise<void> {
+    let before: [Promise<void>, Promise<void>];
+    do {
+      before = [this.queue, this.toolQueue];
+      await Promise.all(before);
+    } while (before[0] !== this.queue || before[1] !== this.toolQueue);
+  }
 
   /** Enqueue an event; processing is strictly sequential. */
   handle(event: ServerEvent): Promise<void> {
@@ -85,7 +112,32 @@ export class VoiceSessionController {
         return;
       case "input_audio_buffer.committed": {
         const seq = this.tracker.onUserTurnCommitted();
+        const itemId = str("item_id");
+        if (itemId) {
+          this.turnItems.set(seq, itemId);
+          if (!this.transcripts.has(itemId)) this.transcripts.set(itemId, { status: "pending", transcript: null, quality: null });
+          this.trimUserTurns();
+        }
         this.record({ kind: "user_turn_committed", turnId: `turn_${seq}` });
+        return;
+      }
+      case "conversation.item.input_audio_transcription.completed": {
+        const itemId = str("item_id");
+        if (!itemId) return;
+        const transcript = str("transcript") ?? "";
+        const quality = assessTranscript(transcript, event.logprobs as { logprob: number }[] | null | undefined);
+        this.transcripts.set(itemId, { status: "completed", transcript, quality });
+        this.wake(itemId);
+        // Metadata only: quality flags, never the text.
+        this.record({ kind: "user_transcript", ...(quality.uncertain ? { code: quality.reasons.join(",").slice(0, 64) } : {}) });
+        return;
+      }
+      case "conversation.item.input_audio_transcription.failed": {
+        const itemId = str("item_id");
+        if (!itemId) return;
+        this.transcripts.set(itemId, { status: "failed", transcript: null, quality: null });
+        this.wake(itemId);
+        this.record({ kind: "user_transcript_failed" });
         return;
       }
       case "response.created": {
@@ -178,7 +230,14 @@ export class VoiceSessionController {
 
     const calls = (response.output ?? []).filter((i): i is FunctionCallItem => i?.type === "function_call");
     if (calls.length === 0) return;
+    const responseId = response.id;
+    this.toolQueue = this.toolQueue
+      .then(() => this.runCalls(responseId, status, calls))
+      .catch(() => this.record({ kind: "controller_error", code: "INTERNAL_ERROR" }));
+  }
 
+  private async runCalls(responseId: string, status: ResponseRecord["status"], calls: FunctionCallItem[]) {
+    const response = { id: responseId };
     let anyApplied = false;
     for (const call of calls) {
       const callId = call.call_id ?? "";
@@ -200,6 +259,7 @@ export class VoiceSessionController {
           outcome: "rejected",
           code: "RESPONSE_CANCELLED",
           fieldIds: [],
+          evidence: null,
           versionBefore: version,
           versionAfter: version,
           durationMs: 0,
@@ -207,12 +267,14 @@ export class VoiceSessionController {
         });
         continue;
       }
+      const evidence = call.name === "confirm_answers" ? await this.utteranceEvidence(response.id) : undefined;
       const { result, event } = await this.deps.execute({
         scope: this.deps.scope,
         toolName: call.name,
         rawArguments: call.arguments,
         toolCallId: callId,
-        turn: this.tracker.turnContext(response.id),
+        turn: this.tracker.turnContext(response.id), // computed after the wait: newer speech => stale
+        ...(evidence ? { evidence } : {}),
       });
       this.sendOutput(callId, result);
       this.record({
@@ -223,6 +285,7 @@ export class VoiceSessionController {
         toolName: event.toolName,
         status: event.outcome,
         ...(event.code ? { code: event.code } : {}),
+        ...(event.evidence ? { reason: event.evidence } : {}),
         durationMs: event.durationMs,
         version: event.versionAfter,
       });
@@ -234,6 +297,59 @@ export class VoiceSessionController {
     if (anyApplied && !this.tracker.isStale(response.id)) {
       this.deps.send({ type: "response.create" });
       this.record({ kind: "response_requested", responseId: response.id });
+    }
+  }
+
+  /**
+   * Evidence = the user's own transcribed turns up to the turn this response
+   * answers. Waits (bounded) for that turn's transcript; anything missing is
+   * passed as missing and evaluates as uncertain.
+   */
+  private async utteranceEvidence(responseId: string): Promise<ConfirmationEvidence> {
+    const basis = this.tracker.getResponse(responseId)?.basisUserTurnSeq ?? 0;
+    const basisItem = this.turnItems.get(basis);
+    if (basisItem) await this.waitForTranscript(basisItem, this.deps.transcriptWaitMs ?? 3000);
+    const turns: UtteranceTurn[] = [...this.turnItems.entries()]
+      .filter(([seq]) => seq <= basis)
+      .map(([userTurnSeq, itemId]) => {
+        const t = this.transcripts.get(itemId);
+        return {
+          userTurnSeq,
+          status: t?.status === "completed" ? "completed" : t?.status === "failed" ? "failed" : "missing",
+          transcript: t?.transcript ?? null,
+          quality: t?.quality ?? null,
+        };
+      });
+    return { kind: "utterances", turns };
+  }
+
+  private waitForTranscript(itemId: string, timeoutMs: number): Promise<void> {
+    if (this.transcripts.get(itemId)?.status !== "pending") return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.record({ kind: "user_transcript_wait_timeout" });
+        resolve();
+      }, timeoutMs);
+      const list = this.transcriptWaiters.get(itemId) ?? [];
+      list.push(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+      this.transcriptWaiters.set(itemId, list);
+    });
+  }
+
+  private wake(itemId: string) {
+    for (const fn of this.transcriptWaiters.get(itemId) ?? []) fn();
+    this.transcriptWaiters.delete(itemId);
+  }
+
+  private trimUserTurns() {
+    while (this.turnItems.size > MAX_USER_TURNS) {
+      const oldest = this.turnItems.keys().next().value as number;
+      const itemId = this.turnItems.get(oldest)!;
+      this.turnItems.delete(oldest);
+      this.transcripts.delete(itemId);
     }
   }
 

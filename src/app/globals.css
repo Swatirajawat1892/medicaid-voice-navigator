@@ -41,3 +41,6 @@ table.mini td { border-bottom:1px solid #f0f1f3; padding:4px 6px; font-family: u
 .kv { display:grid; grid-template-columns: 1fr auto; gap:3px 12px; font-size:13.5px; }
 .kv span:nth-child(odd) { color:var(--muted); } .kv span:nth-child(even) { font-family: ui-monospace, Consolas, monospace; }
 details summary { cursor:pointer; color:var(--muted); font-size:13px; }
+.msg .flag { color: var(--warn); font-weight: 600; }
+.msg.interrupted { opacity: .8; border-left: 3px solid var(--warn); }
+.msg .raw { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); color: var(--muted); font-size: 13px; }

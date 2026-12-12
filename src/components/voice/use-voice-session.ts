@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { captionReducer, initialCaptionState } from "./caption-model";
 import { PlaybackMonitor, type PlaybackMetricKind } from "./playback-monitor";
-import type { Phase, SessionSnapshot, TranscriptItem } from "./types";
+import type { Phase, SessionSnapshot } from "./types";
 
 const API = "/voice-api"; // Next.js rewrite -> Mastra /voice/*
 const POLL_MS = 500;
-const MAX_TRANSCRIPT = 60;
+const CAPTION_TICK_MS = 50;
 
 interface Active {
   attempt: number;
@@ -17,6 +18,7 @@ interface Active {
   mic: MediaStream | null;
   monitor: PlaybackMonitor | null;
   poll: ReturnType<typeof setInterval> | null;
+  tick: ReturnType<typeof setInterval> | null;
 }
 
 export interface LocalMetric {
@@ -32,7 +34,8 @@ export function useVoiceSession() {
   const [userSpeaking, setUserSpeaking] = useState(false);
   const [modelAudioStreaming, setModelAudioStreaming] = useState(false);
   const [playbackAudible, setPlaybackAudible] = useState(false);
-  const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
+  const [captions, dispatchCaption] = useReducer(captionReducer, initialCaptionState);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [metrics, setMetrics] = useState<LocalMetric[]>([]);
 
@@ -41,7 +44,7 @@ export function useVoiceSession() {
   const bindAudio = useCallback((el: HTMLAudioElement | null) => {
     audioRef.current = el;
   }, []);
-  const active = useRef<Active>({ attempt: 0, sessionId: null, token: null, pc: null, dc: null, mic: null, monitor: null, poll: null });
+  const active = useRef<Active>({ attempt: 0, sessionId: null, token: null, pc: null, dc: null, mic: null, monitor: null, poll: null, tick: null });
 
   const headers = () => ({ "x-voice-session-token": active.current.token ?? "" });
 
@@ -56,15 +59,6 @@ export function useVoiceSession() {
     }
   }, []);
 
-  const upsert = (id: string, role: TranscriptItem["role"], update: (t: TranscriptItem) => TranscriptItem) =>
-    setTranscript((items) => {
-      const idx = items.findIndex((t) => t.id === id);
-      const base: TranscriptItem = idx >= 0 ? items[idx]! : { id, role, text: "", final: false, interrupted: false };
-      const next = update(base);
-      const out = idx >= 0 ? items.map((t, i) => (i === idx ? next : t)) : [...items, next];
-      return out.slice(-MAX_TRANSCRIPT);
-    });
-
   // Display-only handling of provider events on the data channel. Form state
   // never derives from these; it comes from the backend snapshot.
   const onServerEvent = useCallback((raw: string) => {
@@ -74,7 +68,7 @@ export function useVoiceSession() {
     } catch {
       return;
     }
-    const itemId = typeof ev.item_id === "string" ? ev.item_id : "";
+    dispatchCaption({ type: "server_event", event: ev });
     switch (ev.type) {
       case "input_audio_buffer.speech_started":
         setUserSpeaking(true);
@@ -83,21 +77,6 @@ export function useVoiceSession() {
       case "input_audio_buffer.speech_stopped":
         setUserSpeaking(false);
         active.current.monitor?.markSpeechStopped();
-        break;
-      case "input_audio_buffer.committed":
-        if (itemId) upsert(itemId, "user", (t) => ({ ...t, text: t.text || "…" }));
-        break;
-      case "conversation.item.input_audio_transcription.completed":
-        if (itemId) upsert(itemId, "user", (t) => ({ ...t, text: String(ev.transcript ?? "").trim() || "(no transcript)", final: true }));
-        break;
-      case "response.output_audio_transcript.delta":
-        if (itemId) upsert(itemId, "assistant", (t) => ({ ...t, text: t.text + String(ev.delta ?? "") }));
-        break;
-      case "response.output_audio_transcript.done":
-        if (itemId) upsert(itemId, "assistant", (t) => ({ ...t, text: String(ev.transcript ?? t.text), final: true }));
-        break;
-      case "conversation.item.truncated":
-        if (itemId) upsert(itemId, "assistant", (t) => ({ ...t, interrupted: true }));
         break;
       case "output_audio_buffer.started":
         setModelAudioStreaming(true);
@@ -119,6 +98,7 @@ export function useVoiceSession() {
   const cleanup = useCallback(() => {
     const a = active.current;
     if (a.poll) clearInterval(a.poll);
+    if (a.tick) clearInterval(a.tick);
     a.monitor?.stop();
     try {
       a.dc?.close();
@@ -129,7 +109,8 @@ export function useVoiceSession() {
     a.pc?.close();
     a.mic?.getTracks().forEach((t) => t.stop());
     if (audioRef.current) audioRef.current.srcObject = null;
-    Object.assign(a, { pc: null, dc: null, mic: null, monitor: null, poll: null });
+    Object.assign(a, { pc: null, dc: null, mic: null, monitor: null, poll: null, tick: null });
+    dispatchCaption({ type: "audible", audible: false });
     setUserSpeaking(false);
     setModelAudioStreaming(false);
     setPlaybackAudible(false);
@@ -158,7 +139,8 @@ export function useVoiceSession() {
     const attempt = ++active.current.attempt;
     const stale = () => attempt !== active.current.attempt;
     setError(null);
-    setTranscript([]);
+    setConfirmError(null);
+    dispatchCaption({ type: "reset" });
     setMetrics([]);
     setSnapshot(null);
     setMuted(false);
@@ -185,6 +167,7 @@ export function useVoiceSession() {
       active.current.sessionId = body.sessionId;
       active.current.token = body.sessionToken;
       active.current.poll = setInterval(() => void fetchState(), POLL_MS);
+      active.current.tick = setInterval(() => dispatchCaption({ type: "tick", dtMs: CAPTION_TICK_MS }), CAPTION_TICK_MS);
 
       const pc = new RTCPeerConnection();
       active.current.pc = pc;
@@ -205,7 +188,10 @@ export function useVoiceSession() {
               body: JSON.stringify({ kind, valueMs: rounded }),
             }).catch(() => undefined);
           },
-          setPlaybackAudible,
+          (audible) => {
+            setPlaybackAudible(audible);
+            dispatchCaption({ type: "audible", audible });
+          },
         );
       };
       pc.onconnectionstatechange = () => {
@@ -249,6 +235,28 @@ export function useVoiceSession() {
     setPhase("ended");
   }, [cleanup, endRemote, fetchState]);
 
+  /** Explicit on-screen confirmation of the displayed proposal. */
+  const confirmOnScreen = useCallback(
+    async (proposalId: string, expectedVersion: number) => {
+      const { sessionId, token } = active.current;
+      if (!sessionId || !token) return;
+      setConfirmError(null);
+      try {
+        const res = await fetch(`${API}/sessions/${sessionId}/confirm`, {
+          method: "POST",
+          headers: { "x-voice-session-token": token, "Content-Type": "application/json" },
+          body: JSON.stringify({ proposalId, expectedVersion }),
+        });
+        const body = (await res.json()) as { ok?: boolean; code?: string; error?: string };
+        if (!res.ok || body.ok === false) setConfirmError(body.code ?? body.error ?? "CONFIRM_FAILED");
+      } catch {
+        setConfirmError("CONFIRM_FAILED");
+      }
+      await fetchState();
+    },
+    [fetchState],
+  );
+
   const toggleMute = useCallback(() => {
     const tracks = active.current.mic?.getAudioTracks() ?? [];
     const next = !muted;
@@ -279,7 +287,9 @@ export function useVoiceSession() {
     userSpeaking,
     modelAudioStreaming,
     playbackAudible,
-    transcript,
+    captions,
+    confirmError,
+    confirmOnScreen,
     snapshot,
     metrics,
     bindAudio,

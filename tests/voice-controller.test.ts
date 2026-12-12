@@ -14,8 +14,16 @@ async function harness() {
   const execute = createExecutor({ repo, newProposalId: () => `prop_${++n}` });
   const sent: Record<string, unknown>[] = [];
   let t = 0;
-  const c = new VoiceSessionController({ scope, repo, execute, send: (e) => sent.push(e), clock: () => (t += 10) });
-  const ev = (e: Record<string, unknown>) => c.handle(e as { type: string });
+  const c = new VoiceSessionController({ scope, repo, execute, send: (e) => sent.push(e), clock: () => (t += 10), transcriptWaitMs: 60 });
+  const ev = async (e: Record<string, unknown>) => {
+    await c.handle(e as { type: string });
+    await c.idle();
+  };
+  /** A finalized user turn with its transcript. */
+  const userSays = async (itemId: string, transcript: string) => {
+    await ev({ type: "input_audio_buffer.committed", item_id: itemId });
+    await ev({ type: "conversation.item.input_audio_transcription.completed", item_id: itemId, transcript });
+  };
   const fnCall = (name: string, args: unknown, callId: string, status = "completed") => ({
     type: "function_call",
     name,
@@ -32,7 +40,7 @@ async function harness() {
       .filter((e) => e.type === "conversation.item.create")
       .map((e) => JSON.parse((e.item as { output: string }).output) as Record<string, unknown>);
   const responseCreates = () => sent.filter((e) => e.type === "response.create").length;
-  return { c, ev, fnCall, say, done, state, outputs, responseCreates, repo };
+  return { c, ev, userSays, fnCall, say, done, state, outputs, responseCreates, repo };
 }
 
 const propose = (v: number, value = "Maria") => ({ expectedVersion: v, answers: [{ fieldId: FIRST_NAME, value }] });
@@ -71,7 +79,7 @@ describe("VoiceSessionController", () => {
     await h.ev({ type: "output_audio_buffer.stopped", response_id: "r1" });
     expect((await h.state()).answers[FIRST_NAME]!.proposed!.presentation).toBe("delivered");
     await h.ev({ type: "input_audio_buffer.speech_started" });
-    await h.ev({ type: "input_audio_buffer.committed", item_id: "u2" }); // "yes"
+    await h.userSays("u2", "Yes, that's correct.");
     await h.ev({ type: "response.created", response: { id: "r3" } });
     await h.done("r3", [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")]);
     const s = await h.state();
@@ -86,7 +94,7 @@ describe("VoiceSessionController", () => {
     // Observed in the live smoke test: one buffer spans r1 and r2, and the
     // cleared event carries the response ID that started the buffer (r1).
     await h.ev({ type: "output_audio_buffer.cleared", response_id: "r1" });
-    await h.ev({ type: "input_audio_buffer.committed", item_id: "u2" });
+    await h.userSays("u2", "Yes.");
     await h.ev({ type: "response.created", response: { id: "r3" } });
     await h.done("r3", [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")]);
     expect(h.outputs().at(-1)).toMatchObject({ ok: false, code: "CONFIRMATION_PROMPT_INTERRUPTED" });
@@ -118,7 +126,7 @@ describe("VoiceSessionController", () => {
     const h = await harness();
     await proposeAndReadBack(h);
     await h.ev({ type: "output_audio_buffer.stopped", response_id: "r1" });
-    await h.ev({ type: "input_audio_buffer.committed", item_id: "u2" });
+    await h.userSays("u2", "Yes.");
     await h.ev({ type: "response.created", response: { id: "r3" } });
     await h.ev({ type: "input_audio_buffer.speech_started" }); // "yes... wait, no"
     await h.done("r3", [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")]);
@@ -137,7 +145,7 @@ describe("VoiceSessionController", () => {
     await h.done("r2", [h.say("Sure, take your time.")]);
     await h.ev({ type: "output_audio_buffer.stopped", response_id: "r2" });
     expect((await h.state()).answers[FIRST_NAME]!.proposed!.presentation).toBe("not_presented");
-    await h.ev({ type: "input_audio_buffer.committed", item_id: "u2" });
+    await h.userSays("u2", "Yes.");
     await h.ev({ type: "response.created", response: { id: "r3" } });
     await h.done("r3", [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")]);
     expect(h.outputs().at(-1)).toMatchObject({ ok: false, code: "CONFIRMATION_NOT_PRESENTED" });
@@ -172,5 +180,71 @@ describe("VoiceSessionController", () => {
     expect(executed).toMatchObject({ responseId: "r1", toolCallId: "call_p", toolName: "propose_answers", status: "executed", version: 1, turnId: "turn_1" });
     expect(h.c.timeline.find((e) => e.kind === "model_audio_started")).toMatchObject({ responseId: "r1" });
     expect(JSON.stringify(h.c.timeline)).not.toContain("Maria");
+  });
+
+  describe("confirmation evidence from the user's own transcript", () => {
+    async function readBackDelivered(h: Awaited<ReturnType<typeof harness>>) {
+      await proposeAndReadBack(h);
+      await h.ev({ type: "output_audio_buffer.stopped", response_id: "r1" });
+    }
+
+    it("waits for a transcript that arrives after response.done", async () => {
+      const h = await harness();
+      await readBackDelivered(h);
+      await h.ev({ type: "input_audio_buffer.committed", item_id: "u2" });
+      await h.ev({ type: "response.created", response: { id: "r3" } });
+      // response.done arrives first; do not await idle so the transcript can land during the wait
+      void h.c.handle({ type: "response.done", response: { id: "r3", status: "completed", output: [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")] } } as { type: string });
+      void h.c.handle({ type: "conversation.item.input_audio_transcription.completed", item_id: "u2", transcript: "Yeah, that's right." } as { type: string });
+      await h.c.idle();
+      expect((await h.state()).answers[FIRST_NAME]!.status).toBe("confirmed");
+    });
+
+    it("a transcript that never arrives yields uncertain evidence (no confirmation)", async () => {
+      const h = await harness();
+      await readBackDelivered(h);
+      await h.ev({ type: "input_audio_buffer.committed", item_id: "u2" });
+      await h.ev({ type: "response.created", response: { id: "r3" } });
+      await h.done("r3", [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")]);
+      expect(h.outputs().at(-1)).toMatchObject({ ok: false, code: "CONFIRMATION_EVIDENCE_UNCERTAIN", reason: "transcript_unavailable" });
+      expect(h.c.timeline.some((e) => e.kind === "user_transcript_wait_timeout")).toBe(true);
+    });
+
+    it("a model that confirms after the user said no is rejected", async () => {
+      const h = await harness();
+      await readBackDelivered(h);
+      await h.userSays("u2", "No, that's wrong.");
+      await h.ev({ type: "response.created", response: { id: "r3" } });
+      await h.done("r3", [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")]);
+      expect(h.outputs().at(-1)).toMatchObject({ ok: false, code: "CONFIRMATION_NOT_AFFIRMATIVE" });
+      expect((await h.state()).answers[FIRST_NAME]!.status).toBe("proposed");
+    });
+
+    it("an unexpected-script transcript is uncertain", async () => {
+      const h = await harness();
+      await readBackDelivered(h);
+      await h.userSays("u2", "啊");
+      await h.ev({ type: "response.created", response: { id: "r3" } });
+      await h.done("r3", [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")]);
+      expect(h.outputs().at(-1)).toMatchObject({ ok: false, code: "CONFIRMATION_EVIDENCE_UNCERTAIN" });
+      expect(h.c.timeline.find((e) => e.kind === "user_transcript")?.code).toContain("unexpected_script");
+    });
+
+    it("combines a reply split into two VAD turns", async () => {
+      const h = await harness();
+      await readBackDelivered(h);
+      await h.userSays("u2", "Yes,");
+      await h.userSays("u3", "that's right.");
+      await h.ev({ type: "response.created", response: { id: "r3" } });
+      await h.done("r3", [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")]);
+      expect((await h.state()).answers[FIRST_NAME]!.status).toBe("confirmed");
+    });
+
+    it("the timeline never contains transcript text", async () => {
+      const h = await harness();
+      await readBackDelivered(h);
+      await h.userSays("u2", "Yes, that's correct.");
+      expect(JSON.stringify(h.c.timeline)).not.toContain("correct");
+    });
   });
 });

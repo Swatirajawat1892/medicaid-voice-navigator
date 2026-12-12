@@ -31,4 +31,14 @@ node --env-file=.env scripts/smoke/generate-clips.mjs   # synthetic TTS clips ->
 node --env-file=.env scripts/smoke/voice-smoke.mjs      # drives local Chrome; report -> .smoke/
 ```
 
-The smoke test uses a test-only fake microphone that plays synthetic speech; it is not a human-speech test.
+Scenarios: `--scenario=main` (default), `--scenario=negative`, `--scenario=greeting-bargein`. The smoke test uses a test-only fake microphone that plays synthetic speech; it is not a human-speech test.
+
+## Transcription evaluation (optional, uses OpenAI)
+
+```bash
+node --env-file=.env scripts/eval/transcription-eval.mjs   # report -> .smoke/transcription-eval.json
+```
+
+## Human testing
+
+See [docs/HUMAN_TESTING.md](docs/HUMAN_TESTING.md).

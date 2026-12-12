@@ -166,4 +166,49 @@ describe("VoiceSessionManager", () => {
     expect(() => mgr.recordClientMetric(s, { kind: "made_up", valueMs: 1 })).toThrow(VoiceError);
     expect(() => mgr.recordClientMetric(s, { kind: "interruption_to_silence", valueMs: -5 })).toThrow(VoiceError);
   });
+
+  describe("on-screen confirmation", () => {
+    async function withProposal() {
+      const ctx = setup();
+      const c = await ctx.mgr.create();
+      const s = ctx.mgr.authorize(c.sessionId, c.sessionToken);
+      await ctx.mgr.startCall(s, "v=0\r\noffer");
+      ctx.sockets[0]!.open();
+      // The model proposes through the sideband, as in a live call.
+      const msg = (e: object) => ctx.sockets[0]!.emit("message", Buffer.from(JSON.stringify(e)));
+      msg({ type: "input_audio_buffer.committed", item_id: "u1" });
+      msg({ type: "response.created", response: { id: "r1" } });
+      msg({
+        type: "response.done",
+        response: { id: "r1", status: "completed", output: [{ type: "function_call", name: "propose_answers", call_id: "cp", arguments: JSON.stringify({ expectedVersion: 0, answers: [{ fieldId: "applicant.first_name", value: "Maria" }] }) }] },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const snap = await ctx.mgr.snapshot(s);
+      return { ...ctx, s, proposalId: snap.application!.fields[0]!.proposed!.proposalId };
+    }
+
+    it("confirms the displayed proposal and tells the model", async () => {
+      const { mgr, s, sockets, proposalId } = await withProposal();
+      const result = await mgr.confirmOnScreen(s, { proposalId, expectedVersion: 1 });
+      expect(result).toMatchObject({ ok: true, version: 2 });
+      const snap = await mgr.snapshot(s);
+      expect(snap.application!.fields[0]).toMatchObject({ status: "confirmed", confirmed: { value: "Maria" } });
+      expect(snap.executionEvents.at(-1)).toMatchObject({ evidence: "ui_click:affirmative:ui_click" });
+      const last = JSON.parse(sockets[0]!.sent.at(-1)!);
+      expect(last).toMatchObject({ type: "conversation.item.create", item: { type: "message", role: "system" } });
+      expect(snap.timeline.some((e) => e.kind === "screen_confirmation")).toBe(true);
+    });
+
+    it("rejects malformed bodies and stale versions", async () => {
+      const { mgr, s, proposalId } = await withProposal();
+      await expect(mgr.confirmOnScreen(s, { proposalId })).rejects.toMatchObject({ code: "INVALID_CONFIRMATION" });
+      expect(await mgr.confirmOnScreen(s, { proposalId, expectedVersion: 0 })).toMatchObject({ ok: false, code: "STALE_VERSION" });
+    });
+
+    it("refuses after the session ended", async () => {
+      const { mgr, s, proposalId } = await withProposal();
+      await mgr.end(s, "client_end");
+      await expect(mgr.confirmOnScreen(s, { proposalId, expectedVersion: 1 })).rejects.toMatchObject({ code: "SESSION_ENDED" });
+    });
+  });
 });

@@ -70,6 +70,8 @@ export const ToolResultSchema = z.discriminatedUnion("ok", [
     message: z.string(),
     currentVersion: z.number().int().optional(),
     fields: z.array(z.string()).optional(),
+    /** Fixed server-generated token (e.g. "negation", "transcript_uncertain"). */
+    reason: z.string().optional(),
   }),
 ]);
 export type ToolResult = z.infer<typeof ToolResultSchema>;

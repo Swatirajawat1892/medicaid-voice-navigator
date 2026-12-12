@@ -80,6 +80,8 @@ export interface ExecutionEvent {
   outcome: ExecutionOutcome;
   code: string | null;
   fieldIds: string[];
+  /** Confirmation evidence summary, e.g. "utterances:affirmative" (no content). */
+  evidence: string | null;
   versionBefore: number;
   versionAfter: number;
   durationMs: number;

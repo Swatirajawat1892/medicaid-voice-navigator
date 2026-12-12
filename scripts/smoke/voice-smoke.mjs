@@ -7,11 +7,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 
-const CHROME = process.argv[2] ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const SCENARIO = (process.argv.find((a) => a.startsWith("--scenario=")) ?? "--scenario=main").split("=")[1];
+const CHROME = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
 const APP = "http://localhost:3000/";
 const KEY = process.env.OPENAI_API_KEY ?? "";
 const clips = Object.fromEntries(
-  await Promise.all(["name", "bargein", "goahead", "yes"].map(async (n) => [n, (await readFile(`.smoke/clips/${n}.wav`)).toString("base64")])),
+  await Promise.all(["name", "bargein", "goahead", "yes", "no"].map(async (n) => [n, (await readFile(`.smoke/clips/${n}.wav`)).toString("base64")])),
 );
 
 const t0 = Date.now();
@@ -60,6 +61,23 @@ await context.addInitScript(() => {
     return buffers[name].duration;
   };
   window.__micStream = dest.stream;
+  // Test-only: record data-channel event types/ids (no text) for diagnosis.
+  window.__dcEvents = [];
+  const origCreate = RTCPeerConnection.prototype.createDataChannel;
+  RTCPeerConnection.prototype.createDataChannel = function (...args) {
+    const dc = origCreate.apply(this, args);
+    const t0 = performance.now();
+    dc.addEventListener("message", (e) => {
+      try {
+        const ev = JSON.parse(e.data);
+        if (/delta$/.test(ev.type)) return;
+        window.__dcEvents.push(`${Math.round(performance.now() - t0)}:${ev.type}${ev.response_id ? "<" + ev.response_id.slice(-5) + ">" : ""}${ev.item_id ? "[" + ev.item_id.slice(-5) + "]" : ""}${ev.response?.status ? "(" + ev.response.status + ")" : ""}`);
+      } catch {
+        /* ignore */
+      }
+    });
+    return dc;
+  };
   navigator.mediaDevices.getUserMedia = async () => {
     await ctx.resume();
     return dest.stream;
@@ -111,11 +129,49 @@ try {
   step("sideband open", await waitFor(() => snapshot?.session?.sidebandStatus === "open", 10000));
 
   if (!step("assistant greeting audible", await waitFor(audible, 25000))) throw new Error("no greeting");
+  if (SCENARIO === "greeting-bargein") {
+    await page.waitForTimeout(1500);
+    await page.evaluate(() => window.__say("bargein"));
+    step("greeting cleared by barge-in (model event)", await waitFor(() => timeline().some((e) => e.kind === "model_audio_interrupted"), 10000));
+    await page.waitForTimeout(1000);
+    const label = await page.locator(".msg.assistant small").first().innerText().catch(() => "");
+    step("greeting caption marked interrupted", label.includes("interrupted"), { label });
+    await waitSilentFor(1000, 20000);
+    await page.getByRole("button", { name: "End conversation" }).click();
+    step("session ended", await waitFor(() => snapshot?.session?.status === "ended", 10000));
+    throw Object.assign(new Error("scenario complete"), { done: true });
+  }
+  await page.waitForTimeout(400);
+  const earlyCaption = (await page.locator(".msg.assistant").first().innerText().catch(() => "")).split("\n").slice(1).join(" ");
   step("greeting finished", await waitSilentFor(900, 30000));
+  await page.waitForTimeout(400);
+  const fullCaption = (await page.locator(".msg.assistant").first().innerText().catch(() => "")).split("\n").slice(1).join(" ");
+  const firstLabel = (await page.locator(".msg.assistant small").first().innerText().catch(() => ""));
+  step("caption did not show full text before audio finished", earlyCaption.length < fullCaption.length && fullCaption.length > 20, { early: earlyCaption.length, full: fullCaption.length });
+  step("finished greeting caption labelled spoken", firstLabel.includes("spoken"), { label: firstLabel });
 
   await page.evaluate(() => window.__say("name"));
   if (!step("propose_answers created a proposal", await waitFor(() => field()?.status === "proposed", 25000), { value: field()?.proposed?.value })) throw new Error("no proposal");
   step("proposal not auto-confirmed", field()?.confirmed === null);
+
+  if (SCENARIO === "negative") {
+    if (!step("read-back delivered", await waitFor(() => field()?.proposed?.presentation === "delivered", 25000))) throw new Error("no read-back");
+    await waitSilentFor(800, 20000);
+    await page.evaluate(() => window.__say("no"));
+    await page.waitForTimeout(12000);
+    const rejected = (snapshot?.executionEvents ?? []).filter((e) => e.toolName === "confirm_answers").map((e) => e.code ?? e.outcome);
+    step("spoken 'no' did not confirm", field()?.status !== "confirmed", { status: field()?.status, confirmAttempts: rejected });
+    await waitSilentFor(800, 30000);
+    if (field()?.status === "proposed") {
+      await page.getByRole("button", { name: /on screen/ }).click();
+      step("on-screen Confirm confirmed the displayed value", await waitFor(() => field()?.status === "confirmed", 10000), { value: field()?.confirmed?.value });
+      step("screen confirmation recorded with ui_click evidence", (snapshot?.executionEvents ?? []).some((e) => e.evidence === "ui_click:affirmative:ui_click"));
+    }
+    await waitSilentFor(1000, 20000);
+    await page.getByRole("button", { name: "End conversation" }).click();
+    step("session ended", await waitFor(() => snapshot?.session?.status === "ended", 10000));
+    throw Object.assign(new Error("scenario complete"), { done: true });
+  }
 
   // Barge in during the read-back.
   if (!step("read-back audible", await waitFor(audible, 15000))) throw new Error("no read-back");
@@ -124,16 +180,23 @@ try {
   step("assistant audio cleared by barge-in (model event)", await waitFor(() => timeline().some((e) => e.kind === "model_audio_interrupted"), 10000));
   step("read-back fenced as interrupted", await waitFor(() => field()?.proposed?.presentation === "interrupted", 10000));
   step("still not confirmed after interruption", field()?.status === "proposed");
+  step("interrupted assistant caption marked in UI", (await page.locator(".msg.assistant.interrupted").count()) > 0);
 
   // Let the assistant respond, then ask it to repeat the read-back.
   await waitFor(audible, 12000);
   await waitSilentFor(1200, 30000);
+  // Require a NEW read-back delivered after the "go ahead" request (an earlier
+  // reply may already have re-read the value).
+  const mark = Math.max(0, ...timeline().map((e) => e.seq));
   await page.evaluate(() => window.__say("goahead"));
-  if (!step("re-asked read-back delivered", await waitFor(() => field()?.proposed?.presentation === "delivered", 35000))) throw new Error("no re-ask");
+  const committedAfter = await waitFor(() => timeline().some((e) => e.seq > mark && e.kind === "user_turn_committed"), 15000);
+  const newReadBack = await waitFor(() => timeline().some((e) => e.seq > mark && e.kind === "readback_delivered"), 35000);
+  if (!step("re-asked read-back delivered after the request", committedAfter && newReadBack && field()?.proposed?.presentation === "delivered")) throw new Error("no re-ask");
   await waitSilentFor(800, 20000);
 
   await page.evaluate(() => window.__say("yes"));
   step("explicit yes confirmed the proposal", await waitFor(() => field()?.status === "confirmed", 25000), { value: field()?.confirmed?.value });
+  step("confirmation used the user's transcript as evidence", (snapshot?.executionEvents ?? []).some((e) => e.toolName === "confirm_answers" && e.outcome === "executed" && String(e.evidence).startsWith("utterances:affirmative")));
   await waitSilentFor(1000, 20000);
 
   await page.getByRole("button", { name: "End conversation" }).click();
@@ -141,8 +204,10 @@ try {
   step("call ended server-side (hangup, or already ended by peer close)", await waitFor(() => timeline().some((e) => e.kind === "call_hangup" || e.kind === "call_already_ended"), 15000));
   step("fake mic tracks stopped", await page.evaluate(() => window.__micStream.getTracks().every((t) => t.readyState === "ended")));
 } catch (err) {
-  failed = true;
-  step(`aborted: ${err.message}`, false);
+  if (!err.done) {
+    failed = true;
+    step(`aborted: ${err.message}`, false);
+  }
 } finally {
   const html = await page.content().catch(() => "");
   step("API key absent from all browser-received responses and DOM", KEY.length > 0 && !bodies.some((b) => b.includes(KEY)) && !html.includes(KEY));
@@ -152,15 +217,17 @@ try {
     at: new Date().toISOString(),
     session: snapshot?.session ?? null,
     finalField: field() ?? null,
-    executionEvents: (snapshot?.executionEvents ?? []).map(({ toolName, outcome, code, turnId, versionBefore, versionAfter, durationMs }) => ({ toolName, outcome, code, turnId, versionBefore, versionAfter, durationMs })),
+    scenario: SCENARIO,
+    executionEvents: (snapshot?.executionEvents ?? []).map(({ toolName, outcome, code, evidence, turnId, versionBefore, versionAfter, durationMs }) => ({ toolName, outcome, code, evidence, turnId, versionBefore, versionAfter, durationMs })),
     timelineKinds: timeline().map((e) => `${e.atMs}:${e.kind}${e.responseId ? `<${e.responseId.slice(-5)}>` : ""}${e.status ? `(${e.status}${e.reason ? "/" + e.reason : ""})` : ""}${e.items ? `{${e.items}}` : ""}${e.code ? `[${e.code}]` : ""}`),
     transcriptRoles: await page.locator(".msg small").allInnerTexts().catch(() => []),
+    dataChannelEvents: await page.evaluate(() => window.__dcEvents ?? []).catch(() => []),
     clientMetrics: snapshot?.clientMetrics ?? [],
     serverAudioStartMs: timeline().filter((e) => e.kind === "model_audio_started" && e.sinceSpeechStoppedMs !== undefined).map((e) => e.sinceSpeechStoppedMs),
     steps: log,
   };
   await mkdir(".smoke", { recursive: true });
-  await writeFile(".smoke/voice-smoke-report.json", JSON.stringify(report, null, 2));
+  await writeFile(`.smoke/voice-smoke-report${SCENARIO === "main" ? "" : "-" + SCENARIO}.json`, JSON.stringify(report, null, 2));
   await browser.close();
   const fails = log.filter((s) => !s.ok).length;
   console.log(`\n${fails === 0 && !failed ? "SMOKE PASSED" : `SMOKE FAILED (${fails} failing steps)`} — report: .smoke/voice-smoke-report.json`);

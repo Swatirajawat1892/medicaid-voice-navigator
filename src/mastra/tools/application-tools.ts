@@ -1,4 +1,5 @@
 import { createTool } from "@mastra/core/tools";
+import type { ConfirmationEvidence } from "../../core/harness/confirmation-evidence";
 import { ERROR_MESSAGES } from "../../core/harness/errors";
 import { applyPresentation } from "../../core/harness/presentation";
 import { TOOL_SPECS, ToolResultSchema, type ToolName, type ToolResult } from "../../core/harness/tool-specs";
@@ -12,6 +13,31 @@ import { passthroughSchema } from "./passthrough-schema";
  * Direct calls without an agent turn (e.g. POST /api/tools/:id/execute or the
  * Studio tool playground) are refused: there is no turn to confirm against.
  */
+/**
+ * The user's own latest typed message from the agent run (not model output).
+ * Handles plain {role, content: string}, content-part arrays, and Mastra's
+ * stored format {content: {parts: [{type: "text", text}]}}.
+ */
+export function lastUserText(messages: unknown): string | null {
+  if (!Array.isArray(messages)) return null;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i] as { role?: string; content?: unknown };
+    if (m?.role !== "user") continue;
+    const c = m.content as unknown;
+    if (typeof c === "string") return c;
+    const parts = Array.isArray(c) ? c : Array.isArray((c as { parts?: unknown })?.parts) ? (c as { parts: unknown[] }).parts : null;
+    if (parts) {
+      const text = parts
+        .map((p) => (p && typeof p === "object" && (p as { type?: string }).type === "text" ? String((p as { text?: unknown }).text ?? "") : ""))
+        .join(" ")
+        .trim();
+      return text || null;
+    }
+    return null;
+  }
+  return null;
+}
+
 function studioTool(name: ToolName) {
   const spec = TOOL_SPECS[name];
   return createTool({
@@ -32,12 +58,15 @@ function studioTool(name: ToolName) {
           applyPresentation(d.state, { outcome: "delivered", ...deliveredPrevious }),
         );
       }
+      const evidence: ConfirmationEvidence | undefined =
+        name === "confirm_answers" ? { kind: "text_message", text: lastUserText(agent.messages) } : undefined;
       const { result } = await execute({
         scope: STUDIO_SCOPE,
         toolName: name,
         rawArguments: input,
         toolCallId: agent.toolCallId,
         turn,
+        ...(evidence ? { evidence } : {}),
       });
       return result;
     },

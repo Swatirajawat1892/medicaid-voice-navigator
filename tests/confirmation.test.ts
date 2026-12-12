@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { confirmArgs, FIRST_NAME, proposalIdOf, proposeArgs, setup } from "./helpers";
+import { confirmArgs, FIRST_NAME, proposalIdOf, proposeArgs, setup, utterance } from "./helpers";
 
 async function proposed() {
   const t = await setup();
@@ -131,5 +131,85 @@ describe("interruption correctness", () => {
     const s = await t.state();
     expect(s.answers[FIRST_NAME]).toMatchObject({ status: "confirmed", confirmed: { value: "Maria" } });
     expect(s.version).toBe(2);
+  });
+});
+
+describe("confirmation evidence (TASK-002.1)", () => {
+  it("a negative reply never confirms", async () => {
+    const t = await proposed();
+    await t.present("delivered", 1, 1);
+    const { result, event } = await t.run("confirm_answers", confirmArgs(1, t.proposalId), { userTurnSeq: 2 }, "c_neg", {
+      kind: "utterances",
+      turns: [utterance(2, "No, that's wrong.")],
+    });
+    expect(result).toMatchObject({ ok: false, code: "CONFIRMATION_NOT_AFFIRMATIVE", reason: "negation" });
+    expect(event.evidence).toBe("utterances:negative:negation");
+    expect((await t.state()).answers[FIRST_NAME]!.status).toBe("proposed");
+  });
+
+  it.each(["Okay.", "Mm-hmm.", "Maria?", "Hmm, let me think.", "Sure."])("an ambiguous reply %j is uncertain, not a confirmation", async (said) => {
+    const t = await proposed();
+    await t.present("delivered", 1, 1);
+    const { result } = await t.run("confirm_answers", confirmArgs(1, t.proposalId), { userTurnSeq: 2 }, "c_amb", {
+      kind: "utterances",
+      turns: [utterance(2, said)],
+    });
+    expect(result).toMatchObject({ ok: false, code: "CONFIRMATION_EVIDENCE_UNCERTAIN" });
+  });
+
+  it("a missing transcript is uncertain (request fresh or on-screen confirmation)", async () => {
+    const t = await proposed();
+    await t.present("delivered", 1, 1);
+    const { result } = await t.run("confirm_answers", confirmArgs(1, t.proposalId), { userTurnSeq: 2 }, "c_miss", {
+      kind: "utterances",
+      turns: [utterance(2, null, "missing")],
+    });
+    expect(result).toMatchObject({ ok: false, code: "CONFIRMATION_EVIDENCE_UNCERTAIN", reason: "transcript_unavailable" });
+  });
+
+  it("only user words after the read-back count", async () => {
+    const t = await proposed();
+    await t.present("delivered", 1, 2); // read-back delivered during turn 2
+    const { result } = await t.run("confirm_answers", confirmArgs(1, t.proposalId), { userTurnSeq: 3 }, "c_old", {
+      kind: "utterances",
+      turns: [utterance(2, "Yes."), utterance(3, "Hmm.")], // the "Yes" predates the read-back
+    });
+    expect(result).toMatchObject({ ok: false, code: "CONFIRMATION_EVIDENCE_UNCERTAIN" });
+  });
+
+  it("no model-provided flag can stand in for evidence (none supplied => uncertain)", async () => {
+    const t = await proposed();
+    await t.present("delivered", 1, 1);
+    const { result } = await t.execute({
+      scope: t.scope,
+      toolName: "confirm_answers",
+      rawArguments: { ...confirmArgs(1, t.proposalId), userConfirmed: true },
+      toolCallId: "c_flag",
+      turn: { turnId: "turn_2", responseId: "r", userTurnSeq: 2, stale: false },
+    });
+    expect(result).toMatchObject({ ok: false, code: "INVALID_ARGUMENTS" }); // unknown key rejected by the strict schema
+    const { result: noEvidence } = await t.execute({
+      scope: t.scope,
+      toolName: "confirm_answers",
+      rawArguments: confirmArgs(1, t.proposalId),
+      toolCallId: "c_none",
+      turn: { turnId: "turn_2", responseId: "r", userTurnSeq: 2, stale: false },
+    });
+    expect(noEvidence).toMatchObject({ ok: false, code: "CONFIRMATION_EVIDENCE_UNCERTAIN", reason: "no_evidence" });
+  });
+
+  it("on-screen confirmation is explicit and does not need a spoken read-back", async () => {
+    const t = await proposed(); // not presented
+    const { result, event } = await t.run("confirm_answers", confirmArgs(1, t.proposalId), { userTurnSeq: 1 }, "ui_1", { kind: "ui_click" });
+    expect(result).toMatchObject({ ok: true, version: 2 });
+    expect(event.evidence).toBe("ui_click:affirmative:ui_click");
+  });
+
+  it("on-screen confirmation still requires the current proposal and version", async () => {
+    const t = await proposed();
+    const wrong = await t.run("confirm_answers", confirmArgs(1, "prop_other"), {}, "ui_2", { kind: "ui_click" });
+    expect(wrong.result).toMatchObject({ ok: false, code: "PROPOSAL_NOT_CURRENT" });
+    const stale = await t.run("confirm_answers", confirmArgs(0, t.proposalId), {}, "ui_3", { kind: "ui_click" });
+    expect(stale.result).toMatchObject({ ok: false, code: "STALE_VERSION" });
   });
 });

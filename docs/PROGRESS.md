@@ -264,3 +264,139 @@ Not installed yet (versions checked, not needed until later tasks): `@mastra/pg`
 
 ### Review status
 Awaiting ChatGPT/owner review.
+
+## 2026-12-12 — TASK-002.1 Caption accuracy, playback sync, confirmation hardening — complete, awaiting review
+
+**Commit:** on `main`, after `0681a9c`. SHA reported in the review handoff.
+
+**Input:** human microphone testing passed 19 of 20 manual scenarios; network recovery is untested. Three issues were reported: captions ran ahead of audio; user captions came back in Chinese or Punjabi script; short fragments and hesitations were mistranscribed. The WebRTC architecture and the Realtime model (`gpt-realtime-2.1`) are unchanged.
+
+### A. Transcription comparison (actual results)
+**Method:** `scripts/eval/transcription-eval.mjs` streams 16 **synthetic TTS fixtures** into real Realtime sessions over WebSocket. It uses the same server VAD and transcription path as the app (`gpt-realtime-2.1` session, `server_vad`, auto-responses off), with PCM16 24 kHz audio, a −54 dBFS noise floor and 2× real-time pacing.
+- **Fixtures:** short answers (yes, no, yeah, correct, mm-hmm, a bare "Uh."), names (Maria, Priya, Gurpreet, Oluwaseun), spelled names (Siobhan, Harpreet), and hesitations with real pauses of 700–900 ms.
+- **Accents:** "Indian English" and "Punjabi-influenced" fixtures use **TTS voice instructions, not real speaker recordings**. No human recordings were available.
+- **Metrics:** WER (fillers ignored, mm-hmm variants unified), name letters correct, unexpected-script outputs, VAD turns per fixture, and commit→transcript latency.
+
+Run 1 (started 2026-12-12T15:12:36.131Z) used an earlier scoring version; reps 1–2 (started 2026-12-12T15:16:34.394Z) use the final scoring.
+
+| Config | mean WER (run 1 / rep 1 / rep 2) | exact fixtures (rep 1 / rep 2) | names correct | unexpected-script outputs (run 1 / rep 1 / rep 2) | transcript latency median / max (rep 1, rep 2) |
+|---|---|---|---|---|---|
+| gpt-4o-mini-transcribe, no prompt (previous default) | 0.19 / 0.10 / 0.08 | 12/16 / 13/16 | 5–6/7 | **2 / 2 / 1** | 351/574, 355/751 ms |
+| gpt-4o-mini-transcribe + domain prompt | 0.08 / 0.02 / 0.02 | 14/16 / 14/16 | 6/7 | 0 / 0 / 0 | 363/539, 349/751 ms |
+| gpt-4o-transcribe, no prompt | 0.02 / 0.03 / 0.03 | 13/16 / 13/16 | 6/7 | 0 / 0 / 0 | 347/1300, 592/1243 ms |
+| gpt-4o-transcribe + domain prompt (**chosen**) | 0.09 / 0.02 / 0.02 | 14/16 / 14/16 | 6/7 | 0 / 0 / 0 | 496/732, 436/850 ms |
+
+**Wrong-script outputs reproduced** (mini, no prompt), matching the human report:
+- `"Uh."` → `"啊"` (Han);
+- `"Um, my first name is… uh, Anjali."` (Indian accent) → `"Um, my first name is... | अ अंजली"` (Devanagari);
+- `"Uh, … yes, that's right."` → `"Á! | Yes, that's right."`
+
+**Remaining errors across all configs:**
+- "Oluwaseun" → "Oluwasun" / "Oluwasin";
+- spoken "Harpreet." → "Heartbreak." (the spelled letters were correct);
+- once, the spelled "S" → "F".
+
+**VAD segmentation** (chosen transcription; provider effective defaults observed: `threshold 0.5, prefix_padding_ms 300, silence_duration_ms 500`):
+- **500 ms:** "No, that's wrong" and both hesitation fixtures split into 2 turns, and so did the spelled names (name, pause, letters).
+- **800 ms:** fixes "No, that's wrong" only; pauses of 700–900 ms still split; adds 300 ms to every end of turn.
+- **`semantic_vad` auto:** produced **no commit** within 3 s of trailing silence on 8/16 fixtures in this harness. Inconclusive; not adopted.
+
+**Decision:** keep 500 ms, and handle split replies in confirmation evidence (see D).
+
+### B. Caption lifecycle (`src/components/voice/caption-model.ts`, pure reducer)
+- **Received vs displayed:** received text (deltas and done) is stored separately from displayed text. Generated text is never shown before playback; the developer "raw generated text" toggle shows it with a "may include words never played" note.
+- **Reveal:** captions are keyed by response ID and item ID, and revealed only while **local playback is audible** (WebAudio monitor) at ~15 chars/s, at word boundaries, labeled "speaking · captions approximate". There is no word-level timing over WebRTC, so no exact sync is claimed. Audio is never delayed.
+- **Spoken:** a caption becomes "spoken" only after `output_audio_buffer.stopped` **and** local silence (1.5 s fallback).
+- **Interrupted:** `output_audio_buffer.cleared`, `conversation.item.truncated` or a cancelled `response.done` sets "interrupted · rest not played". The text freezes, and the response and item IDs are fenced, so late deltas or done events cannot resurrect it.
+- **User captions:** placeholder at commit, then partial, final or failed. Wrong-script or low-confidence text is **flagged "uncertain transcription (…)"** with the text kept.
+
+### C. Preserved behavior (re-run real-audio smoke tests)
+**Method:** Chrome 158 headless, real WebRTC to OpenAI, test-only fake mic with synthetic TTS. **This is machine speech, not human.** The local dev servers were already running from the owner's manual testing, hot-reloaded with this change; the effective config (`/api/health`) was `gpt-4o-transcribe`, `server_vad`.
+
+| Scenario | Runs | Result |
+|---|---|---|
+| main: greeting → name → barge-in on the read-back → re-ask → "yes" → end | 7 (15:29Z–15:38Z) | 6 × 21/21; 1 × 20/21 (below) |
+| negative: read-back delivered → "No, that's not right." → still unconfirmed → on-screen Confirm | 1 | 13/13 |
+| greeting-bargein: interrupt the greeting 1.5 s in | 3 | 3/3; caption "interrupted · rest not played" |
+
+**New checks that passed:**
+- The greeting caption 400 ms into playback showed 3 chars vs 95 when complete, so text no longer precedes audio.
+- The finished greeting was labeled "spoken".
+- The interrupted read-back caption was marked in the UI.
+- All 7 confirmations executed with evidence `utterances:affirmative:affirmative`.
+- No old response resumed after an interruption.
+- No regression in propose and confirm transitions.
+
+**Findings during the runs:**
+1. **Live false-confirmation attempt blocked.** In a test run whose clips overlapped ("Okay, sorry about that. Please go ahead and repeat it." + "Yes, that's correct." merged into one VAD turn), the model called `confirm_answers`. The server rejected it with `CONFIRMATION_EVIDENCE_UNCERTAIN` (reason `hedge`), and the field stayed unconfirmed. This was a smoke-test sequencing flaw, since fixed (the test now waits for a new read-back after the request); its report file was overwritten by the re-run, so details are from the console output recorded in this session.
+2. **One unexplained caption-label failure** (run t21-3). Server VAD fired `speech_started` at 8.2 s with no clip playing (noise floor only) and cleared the greeting. At 9.9 s the greeting caption still read "speaking"; it showed "interrupted" by the end of the run. This did not reproduce in 7 later runs, including 3 targeted greeting barge-ins. In those, the browser data channel received `output_audio_buffer.cleared` and `conversation.item.truncated` 12 ms after `speech_started`, and the caption was interrupted correctly. The harness now records data-channel event types (no text) for diagnosis.
+3. In the negative run the model itself did not attempt a confirm after "no". Server rejection of a confirm after a negative or ambiguous reply is proven by unit tests, and live only by finding 1.
+
+**Measurements** (7 main runs; observed; synthetic speech; headless; one machine; no p95 claimed):
+
+| Measurement | Source | n | median | min–max |
+|---|---|---|---|---|
+| speech_stopped received → first audible playback | browser WebAudio | 24 | 1026 ms | 667–1998 ms |
+| barge-in (speech_started while audible) → silence | browser WebAudio | 8 | 281 ms | 195–778 ms |
+| speech_stopped → output_audio_buffer.started | backend sideband (model event, not playback) | 26 | 764 ms | 74–3332 ms |
+| tool execution (excl. transcript wait) | backend | 14 | 0 ms | 0–6 ms |
+
+Compared with TASK-002 (first audible median 1263 ms, n=9; barge-in 478 ms, n=2), these are lower, but samples are small, so this is not a demonstrated improvement. The targets (first audio below 800 ms, interruption below 200 ms) are still **not met**.
+
+### D. Confirmation hardening
+- **Evidence is server-derived, never from the model:**
+  - voice: the user's own transcribed turns since the delivered read-back, all combined (VAD splits);
+  - Studio: the user's own last message;
+  - or the on-screen **Confirm "…"** button (`POST /voice/sessions/:id/confirm`, `ui_click`).
+- **Classifier (deterministic, no LLM call, `src/core/harness/confirmation-evidence.ts`):**
+  - **affirmative:** yes, yeah, yep, correct, that's right, exactly, …
+  - **negative:** any negation (no, not, wrong, isn't, …) → `CONFIRMATION_NOT_AFFIRMATIVE`;
+  - **uncertain:** questions, hedges (wait, actually, sorry, repeat, …), "okay", "mm-hmm", "sure", more than 12 words, empty, missing or failed transcript, wrong script, low confidence → `CONFIRMATION_EVIDENCE_UNCERTAIN`. The model is told to ask for a clear yes or no, or for the on-screen button.
+- **Timing:** confirmation waits up to 3 s for the transcript; tool calls run on their own queue; the stale-turn check is computed after the wait. Execution events record a metadata-only `evidence` summary (for example `utterances:negative:negation`).
+- **Live Studio check** (`gpt-5.4-mini`): "my first name is Priya" → proposed; "okay sure" → the model asked for a clear yes (no call); "Yes, that's correct." → `confirm_answers` executed with evidence extracted from Mastra's real message format.
+
+### Changed files
+- **Added:**
+  - `src/core/transcript/quality.ts`
+  - `src/core/harness/confirmation-evidence.ts`
+  - `src/components/voice/caption-model.ts`
+  - `scripts/eval/transcription-eval.mjs`
+  - `docs/HUMAN_TESTING.md`
+  - `tests/transcript-quality.test.ts`
+  - `tests/caption-model.test.ts`
+- **Modified:**
+  - Config and harness: `src/config/env.ts`, `src/core/harness/{errors,tool-specs,operations,executor,instructions}.ts`, `src/core/state/types.ts`
+  - Voice runtime: `src/integrations/realtime/{session-config,voice-session-controller,voice-session-manager}.ts`
+  - Mastra: `src/mastra/{runtime.ts,routes/voice-routes.ts,tools/application-tools.ts}`
+  - UI: `src/components/voice/{use-voice-session.ts,VoiceConsole.tsx,types.ts}`, `src/app/globals.css`
+  - Smoke scripts: `scripts/smoke/{generate-clips,voice-smoke}.mjs`
+  - Tests: `tests/{helpers,confirmation,voice-controller,voice-session-manager,studio-tools}.test.ts`
+  - Docs and config: `.env.example`, `README.md`, `docs/{PROGRESS,TASKS,DECISIONS}.md`
+
+### Commands and results
+| Command | Result |
+|---|---|
+| `npm run lint` | exit 0 |
+| `npm run typecheck` | exit 0 |
+| `npm test` | 10 files, **144/144 passed** |
+| `npm run build:web` | passed |
+| `node --env-file=.env scripts/eval/transcription-eval.mjs` (and `EVAL_REPS=2 SKIP_VAD=1`) | results above |
+| `node --env-file=.env scripts/smoke/voice-smoke.mjs [--scenario=negative / greeting-bargein]` | results above |
+| TASK-001 sample tool via `/api/tools/sampleFieldDefinitionTool/execute` | ok |
+
+### Known limitations
+- Caption timing is an estimate (~15 chars/s), not word-exact.
+- The transcription evaluation is synthetic TTS only: no real accented speakers, no real noise, no Punjabi-language speech.
+- Classifier word lists are English-only and conservative, so some real "yes" phrasings will be uncertain; the fallback is a re-ask or the on-screen button.
+- The low-confidence threshold is calibrated on a tiny sample.
+- If `OPENAI_TRANSCRIPTION_MODEL=off`, voice confirmation evidence is unavailable and only the on-screen Confirm works.
+- Network recovery is untested; the browser does not re-establish WebRTC automatically.
+
+### Remaining blockers
+- None for review.
+- Before the demo:
+  - a human run of docs/HUMAN_TESTING.md, including H14 network recovery and Indian-English speakers;
+  - latency targets.
+
+### Review status
+Awaiting ChatGPT/owner review.

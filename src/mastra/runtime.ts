@@ -35,6 +35,7 @@ export const voiceSessions = new VoiceSessionManager({
     voice: env.OPENAI_REALTIME_VOICE,
     transcriptionModel: env.OPENAI_TRANSCRIPTION_MODEL,
     turnDetection: env.VOICE_TURN_DETECTION,
+    vadSilenceMs: env.VOICE_VAD_SILENCE_MS ?? null,
   },
 });
 voiceSessions.startSweeper();

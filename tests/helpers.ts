@@ -1,3 +1,4 @@
+import type { ConfirmationEvidence } from "@/core/harness/confirmation-evidence";
 import { createExecutor, type ExecutionRequest } from "@/core/harness/executor";
 import type { TurnContext } from "@/core/harness/operations";
 import { applyPresentation, type PresentationOutcome } from "@/core/harness/presentation";
@@ -13,13 +14,22 @@ export async function setup(sessionId = "sess_a") {
   const scope: TrustedScope = { sessionId, applicationId: `app_${sessionId}`, actorId: "demo-actor", channel: "voice" };
   await repo.createSession(scope, [FIRST_NAME]);
   let call = 0;
-  const run = (toolName: string, rawArguments: unknown, turn: Partial<TurnContext> = {}, toolCallId = `call_${++call}`) => {
+  /** Confirm calls get an affirmative user utterance in the calling turn unless evidence is given. */
+  const run = (
+    toolName: string,
+    rawArguments: unknown,
+    turn: Partial<TurnContext> = {},
+    toolCallId = `call_${++call}`,
+    evidence?: ConfirmationEvidence,
+  ) => {
+    const fullTurn = { turnId: "turn_1", responseId: "resp_1", userTurnSeq: 1, stale: false, ...turn };
     const req: ExecutionRequest = {
       scope,
       toolName,
       rawArguments,
       toolCallId,
-      turn: { turnId: "turn_1", responseId: "resp_1", userTurnSeq: 1, stale: false, ...turn },
+      turn: fullTurn,
+      ...(evidence ? { evidence } : toolName === "confirm_answers" ? { evidence: saidYes(fullTurn.userTurnSeq) } : {}),
     };
     return execute(req);
   };
@@ -42,4 +52,15 @@ export const confirmArgs = (expectedVersion: number, proposalId: string) => ({
 export function proposalIdOf(result: { ok: boolean; data?: unknown }): string {
   const data = result.data as { proposals: { proposalId: string }[] };
   return data.proposals[0]!.proposalId;
+}
+
+export const utterance = (userTurnSeq: number, transcript: string | null, status: "completed" | "failed" | "missing" = "completed") => ({
+  userTurnSeq,
+  status,
+  transcript,
+  quality: null,
+});
+
+export function saidYes(userTurnSeq: number): ConfirmationEvidence {
+  return { kind: "utterances", turns: [utterance(userTurnSeq, "Yes, that's correct.")] };
 }

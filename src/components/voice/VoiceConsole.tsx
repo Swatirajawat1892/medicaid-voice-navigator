@@ -1,5 +1,7 @@
 "use client";
 
+import { useState } from "react";
+import { assistantLabel, displayedText, type Caption, type CaptionState } from "./caption-model";
 import type { FieldView, SessionSnapshot } from "./types";
 import { useVoiceSession, type LocalMetric } from "./use-voice-session";
 
@@ -57,25 +59,7 @@ export function VoiceConsole() {
           <audio ref={bindAudio} autoPlay />
         </section>
 
-        <section className="card">
-          <h2>Transcript</h2>
-          <p className="note" style={{ marginTop: 0 }}>
-            Captions from the voice provider, for display only. The form on the right comes from backend state, not from these captions.
-          </p>
-          <div className="transcript">
-            {v.transcript.length === 0 && <div className="empty">No conversation yet.</div>}
-            {v.transcript.map((t) => (
-              <div key={t.id} className={`msg ${t.role}`}>
-                <small>
-                  {t.role === "user" ? "You" : "Assistant"}
-                  {t.interrupted ? " · interrupted" : ""}
-                  {!t.final ? " · …" : ""}
-                </small>
-                {t.text}
-              </div>
-            ))}
-          </div>
-        </section>
+        <Captions state={v.captions} />
       </div>
 
       <div className="stack">
@@ -84,8 +68,14 @@ export function VoiceConsole() {
           {v.snapshot?.application ? (
             <>
               {v.snapshot.application.fields.map((f) => (
-                <FieldCard key={f.fieldId} field={f} />
+                <FieldCard
+                  key={f.fieldId}
+                  field={f}
+                  canConfirm={v.phase === "connected"}
+                  onConfirm={(proposalId) => void v.confirmOnScreen(proposalId, v.snapshot!.application!.version)}
+                />
               ))}
+              {v.confirmError && <div className="error">On-screen confirmation rejected: {v.confirmError}</div>}
               <div className="note">
                 State version {v.snapshot.application.version} · application {v.snapshot.session.applicationId.slice(0, 20)}…
               </div>
@@ -109,7 +99,60 @@ export function VoiceConsole() {
   );
 }
 
-function FieldCard({ field }: { field: FieldView }) {
+function Captions({ state }: { state: CaptionState }) {
+  const [raw, setRaw] = useState(false);
+  const visible = state.captions.filter((c) => c.role === "user" || raw || c.phase !== "queued");
+  return (
+    <section className="card">
+      <h2>Transcript</h2>
+      <p className="note" style={{ marginTop: 0 }}>
+        Captions are for display only; the form comes from backend state. Assistant captions follow actual audio playback at an estimated
+        speaking rate (not word-exact).
+      </p>
+      <div className="transcript">
+        {visible.length === 0 && <div className="empty">No conversation yet.</div>}
+        {visible.map((c) => (
+          <CaptionRow key={c.key} caption={c} raw={raw} />
+        ))}
+      </div>
+      <label className="note" style={{ display: "block", marginTop: 10 }}>
+        <input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} /> Developer: show raw generated text (may include words
+        that were never played)
+      </label>
+    </section>
+  );
+}
+
+function CaptionRow({ caption: c, raw }: { caption: Caption; raw: boolean }) {
+  if (c.role === "user") {
+    const flags = c.quality?.uncertain ? c.quality.reasons : [];
+    return (
+      <div className="msg user">
+        <small>
+          You
+          {c.status === "pending" ? " · …" : c.status === "partial" ? " · transcribing" : c.status === "failed" ? " · transcription failed" : ""}
+          {flags.length > 0 && <span className="flag"> · uncertain transcription ({flags.join(", ").replaceAll("_", " ")})</span>}
+        </small>
+        {c.text || (c.status === "failed" ? "(not available)" : "…")}
+      </div>
+    );
+  }
+  const shown = displayedText(c);
+  return (
+    <div className={`msg assistant${c.phase === "interrupted" ? " interrupted" : ""}`}>
+      <small>Assistant · {assistantLabel(c)}</small>
+      {shown}
+      {c.phase === "interrupted" && <span className="note"> —</span>}
+      {raw && c.received !== shown && (
+        <div className="raw">
+          <small>generated text ({c.transcriptDone ? "complete" : "streaming"}):</small> {c.received}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FieldCard({ field, canConfirm, onConfirm }: { field: FieldView; canConfirm: boolean; onConfirm: (proposalId: string) => void }) {
   const presentation = field.proposed?.presentation;
   return (
     <div className="field">
@@ -136,6 +179,14 @@ function FieldCard({ field }: { field: FieldView }) {
         <dt>Confirmed</dt>
         <dd>{field.confirmed ? `${field.confirmed.value} (v${field.confirmed.confirmedVersion})` : "—"}</dd>
       </dl>
+      {field.proposed && (
+        <div className="controls" style={{ marginTop: 10 }}>
+          <button onClick={() => onConfirm(field.proposed!.proposalId)} disabled={!canConfirm}>
+            Confirm “{field.proposed.value}” on screen
+          </button>
+          <span className="note" style={{ marginTop: 0 }}>Only if this value is correct.</span>
+        </div>
+      )}
     </div>
   );
 }

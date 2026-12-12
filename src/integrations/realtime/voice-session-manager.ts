@@ -18,6 +18,7 @@ export type VoiceErrorCode =
   | "SESSION_ENDED"
   | "INVALID_SDP"
   | "INVALID_METRIC"
+  | "INVALID_CONFIRMATION"
   | "UPSTREAM_CALL_FAILED"
   | "UPSTREAM_NO_CALL_ID";
 
@@ -39,6 +40,10 @@ export const ClientMetricSchema = z
   })
   .strict();
 export type ClientMetric = z.infer<typeof ClientMetricSchema> & { atMs: number };
+
+export const ScreenConfirmationSchema = z
+  .object({ proposalId: z.string().min(1).max(64), expectedVersion: z.number().int().min(0) })
+  .strict();
 
 interface VoiceSession {
   scope: TrustedScope;
@@ -236,6 +241,51 @@ export class VoiceSessionManager {
     if (!parsed.success) throw new VoiceError("INVALID_METRIC", 400);
     session.clientMetrics.push({ ...parsed.data, atMs: this.now() - session.createdAt });
     if (session.clientMetrics.length > 100) session.clientMetrics.shift();
+  }
+
+  /**
+   * Explicit on-screen confirmation by the user (the value is visible next to
+   * the button). Runs through the shared executor with ui_click evidence and a
+   * server-generated call ID; the model is informed afterwards.
+   */
+  async confirmOnScreen(session: VoiceSession, raw: unknown) {
+    if (session.status === "ended" || session.status === "failed") throw new VoiceError("SESSION_ENDED", 409);
+    const parsed = ScreenConfirmationSchema.safeParse(raw);
+    if (!parsed.success) throw new VoiceError("INVALID_CONFIRMATION", 400);
+    const state = await this.opts.repo.getState(session.scope.sessionId);
+    const fieldId =
+      Object.values(state?.answers ?? {}).find((a) => a.proposed?.proposalId === parsed.data.proposalId)?.fieldId ??
+      "applicant.first_name";
+    const { result, event } = await this.opts.execute({
+      scope: session.scope,
+      toolName: "confirm_answers",
+      rawArguments: { expectedVersion: parsed.data.expectedVersion, confirmations: [{ proposalId: parsed.data.proposalId, fieldId }] },
+      toolCallId: `ui_${randomUUID()}`,
+      turn: { turnId: "ui", responseId: null, userTurnSeq: session.controller.tracker.currentUserTurnSeq, stale: false },
+      evidence: { kind: "ui_click" },
+    });
+    session.controller.record({
+      kind: "screen_confirmation",
+      status: event.outcome,
+      ...(event.code ? { code: event.code } : {}),
+      version: event.versionAfter,
+    });
+    if (result.ok && !result.replayed) {
+      this.send(session, {
+        type: "conversation.item.create",
+        item: {
+          type: "message",
+          role: "system",
+          content: [
+            {
+              type: "input_text",
+              text: `The user confirmed ${fieldId} on screen. It is now confirmed. Current application state version: ${result.version}. Do not ask to confirm it again.`,
+            },
+          ],
+        },
+      });
+    }
+    return result;
   }
 
   async end(session: VoiceSession, reason: string): Promise<void> {

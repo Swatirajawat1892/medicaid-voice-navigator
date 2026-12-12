@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { mastra } from "@/mastra";
 import { repo, STUDIO_SCOPE } from "@/mastra/runtime";
-import { confirmAnswersTool, proposeAnswersTool } from "@/mastra/tools/application-tools";
+import { confirmAnswersTool, lastUserText, proposeAnswersTool } from "@/mastra/tools/application-tools";
 import { FIRST_NAME } from "./helpers";
 
 type Ctx = Parameters<NonNullable<typeof proposeAnswersTool.execute>>[1];
-const agentCtx = (runId: string, toolCallId: string) => ({ agent: { agentId: "medicaid-assistant", toolCallId, runId, messages: [], suspend: async () => {} } }) as unknown as Ctx;
+const agentCtx = (runId: string, toolCallId: string, userText?: string) =>
+  ({
+    agent: {
+      agentId: "medicaid-assistant",
+      toolCallId,
+      runId,
+      messages: userText ? [{ role: "user", content: { format: 2, parts: [{ type: "text", text: userText }] } }] : [],
+      suspend: async () => {},
+    },
+  }) as unknown as Ctx;
 
 async function call(tool: typeof proposeAnswersTool, input: unknown, ctx?: Ctx) {
   if (!tool.execute) throw new Error("no execute");
@@ -46,7 +55,18 @@ describe("Mastra registration and Studio tool wrappers", () => {
     const sameRun = await call(confirmAnswersTool, args, agentCtx("run_1", "tc_2"));
     expect(sameRun).toMatchObject({ ok: false, code: "CONFIRMATION_NOT_PRESENTED" });
 
-    const nextRun = await call(confirmAnswersTool, args, agentCtx("run_2", "tc_3"));
+    const negative = await call(confirmAnswersTool, args, agentCtx("run_2", "tc_3", "No, it's Anna."));
+    expect(negative).toMatchObject({ ok: false, code: "CONFIRMATION_NOT_AFFIRMATIVE" });
+
+    const nextRun = await call(confirmAnswersTool, args, agentCtx("run_3", "tc_4", "Yes, that's correct."));
     expect(nextRun).toMatchObject({ ok: true, version: p.version + 1 });
+  });
+
+  it("reads the user's text from the supported message shapes", () => {
+    expect(lastUserText([{ role: "user", content: "yes" }, { role: "assistant", content: "ok" }])).toBe("yes");
+    expect(lastUserText([{ role: "user", content: [{ type: "text", text: "yes please" }] }])).toBe("yes please");
+    expect(lastUserText([{ role: "user", content: { format: 2, parts: [{ type: "text", text: "yep" }] } }])).toBe("yep");
+    expect(lastUserText([{ role: "assistant", content: "Is that right?" }])).toBeNull();
+    expect(lastUserText(undefined)).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { ConfirmationEvidence, EvidenceDecision } from "./confirmation-evidence";
 import { getFieldDefinition, isWritableField } from "../form-engine/field-catalog";
 import type { ApplicationStateRepository } from "../state/repository";
 import type { ExecutionEvent, ExecutionOutcome, SessionRecord, TrustedScope } from "../state/types";
@@ -15,6 +16,8 @@ export interface ExecutionRequest {
   /** Provider/agent tool-call ID observed by the server; the idempotency key. */
   toolCallId: string;
   turn: TurnContext;
+  /** Server-derived user evidence for confirmations (never from the model). */
+  evidence?: ConfirmationEvidence;
 }
 
 export interface ExecutorDeps {
@@ -42,13 +45,15 @@ export function createExecutor(deps: ExecutorDeps) {
     const started = clock();
     const toolName = isToolName(req.toolName) ? req.toolName : "unknown";
 
-    const reject = (code: ErrorCode, details: { currentVersion?: number; fields?: string[] } = {}): ToolResult => ({
+    let evidenceDecision: EvidenceDecision | null = null;
+    const reject = (code: ErrorCode, details: { currentVersion?: number; fields?: string[]; reason?: string } = {}): ToolResult => ({
       ok: false,
       tool: toolName,
       code,
       message: ERROR_MESSAGES[code],
       ...(details.currentVersion !== undefined ? { currentVersion: details.currentVersion } : {}),
       ...(details.fields?.length ? { fields: details.fields.slice(0, 5) } : {}),
+      ...(details.reason ? { reason: details.reason } : {}),
     });
 
     const makeEvent = (
@@ -69,6 +74,7 @@ export function createExecutor(deps: ExecutorDeps) {
       outcome,
       code: result.ok ? null : result.code,
       fieldIds,
+      evidence: evidenceDecision ? `${req.evidence?.kind ?? "none"}:${evidenceDecision.verdict}:${evidenceDecision.reason}` : null,
       versionBefore,
       versionAfter,
       durationMs: Math.round((clock() - started) * 100) / 100,
@@ -150,7 +156,14 @@ export function createExecutor(deps: ExecutorDeps) {
           return finish("rejected", reject("STALE_VERSION", { currentVersion: draft.state.version }), true);
         }
 
-        const ctx = { toolCallId, turn, now: now(), newProposalId };
+        const ctx = {
+          toolCallId,
+          turn,
+          now: now(),
+          newProposalId,
+          ...(req.evidence ? { evidence: req.evidence } : {}),
+          onEvidenceDecision: (d: EvidenceDecision) => (evidenceDecision = d),
+        };
         // Operations validate fully before mutating; on rejection we restore the
         // untouched snapshot so no partial change is committed.
         const snapshot = structuredClone(draft.state);

@@ -11,6 +11,12 @@ Remaining development window is Saturday evening + Sunday + Monday (14 Dec). Tim
 - [x] Speak a synthetic name, observe candidate in UI, confirm it explicitly; interrupt agent, no stale confirmation. Permanent key absent from browser. Test stale/duplicate operations. If native Mastra voice experiment already working, compare for at most 30 min; don't derail direct path.
   - Verified with an automated real-audio browser smoke test (synthetic TTS input, 3/3). A human-voice rehearsal is still pending (TASK-005). Native Mastra voice was not compared: there was no existing experiment.
 
+## TASK-002.1 — Caption accuracy, playback sync, confirmation hardening (P0) — DONE 2026-12-12, awaiting review
+- [x] Compare gpt-4o-mini-transcribe vs gpt-4o-transcribe on identical synthetic fixtures; domain prompt; language en; VAD segmentation; unexpected-script flagging.
+- [x] Caption lifecycle: received vs displayed text, playback-driven reveal, interruption fencing, raw developer view; regression tests.
+- [x] Confirmation evidence from the user's own transcript (or on-screen Confirm); negative/ambiguous/uncertain never confirms.
+- [x] Re-run voice smoke tests; human testing instructions (docs/HUMAN_TESTING.md). Network recovery still untested.
+
 ## TASK-003 — Domain + persistence (P0)
 - [ ] PostgreSQL state, schema and transactional executor; members and 25–35 selected logical fields; confirmation, correction, deferred answers, branching for non-applicant, A/E; scoped live UI. Tests E03–E12. Resume from canonical DB after reconnect.
 

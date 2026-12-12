@@ -1,5 +1,6 @@
 import { normalizeFieldValue } from "../form-engine/field-catalog";
 import type { ApplicationState, Proposal } from "../state/types";
+import { evaluateEvidence, type ConfirmationEvidence, type EvidenceDecision } from "./confirmation-evidence";
 import { ToolRejection } from "./errors";
 import type { ConfirmAnswersArgs, ProposeAnswersArgs } from "./tool-specs";
 
@@ -16,6 +17,10 @@ export interface TurnContext {
 export interface OperationContext {
   toolCallId: string;
   turn: TurnContext;
+  /** Server-derived user evidence (required for confirmation). */
+  evidence?: ConfirmationEvidence;
+  /** Set by confirmAnswers so the executor can record it (metadata only). */
+  onEvidenceDecision?: (decision: EvidenceDecision) => void;
   now: Date;
   newProposalId: () => string;
 }
@@ -67,9 +72,12 @@ export function proposeAnswers(state: ApplicationState, args: ProposeAnswersArgs
 
 /**
  * Confirmation policy (server-enforced, independent of what the model claims):
- * the proposal must be the current pending one, its read-back must have been
- * delivered without interruption, and the call must come from a response to a
- * user turn finalized after that delivery.
+ * - the proposal must be the current pending one;
+ * - on-screen confirmation (ui_click) is explicit and sufficient;
+ * - otherwise its read-back must have been delivered without interruption, the
+ *   call must come from a response to a user turn finalized after that
+ *   delivery, and the user's own words since the read-back must be clearly
+ *   affirmative (negative or uncertain evidence never confirms).
  */
 export function confirmAnswers(state: ApplicationState, args: ConfirmAnswersArgs, ctx: OperationContext) {
   assertUniqueFields(args.confirmations.map((c) => c.fieldId));
@@ -80,6 +88,10 @@ export function confirmAnswers(state: ApplicationState, args: ConfirmAnswersArgs
     if (!proposal || proposal.proposalId !== c.proposalId || proposal.status !== "pending") {
       throw new ToolRejection("PROPOSAL_NOT_CURRENT", { fields: [`confirmations.${i}.proposalId`] });
     }
+    if (ctx.evidence?.kind === "ui_click") {
+      ctx.onEvidenceDecision?.({ verdict: "affirmative", reason: "ui_click" });
+      return { answer, proposal };
+    }
     if (proposal.presentation === "interrupted") throw new ToolRejection("CONFIRMATION_PROMPT_INTERRUPTED");
     if (proposal.presentation === "not_presented" || proposal.deliveredAtUserTurnSeq === null) {
       throw new ToolRejection("CONFIRMATION_NOT_PRESENTED");
@@ -87,6 +99,10 @@ export function confirmAnswers(state: ApplicationState, args: ConfirmAnswersArgs
     if (ctx.turn.userTurnSeq <= proposal.deliveredAtUserTurnSeq) {
       throw new ToolRejection("CONFIRMATION_REQUIRES_USER_REPLY");
     }
+    const decision = evaluateEvidence(ctx.evidence, proposal.deliveredAtUserTurnSeq);
+    ctx.onEvidenceDecision?.(decision);
+    if (decision.verdict === "negative") throw new ToolRejection("CONFIRMATION_NOT_AFFIRMATIVE", { reason: decision.reason });
+    if (decision.verdict === "uncertain") throw new ToolRejection("CONFIRMATION_EVIDENCE_UNCERTAIN", { reason: decision.reason });
     return { answer, proposal };
   });
 

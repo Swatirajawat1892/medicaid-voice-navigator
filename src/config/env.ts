@@ -20,9 +20,13 @@ const EnvSchema = z.object({
   // Model IDs verified against GET /v1/models for the configured key on 2026-12-12.
   OPENAI_REALTIME_MODEL: z.string().regex(/^gpt-realtime[a-z0-9.-]*$/).default("gpt-realtime-2.1"),
   OPENAI_REALTIME_VOICE: z.enum(REALTIME_VOICES).default("marin"),
-  // "off" disables user-speech transcription (captions only; never form state).
-  OPENAI_TRANSCRIPTION_MODEL: z.string().min(1).default("gpt-4o-mini-transcribe"),
+  // User-speech transcription: captions and confirmation evidence (never form
+  // state). Default chosen by the TASK-002.1 evaluation; "off" disables it,
+  // which makes voice confirmation evidence unavailable (on-screen Confirm only).
+  OPENAI_TRANSCRIPTION_MODEL: z.string().min(1).default("gpt-4o-transcribe"),
   VOICE_TURN_DETECTION: z.enum(["server_vad", "semantic_vad"]).default("server_vad"),
+  // Optional server_vad silence window override (provider default observed: 500 ms).
+  VOICE_VAD_SILENCE_MS: z.coerce.number().int().min(200).max(2000).optional(),
   // Mastra model-router ID for the Studio text agent.
   MASTRA_AGENT_MODEL: z.string().regex(/^openai\/[a-z0-9.-]+$/).default("openai/gpt-5.4-mini"),
 });
@@ -63,6 +67,7 @@ export function describeEnv(env: AppEnv) {
     realtimeVoice: env.OPENAI_REALTIME_VOICE,
     transcriptionModel: env.OPENAI_TRANSCRIPTION_MODEL,
     turnDetection: env.VOICE_TURN_DETECTION,
+    vadSilenceMs: env.VOICE_VAD_SILENCE_MS ?? null,
     agentModel: env.MASTRA_AGENT_MODEL,
   };
 }

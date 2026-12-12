@@ -58,10 +58,3 @@ export interface SessionSnapshot {
 
 export type Phase = "idle" | "requesting_mic" | "connecting" | "connected" | "ending" | "ended" | "error";
 
-export interface TranscriptItem {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  final: boolean;
-  interrupted: boolean;
-}

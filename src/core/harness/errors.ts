@@ -22,6 +22,8 @@ export const ERROR_MESSAGES = {
   CONFIRMATION_NOT_PRESENTED: "The proposed value has not been read back to the user yet. Read it back and ask for confirmation.",
   CONFIRMATION_PROMPT_INTERRUPTED: "The confirmation question was interrupted. Ask again and wait for an explicit answer.",
   CONFIRMATION_REQUIRES_USER_REPLY: "Confirmation requires the user's explicit reply after the read-back.",
+  CONFIRMATION_NOT_AFFIRMATIVE: "The user's reply was not a confirmation. Do not confirm; ask what the correct value is.",
+  CONFIRMATION_EVIDENCE_UNCERTAIN: "The user's reply could not be verified as a clear yes. Ask them to answer yes or no, or to press Confirm on screen.",
   INTERNAL_ERROR: "The operation failed and was not applied.",
 } as const;
 
@@ -30,7 +32,7 @@ export type ErrorCode = keyof typeof ERROR_MESSAGES;
 export class ToolRejection extends Error {
   constructor(
     public readonly code: ErrorCode,
-    public readonly details: { currentVersion?: number; fields?: string[] } = {},
+    public readonly details: { currentVersion?: number; fields?: string[]; reason?: string } = {},
   ) {
     super(code);
     this.name = "ToolRejection";
