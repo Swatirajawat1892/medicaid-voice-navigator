@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
+// Run via `npm test` (scripts/run-vitest.mjs), which normalizes the Windows
+// drive-letter casing of the cwd before Vitest starts.
 export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },

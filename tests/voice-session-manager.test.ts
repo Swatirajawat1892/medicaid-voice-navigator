@@ -1,0 +1,169 @@
+import { EventEmitter } from "node:events";
+import { describe, expect, it } from "vitest";
+import { createExecutor } from "@/core/harness/executor";
+import { InMemoryApplicationStateRepository } from "@/core/state/in-memory-repository";
+import type { RealtimeCallsApi, SidebandSocket } from "@/integrations/realtime/openai-calls";
+import { VoiceError, VoiceSessionManager } from "@/integrations/realtime/voice-session-manager";
+
+const FAKE_KEY = "sk-test-NEVER-IN-BROWSER-0123456789";
+
+class FakeSocket extends EventEmitter implements SidebandSocket {
+  readyState = 0;
+  sent: string[] = [];
+  closed = false;
+  open() {
+    this.readyState = 1;
+    this.emit("open");
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.closed = true;
+    this.readyState = 3;
+  }
+}
+
+function setup(opts: { maxActiveSessions?: number; failCreate?: boolean } = {}) {
+  const repo = new InMemoryApplicationStateRepository();
+  const sockets: FakeSocket[] = [];
+  const calls: { sdp: string; session: unknown }[] = [];
+  const hangups: string[] = [];
+  const api: RealtimeCallsApi = {
+    async createCall(sdp, session) {
+      if (opts.failCreate) throw new Error(`upstream said: ${FAKE_KEY}`);
+      calls.push({ sdp, session });
+      return { answerSdp: "v=0\r\nanswer", callId: "rtc_test123" };
+    },
+    async hangup(callId) {
+      hangups.push(callId);
+    },
+    openSideband() {
+      const s = new FakeSocket();
+      sockets.push(s);
+      return s;
+    },
+  };
+  let now = 1_000_000;
+  const mgr = new VoiceSessionManager({
+    repo,
+    execute: createExecutor({ repo }),
+    api,
+    config: { model: "gpt-realtime-2.1", voice: "marin", transcriptionModel: "gpt-4o-mini-transcribe", turnDetection: "server_vad" },
+    now: () => now,
+    maxActiveSessions: opts.maxActiveSessions ?? 3,
+    ttlMs: 60_000,
+    retainEndedMs: 10_000,
+  });
+  return { mgr, repo, sockets, calls, hangups, advance: (ms: number) => (now += ms) };
+}
+
+describe("VoiceSessionManager", () => {
+  it("issues a session token and rejects wrong or missing tokens uniformly", async () => {
+    const { mgr } = setup();
+    const created = await mgr.create();
+    expect(created.sessionToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(() => mgr.authorize(created.sessionId, "nope")).toThrow(VoiceError);
+    expect(() => mgr.authorize(created.sessionId, undefined)).toThrow(VoiceError);
+    expect(() => mgr.authorize("vs_other", created.sessionToken)).toThrow(VoiceError);
+    expect(mgr.authorize(created.sessionId, created.sessionToken)).toBeTruthy();
+  });
+
+  it("limits concurrent active sessions", async () => {
+    const { mgr } = setup({ maxActiveSessions: 1 });
+    await mgr.create();
+    await expect(mgr.create()).rejects.toMatchObject({ code: "TOO_MANY_SESSIONS" });
+  });
+
+  it("starts the call once with tools + instructions, opens the sideband, and routes events", async () => {
+    const { mgr, sockets, calls } = setup();
+    const created = await mgr.create();
+    const s = mgr.authorize(created.sessionId, created.sessionToken);
+    const answer = await mgr.startCall(s, "v=0\r\noffer");
+    expect(answer).toBe("v=0\r\nanswer");
+    const session = calls[0]!.session as { type: string; model: string; tools: { name: string }[]; audio: { output: { voice: string } } };
+    expect(session).toMatchObject({ type: "realtime", model: "gpt-realtime-2.1", audio: { output: { voice: "marin" } } });
+    expect(session.tools.map((t) => t.name)).toEqual(["propose_answers", "confirm_answers"]);
+    await expect(mgr.startCall(s, "v=0\r\noffer")).rejects.toMatchObject({ code: "CALL_ALREADY_STARTED" });
+
+    sockets[0]!.open();
+    expect(sockets[0]!.sent.map((m) => JSON.parse(m).type)).toEqual(["response.create"]); // opening greeting
+    sockets[0]!.emit("message", Buffer.from(JSON.stringify({ type: "input_audio_buffer.committed", item_id: "u1" })));
+    sockets[0]!.emit("message", Buffer.from("not json"));
+    await new Promise((r) => setTimeout(r, 0));
+    const snap = await mgr.snapshot(s);
+    expect(snap.session.sidebandStatus).toBe("open");
+    expect(snap.timeline.map((e) => e.kind)).toEqual(expect.arrayContaining(["call_created", "sideband_open", "user_turn_committed"]));
+  });
+
+  it("rejects non-SDP bodies", async () => {
+    const { mgr } = setup();
+    const c = await mgr.create();
+    await expect(mgr.startCall(mgr.authorize(c.sessionId, c.sessionToken), "hello")).rejects.toMatchObject({ code: "INVALID_SDP" });
+  });
+
+  it("maps upstream failures to a stable code without leaking upstream text", async () => {
+    const { mgr } = setup({ failCreate: true });
+    const c = await mgr.create();
+    const s = mgr.authorize(c.sessionId, c.sessionToken);
+    const err = await mgr.startCall(s, "v=0\r\noffer").catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: "UPSTREAM_CALL_FAILED", httpStatus: 502 });
+    expect(JSON.stringify(await mgr.snapshot(s))).not.toContain(FAKE_KEY);
+  });
+
+  it("end hangs up the call, closes the sideband and is idempotent", async () => {
+    const { mgr, sockets, hangups } = setup();
+    const c = await mgr.create();
+    const s = mgr.authorize(c.sessionId, c.sessionToken);
+    await mgr.startCall(s, "v=0\r\noffer");
+    sockets[0]!.open();
+    await mgr.end(s, "client_end");
+    await mgr.end(s, "client_end");
+    expect(hangups).toEqual(["rtc_test123"]);
+    expect(sockets[0]!.closed).toBe(true);
+    expect((await mgr.snapshot(s)).session).toMatchObject({ status: "ended", endReason: "client_end" });
+  });
+
+  it("reconnects the sideband after an unexpected close, up to the limit", async () => {
+    const { mgr, sockets } = setup();
+    const c = await mgr.create();
+    const s = mgr.authorize(c.sessionId, c.sessionToken);
+    await mgr.startCall(s, "v=0\r\noffer");
+    sockets[0]!.open();
+    sockets[0]!.emit("close", 1006);
+    expect((await mgr.snapshot(s)).session.sidebandStatus).toBe("reconnecting");
+    await new Promise((r) => setTimeout(r, 600));
+    expect(sockets).toHaveLength(2);
+    sockets[1]!.open();
+    expect(sockets[1]!.sent).toEqual([]); // no second greeting on reconnect
+  });
+
+  it("expires idle sessions and later deletes their state", async () => {
+    const { mgr, repo, advance } = setup();
+    const c = await mgr.create();
+    advance(61_000);
+    await mgr.sweep();
+    expect((await mgr.snapshot(mgr.authorize(c.sessionId, c.sessionToken))).session.endReason).toBe("expired");
+    advance(11_000);
+    await mgr.sweep();
+    expect(await repo.getState(c.sessionId)).toBeUndefined();
+    expect(() => mgr.authorize(c.sessionId, c.sessionToken)).toThrow(VoiceError);
+  });
+
+  it("the browser snapshot never contains the token or the API key", async () => {
+    const { mgr } = setup();
+    const c = await mgr.create();
+    const json = JSON.stringify(await mgr.snapshot(mgr.authorize(c.sessionId, c.sessionToken)));
+    expect(json).not.toContain(c.sessionToken);
+    expect(json).not.toContain("sk-");
+  });
+
+  it("validates client metrics", async () => {
+    const { mgr } = setup();
+    const c = await mgr.create();
+    const s = mgr.authorize(c.sessionId, c.sessionToken);
+    expect(() => mgr.recordClientMetric(s, { kind: "first_audible_after_speech_stopped", valueMs: 640 })).not.toThrow();
+    expect(() => mgr.recordClientMetric(s, { kind: "made_up", valueMs: 1 })).toThrow(VoiceError);
+    expect(() => mgr.recordClientMetric(s, { kind: "interruption_to_silence", valueMs: -5 })).toThrow(VoiceError);
+  });
+});

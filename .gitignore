@@ -26,3 +26,6 @@ transcripts/
 *.log
 .DS_Store
 Thumbs.db
+
+# local smoke-test artifacts (synthetic TTS clips, reports)
+.smoke/

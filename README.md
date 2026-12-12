@@ -6,18 +6,29 @@ Synthetic-data demo only. It does not connect to any EMR, determine eligibility,
 
 ```bash
 npm ci
-cp .env.example .env      # optional; defaults are safe
+cp .env.example .env      # then set OPENAI_API_KEY (server-side only)
 npm run dev:mastra        # Mastra server + Studio: http://localhost:4111
 npm run dev:web           # Next.js app:            http://localhost:3000
 ```
 
-Both bind to localhost only.
+Both bind to localhost only. Open http://localhost:3000, press **Start conversation** and allow the microphone. Mastra Studio (http://localhost:4111) shows the `medicaid-assistant` agent and the `propose_answers` / `confirm_answers` tools.
 
 ## Checks
 
 ```bash
 npm run lint
 npm run typecheck
-npm test
+npm test                  # use npm test (not npx vitest) on Windows; see docs/PROGRESS.md
 npm run build:web
 ```
+
+## Browser voice smoke test (optional, uses OpenAI)
+
+With both dev servers running:
+
+```bash
+node --env-file=.env scripts/smoke/generate-clips.mjs   # synthetic TTS clips -> .smoke/clips
+node --env-file=.env scripts/smoke/voice-smoke.mjs      # drives local Chrome; report -> .smoke/
+```
+
+The smoke test uses a test-only fake microphone that plays synthetic speech; it is not a human-speech test.

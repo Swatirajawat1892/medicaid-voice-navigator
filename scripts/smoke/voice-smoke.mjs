@@ -1,0 +1,168 @@
+// End-to-end browser voice smoke test (real Chrome, real WebRTC, real OpenAI
+// Realtime audio). The microphone is replaced by a test-only getUserMedia
+// override that plays SYNTHETIC TTS clips (fictional text) on cue. This is
+// machine speech, not a human; results are reported as such.
+// Prereqs: npm run dev:mastra, npm run dev:web, node --env-file=.env scripts/smoke/generate-clips.mjs
+// Usage:   node --env-file=.env scripts/smoke/voice-smoke.mjs [chromePath]
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+
+const CHROME = process.argv[2] ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const APP = "http://localhost:3000/";
+const KEY = process.env.OPENAI_API_KEY ?? "";
+const clips = Object.fromEntries(
+  await Promise.all(["name", "bargein", "goahead", "yes"].map(async (n) => [n, (await readFile(`.smoke/clips/${n}.wav`)).toString("base64")])),
+);
+
+const t0 = Date.now();
+const log = [];
+const step = (name, ok, extra = {}) => {
+  const entry = { atMs: Date.now() - t0, step: name, ok, ...extra };
+  log.push(entry);
+  console.log(`${ok ? "PASS" : "FAIL"} +${entry.atMs}ms ${name}${Object.keys(extra).length ? " " + JSON.stringify(extra) : ""}`);
+  return ok;
+};
+
+const browser = await chromium.launch({
+  executablePath: CHROME,
+  headless: true,
+  args: ["--autoplay-policy=no-user-gesture-required", "--use-fake-ui-for-media-stream"],
+});
+const context = await browser.newContext({ permissions: ["microphone"] });
+
+// Test-only fake microphone: a MediaStream fed by decoded TTS clips.
+await context.addInitScript(() => {
+  const ctx = new AudioContext({ sampleRate: 48000 });
+  const dest = ctx.createMediaStreamDestination();
+  // Real microphones always carry a noise floor. Pure digital silence lets the
+  // WebRTC encoder stop sending packets, so server VAD would never see speech
+  // end. Add a quiet (~-54 dBFS) white-noise floor to mimic a real mic.
+  const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+  const ch = noise.getChannelData(0);
+  for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * 0.002;
+  const floor = ctx.createBufferSource();
+  floor.buffer = noise;
+  floor.loop = true;
+  floor.connect(dest);
+  floor.start();
+  const buffers = {};
+  window.__loadClip = async (name, b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    buffers[name] = await ctx.decodeAudioData(bytes.buffer);
+    return buffers[name].duration;
+  };
+  window.__say = async (name) => {
+    await ctx.resume();
+    const src = ctx.createBufferSource();
+    src.buffer = buffers[name];
+    src.connect(dest);
+    src.start();
+    return buffers[name].duration;
+  };
+  window.__micStream = dest.stream;
+  navigator.mediaDevices.getUserMedia = async () => {
+    await ctx.resume();
+    return dest.stream;
+  };
+});
+
+const page = await context.newPage();
+let snapshot = null;
+const bodies = [];
+page.on("response", async (res) => {
+  if (!res.url().includes("/voice-api/")) return;
+  try {
+    const text = await res.text();
+    bodies.push(text);
+    if (res.url().endsWith("/state") && res.ok()) snapshot = JSON.parse(text);
+  } catch {
+    /* body unavailable */
+  }
+});
+
+const field = () => snapshot?.application?.fields?.[0];
+const audible = async () => (await page.locator(".chip", { hasText: "Assistant audio:" }).innerText()).includes("audible");
+const timeline = () => snapshot?.timeline ?? [];
+async function waitFor(fn, timeoutMs, intervalMs = 100) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await page.waitForTimeout(intervalMs);
+  }
+  return false;
+}
+async function waitSilentFor(ms, timeoutMs) {
+  let since = null;
+  return waitFor(async () => {
+    if (await audible()) since = null;
+    else since ??= Date.now();
+    return since !== null && Date.now() - since >= ms;
+  }, timeoutMs);
+}
+
+let failed = false;
+try {
+  await page.goto(APP);
+  for (const [n, b64] of Object.entries(clips)) await page.evaluate(([n, b]) => window.__loadClip(n, b), [n, b64]);
+  step("page loaded, clips decoded", true);
+
+  await page.getByRole("button", { name: "Start conversation" }).click();
+  if (!step("WebRTC connected", await waitFor(async () => (await page.locator(".chip", { hasText: "Connection:" }).innerText()).includes("Connected"), 20000))) throw new Error("connect");
+  step("sideband open", await waitFor(() => snapshot?.session?.sidebandStatus === "open", 10000));
+
+  if (!step("assistant greeting audible", await waitFor(audible, 25000))) throw new Error("no greeting");
+  step("greeting finished", await waitSilentFor(900, 30000));
+
+  await page.evaluate(() => window.__say("name"));
+  if (!step("propose_answers created a proposal", await waitFor(() => field()?.status === "proposed", 25000), { value: field()?.proposed?.value })) throw new Error("no proposal");
+  step("proposal not auto-confirmed", field()?.confirmed === null);
+
+  // Barge in during the read-back.
+  if (!step("read-back audible", await waitFor(audible, 15000))) throw new Error("no read-back");
+  await page.waitForTimeout(700);
+  await page.evaluate(() => window.__say("bargein"));
+  step("assistant audio cleared by barge-in (model event)", await waitFor(() => timeline().some((e) => e.kind === "model_audio_interrupted"), 10000));
+  step("read-back fenced as interrupted", await waitFor(() => field()?.proposed?.presentation === "interrupted", 10000));
+  step("still not confirmed after interruption", field()?.status === "proposed");
+
+  // Let the assistant respond, then ask it to repeat the read-back.
+  await waitFor(audible, 12000);
+  await waitSilentFor(1200, 30000);
+  await page.evaluate(() => window.__say("goahead"));
+  if (!step("re-asked read-back delivered", await waitFor(() => field()?.proposed?.presentation === "delivered", 35000))) throw new Error("no re-ask");
+  await waitSilentFor(800, 20000);
+
+  await page.evaluate(() => window.__say("yes"));
+  step("explicit yes confirmed the proposal", await waitFor(() => field()?.status === "confirmed", 25000), { value: field()?.confirmed?.value });
+  await waitSilentFor(1000, 20000);
+
+  await page.getByRole("button", { name: "End conversation" }).click();
+  step("session ended", await waitFor(() => snapshot?.session?.status === "ended", 10000));
+  step("call ended server-side (hangup, or already ended by peer close)", await waitFor(() => timeline().some((e) => e.kind === "call_hangup" || e.kind === "call_already_ended"), 15000));
+  step("fake mic tracks stopped", await page.evaluate(() => window.__micStream.getTracks().every((t) => t.readyState === "ended")));
+} catch (err) {
+  failed = true;
+  step(`aborted: ${err.message}`, false);
+} finally {
+  const html = await page.content().catch(() => "");
+  step("API key absent from all browser-received responses and DOM", KEY.length > 0 && !bodies.some((b) => b.includes(KEY)) && !html.includes(KEY));
+  const report = {
+    method: "Chrome headless + test-only fake mic playing synthetic TTS clips; real WebRTC to OpenAI Realtime",
+    chrome: browser.version(),
+    at: new Date().toISOString(),
+    session: snapshot?.session ?? null,
+    finalField: field() ?? null,
+    executionEvents: (snapshot?.executionEvents ?? []).map(({ toolName, outcome, code, turnId, versionBefore, versionAfter, durationMs }) => ({ toolName, outcome, code, turnId, versionBefore, versionAfter, durationMs })),
+    timelineKinds: timeline().map((e) => `${e.atMs}:${e.kind}${e.responseId ? `<${e.responseId.slice(-5)}>` : ""}${e.status ? `(${e.status}${e.reason ? "/" + e.reason : ""})` : ""}${e.items ? `{${e.items}}` : ""}${e.code ? `[${e.code}]` : ""}`),
+    transcriptRoles: await page.locator(".msg small").allInnerTexts().catch(() => []),
+    clientMetrics: snapshot?.clientMetrics ?? [],
+    serverAudioStartMs: timeline().filter((e) => e.kind === "model_audio_started" && e.sinceSpeechStoppedMs !== undefined).map((e) => e.sinceSpeechStoppedMs),
+    steps: log,
+  };
+  await mkdir(".smoke", { recursive: true });
+  await writeFile(".smoke/voice-smoke-report.json", JSON.stringify(report, null, 2));
+  await browser.close();
+  const fails = log.filter((s) => !s.ok).length;
+  console.log(`\n${fails === 0 && !failed ? "SMOKE PASSED" : `SMOKE FAILED (${fails} failing steps)`} — report: .smoke/voice-smoke-report.json`);
+  process.exitCode = fails === 0 && !failed ? 0 : 1;
+}
