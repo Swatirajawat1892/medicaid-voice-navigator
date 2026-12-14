@@ -17,6 +17,16 @@ Remaining development window is Saturday evening + Sunday + Monday (14 Dec). Tim
 - [x] Confirmation evidence from the user's own transcript (or on-screen Confirm); negative/ambiguous/uncertain never confirms.
 - [x] Re-run voice smoke tests; human testing instructions (docs/HUMAN_TESTING.md). Network recovery still untested.
 
+## TASK-002.2 — Critical voice regression fix (P0) — implemented 2026-12-14, awaiting owner microphone test and review
+- [x] Investigate 0681a9c vs c6e505e: effective session config, mic/track/peer handling, transcription prompt bias (eval with silence/noise fixtures; previous commit re-run in an isolated worktree).
+- [x] Transcription configurability: A mini/no prompt, B full/no prompt, C full/neutral (default), D full/domain; compared on identical fixtures in fresh sessions.
+- [x] Audio input settings (noise reduction, VAD threshold/silence/prefix, browser AGC) validated and reported (requested, provider-reported, browser-applied).
+- [x] Guarded input gate (`create_response:false`): candidate turns, bounded transcript wait, accept/reject/clarify, one response per accepted turn, rejected items deleted from context; late/duplicate/out-of-order events; greeting once.
+- [x] Proposal evidence for `propose_answers`; tightened yes; typed input; strengthened instructions; optional text-input mode.
+- [x] Metadata-only diagnostics (input turns table, effective audio config, app build); rejected speech hidden from the normal transcript.
+- [x] Regression tests (deterministic) and real-WebRTC smoke scenarios incl. silence and noise-only fixtures.
+- [ ] **Owner human microphone test (docs/HUMAN_TESTING.md, P1–P12 + A/B).** Not complete until done.
+
 ## TASK-003 — Domain + persistence (P0)
 - [ ] PostgreSQL state, schema and transactional executor; members and 25–35 selected logical fields; confirmation, correction, deferred answers, branching for non-applicant, A/E; scoped live UI. Tests E03–E12. Resume from canonical DB after reconnect.
 

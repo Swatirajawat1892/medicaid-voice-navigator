@@ -8,6 +8,13 @@ import type { Phase, SessionSnapshot } from "./types";
 const API = "/voice-api"; // Next.js rewrite -> Mastra /voice/*
 const POLL_MS = 500;
 const CAPTION_TICK_MS = 50;
+/** Fallback if the server does not send constraints (it always should). */
+const DEFAULT_MIC = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+/** Every RTCPeerConnection this page created and has not closed (diagnostics: detect leaks). */
+const livePeerConnections = new Set<RTCPeerConnection>();
+
+type MicConstraints = typeof DEFAULT_MIC;
 
 interface Active {
   attempt: number;
@@ -36,8 +43,11 @@ export function useVoiceSession() {
   const [playbackAudible, setPlaybackAudible] = useState(false);
   const [captions, dispatchCaption] = useReducer(captionReducer, initialCaptionState);
   const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [typedError, setTypedError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [metrics, setMetrics] = useState<LocalMetric[]>([]);
+  /** Browser-only mic facts; the device label never leaves the browser. */
+  const [micInfo, setMicInfo] = useState<({ label: string } & Record<string, unknown>) | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   /** Callback ref for the remote-audio element (keeps refs out of render output). */
@@ -107,6 +117,7 @@ export function useVoiceSession() {
     }
     a.pc?.getSenders().forEach((s) => s.track?.stop());
     a.pc?.close();
+    if (a.pc) livePeerConnections.delete(a.pc);
     a.mic?.getTracks().forEach((t) => t.stop());
     if (audioRef.current) audioRef.current.srcObject = null;
     Object.assign(a, { pc: null, dc: null, mic: null, monitor: null, poll: null, tick: null });
@@ -135,42 +146,81 @@ export function useVoiceSession() {
     [cleanup, endRemote, fetchState],
   );
 
+  /** Metadata only: actual applied mic settings and connection counts (no device labels). */
+  const reportClientAudio = useCallback(async (mic: MediaStream, requested: MicConstraints) => {
+    const { sessionId, token } = active.current;
+    if (!sessionId || !token) return;
+    const tracks = mic.getAudioTracks();
+    const settings = (tracks[0]?.getSettings() ?? {}) as MediaTrackSettings;
+    const bool = (v: unknown) => (typeof v === "boolean" ? v : null);
+    const int = (v: unknown) => (typeof v === "number" ? Math.round(v) : null);
+    const report = {
+      audioTracks: tracks.length,
+      liveAudioTracks: tracks.filter((t) => t.readyState === "live").length,
+      peerConnections: [...livePeerConnections].filter((p) => p.connectionState !== "closed").length,
+      settings: {
+        echoCancellation: bool(settings.echoCancellation),
+        noiseSuppression: bool(settings.noiseSuppression),
+        autoGainControl: bool(settings.autoGainControl),
+        sampleRate: int(settings.sampleRate),
+        channelCount: int(settings.channelCount),
+      },
+      requested,
+    };
+    setMicInfo({ label: tracks[0]?.label ?? "", ...report });
+    await fetch(`${API}/sessions/${sessionId}/client-audio`, {
+      method: "POST",
+      headers: { "x-voice-session-token": token, "Content-Type": "application/json" },
+      body: JSON.stringify(report),
+    }).catch(() => undefined);
+  }, []);
+
   const start = useCallback(async () => {
     const attempt = ++active.current.attempt;
     const stale = () => attempt !== active.current.attempt;
     setError(null);
     setConfirmError(null);
+    setTypedError(null);
     dispatchCaption({ type: "reset" });
     setMetrics([]);
     setSnapshot(null);
     setMuted(false);
 
+    // The server owns the audio configuration, including mic constraints, so
+    // the session is created before the microphone is opened.
+    setPhase("connecting");
+    let body: { sessionId?: string; sessionToken?: string; error?: string; mic?: MicConstraints };
+    try {
+      const created = await fetch(`${API}/sessions`, { method: "POST" });
+      body = (await created.json()) as typeof body;
+      if (!created.ok || !body.sessionId || !body.sessionToken) return void (await fail(body.error ?? "SESSION_CREATE_FAILED"));
+    } catch {
+      return void (await fail("SESSION_CREATE_FAILED"));
+    }
+    if (stale()) return;
+    active.current.sessionId = body.sessionId;
+    active.current.token = body.sessionToken;
+    const requested: MicConstraints = { ...DEFAULT_MIC, ...(body.mic ?? {}), echoCancellation: true, noiseSuppression: true };
+
     setPhase("requesting_mic");
     let mic: MediaStream;
     try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      mic = await navigator.mediaDevices.getUserMedia({ audio: requested });
     } catch (err) {
       const name = err instanceof DOMException ? err.name : "";
-      setError(name === "NotAllowedError" ? "MIC_PERMISSION_DENIED" : name === "NotFoundError" ? "NO_MICROPHONE" : "MIC_UNAVAILABLE");
-      setPhase("error");
-      return;
+      return void (await fail(name === "NotAllowedError" ? "MIC_PERMISSION_DENIED" : name === "NotFoundError" ? "NO_MICROPHONE" : "MIC_UNAVAILABLE"));
     }
     if (stale()) return mic.getTracks().forEach((t) => t.stop());
     active.current.mic = mic;
-
     setPhase("connecting");
+
     try {
-      const created = await fetch(`${API}/sessions`, { method: "POST" });
-      const body = (await created.json()) as { sessionId?: string; sessionToken?: string; error?: string };
-      if (!created.ok || !body.sessionId || !body.sessionToken) return void (await fail(body.error ?? "SESSION_CREATE_FAILED"));
-      if (stale()) return;
-      active.current.sessionId = body.sessionId;
-      active.current.token = body.sessionToken;
       active.current.poll = setInterval(() => void fetchState(), POLL_MS);
       active.current.tick = setInterval(() => dispatchCaption({ type: "tick", dtMs: CAPTION_TICK_MS }), CAPTION_TICK_MS);
 
       const pc = new RTCPeerConnection();
       active.current.pc = pc;
+      livePeerConnections.add(pc);
       pc.ontrack = (e) => {
         const stream = e.streams[0];
         if (!stream || !audioRef.current) return;
@@ -196,7 +246,10 @@ export function useVoiceSession() {
       };
       pc.onconnectionstatechange = () => {
         if (stale()) return;
-        if (pc.connectionState === "connected") setPhase("connected");
+        if (pc.connectionState === "connected") {
+          setPhase("connected");
+          void reportClientAudio(mic, requested);
+        }
         if (pc.connectionState === "failed") void fail("WEBRTC_FAILED");
         if (pc.connectionState === "disconnected") setError("WEBRTC_DISCONNECTED");
       };
@@ -224,7 +277,29 @@ export function useVoiceSession() {
     } catch {
       if (!stale()) await fail("CONNECT_FAILED");
     }
-  }, [fail, fetchState, onServerEvent]);
+  }, [fail, fetchState, onServerEvent, reportClientAudio]);
+
+  /** Deliberate typed input of the first name (becomes a proposal, not a confirmation). */
+  const proposeTyped = useCallback(
+    async (value: string, expectedVersion: number) => {
+      const { sessionId, token } = active.current;
+      if (!sessionId || !token) return;
+      setTypedError(null);
+      try {
+        const res = await fetch(`${API}/sessions/${sessionId}/propose`, {
+          method: "POST",
+          headers: { "x-voice-session-token": token, "Content-Type": "application/json" },
+          body: JSON.stringify({ value, expectedVersion }),
+        });
+        const body = (await res.json()) as { ok?: boolean; code?: string; error?: string };
+        if (!res.ok || body.ok === false) setTypedError(body.code ?? body.error ?? "TYPED_INPUT_FAILED");
+      } catch {
+        setTypedError("TYPED_INPUT_FAILED");
+      }
+      await fetchState();
+    },
+    [fetchState],
+  );
 
   const stop = useCallback(async () => {
     active.current.attempt += 1; // invalidates any in-flight start()
@@ -290,6 +365,9 @@ export function useVoiceSession() {
     captions,
     confirmError,
     confirmOnScreen,
+    typedError,
+    proposeTyped,
+    micInfo,
     snapshot,
     metrics,
     bindAudio,

@@ -58,15 +58,15 @@ function studioTool(name: ToolName) {
           applyPresentation(d.state, { outcome: "delivered", ...deliveredPrevious }),
         );
       }
-      const evidence: ConfirmationEvidence | undefined =
-        name === "confirm_answers" ? { kind: "text_message", text: lastUserText(agent.messages) } : undefined;
+      // Both tools are checked against the user's own last message (never model text).
+      const evidence: ConfirmationEvidence = { kind: "text_message", text: lastUserText(agent.messages) };
       const { result } = await execute({
         scope: STUDIO_SCOPE,
         toolName: name,
         rawArguments: input,
         toolCallId: agent.toolCallId,
         turn,
-        ...(evidence ? { evidence } : {}),
+        evidence,
       });
       return result;
     },

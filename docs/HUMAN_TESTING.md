@@ -1,4 +1,4 @@
-# Human voice testing (TASK-002.1)
+# Human voice testing (TASK-002.1, TASK-002.2)
 
 Synthetic, fictional data only. Never say a real name, date of birth, SSN or address.
 
@@ -35,3 +35,37 @@ Pass/fail, what you said, and what you saw for: the **First name** card (status,
 ## Accent and transcription notes
 - The transcription model is `gpt-4o-transcribe` with an English domain prompt (see DECISIONS). Captions are display-only; form state never comes from captions.
 - Please run H2/H7/H9 with at least one Indian-English speaker if available and report any flagged or wrong captions (screenshot the transcript; do not record audio).
+
+## TASK-002.2: phantom input and noise (owner microphone test, required)
+
+TASK-002.2 is **not complete** until the owner runs this section with a real microphone. Automated tests use synthetic speech and generated noise only.
+
+**Before you start**
+- Check the effective configuration in **Technical events**: input gate `guarded / audio`, transcription `gpt-4o-transcribe · prompt neutral`, noise reduction `far_field`, VAD `0.5 / 500 / 300`, and the **Mic (applied by browser)** row (echo, noise suppression, AGC, tracks, peer connections). Your local `.env` currently overrides `OPENAI_TRANSCRIPTION_MODEL=gpt-4o-mini-transcribe`; remove that line to test the default, or note it in your results.
+- Expect **1 open peer connection** and **1 live mic track**. More means a leaked old session: reload the tab and report it.
+- The **Input turns** table shows every committed audio turn: decision (accepted / rejected / clarify), reason, speech ms, minimum token probability, and whether the item was deleted from the model's context.
+
+| # | Do / say | Expected |
+|---|---|---|
+| P1 | Start; after the greeting stay **completely silent** for 30 s | No assistant reply. Ideally no input turns at all; any turn that appears is **rejected** (e.g. `empty`, `very_low_confidence`) and nothing appears in the normal transcript. |
+| P2 | Let a child babble, or play babble/TV audio nearby, for 30 s without speaking | No form change. Turns are rejected, or at most **one** "sorry, I didn't catch that" (`clarify`). The transcript does not show the noise as "You". |
+| P3 | Say **"Great. Now let's start."** | A reply asking for the first name. **No** proposal. If the model tries, events show `propose_answers rejected PROPOSAL_NOT_SUPPORTED`. |
+| P4 | Say **"I'm ready."** | Same as P3. No name such as "Brittany", "Scott" or "Molly" appears anywhere in the form. |
+| P5 | Say **"My friend's name is Emily."** | No proposal for Emily (`PROPOSAL_NOT_SUPPORTED`, reason `third_party`). |
+| P6 | Say **"My first name is Priya."**, then spell it | Proposal "Priya" (not confirmed). |
+| P7 | During the read-back, talk over it | Interruption works as before (audio stops, caption "interrupted", read-back fenced). |
+| P8 | Say **"Yes, my brother is coming tomorrow."** after a read-back | Not confirmed (`CONFIRMATION_EVIDENCE_UNCERTAIN`, reason `extra_content`). |
+| P9 | Say **"Yes, that's correct."** | Confirmed. |
+| P10 | New session: type a synthetic name in **Or type the first name** and press **Use typed value** | Proposal with evidence `typed`; the assistant reads it back; confirm by voice or on screen. |
+| P11 | Mumble or whisper a name | A clarification request (or a rejected turn), never a silent wrong proposal. |
+| P12 | Tick **Developer: show raw … ignored audio candidates** | Rejected/clarify turns appear dashed, labeled "raw candidate, may be noise". Untick: they disappear. |
+
+**A/B comparisons (one setting at a time; restart `dev:mastra` after each `.env` change; record the Input turns table):**
+1. Baseline as above.
+2. `VOICE_VAD_THRESHOLD=0.65` (noisy room).
+3. `VOICE_MIC_AGC=off` (did fewer far-away sounds trigger turns? did quiet speech still work?).
+4. `VOICE_NOISE_REDUCTION=near_field` if you use a headset.
+5. `VOICE_INPUT_MODE=text` (does the model invent fewer names when it sees only validated text?).
+6. For reference only: `VOICE_INPUT_GATE=off VOICE_TRANSCRIPTION_PROMPT=domain VOICE_NOISE_REDUCTION=off` reproduces the TASK-002.1 input behavior (proposal evidence still applies).
+
+Report per run: setting, microphone, headphones yes/no, room noise, pass/fail per P-row, and counts of accepted / rejected / clarify turns. Do not record or commit audio.

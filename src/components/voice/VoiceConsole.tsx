@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { assistantLabel, displayedText, type Caption, type CaptionState } from "./caption-model";
-import type { FieldView, SessionSnapshot } from "./types";
+import { assistantLabel, displayedText, userCaptionView, type Caption, type CaptionState } from "./caption-model";
+import type { FieldView, InputTurnView, SessionSnapshot } from "./types";
 import { useVoiceSession, type LocalMetric } from "./use-voice-session";
 
 const PHASE_LABEL: Record<string, string> = {
@@ -59,7 +59,7 @@ export function VoiceConsole() {
           <audio ref={bindAudio} autoPlay />
         </section>
 
-        <Captions state={v.captions} />
+        <Captions state={v.captions} turns={v.snapshot?.inputTurns ?? []} />
       </div>
 
       <div className="stack">
@@ -73,9 +73,11 @@ export function VoiceConsole() {
                   field={f}
                   canConfirm={v.phase === "connected"}
                   onConfirm={(proposalId) => void v.confirmOnScreen(proposalId, v.snapshot!.application!.version)}
+                  onType={(value) => void v.proposeTyped(value, v.snapshot!.application!.version)}
                 />
               ))}
               {v.confirmError && <div className="error">On-screen confirmation rejected: {v.confirmError}</div>}
+              {v.typedError && <div className="error">Typed value not recorded: {v.typedError}</div>}
               <div className="note">
                 State version {v.snapshot.application.version} · application {v.snapshot.session.applicationId.slice(0, 20)}…
               </div>
@@ -92,16 +94,19 @@ export function VoiceConsole() {
 
         <section className="card">
           <h2>Technical events</h2>
-          <TechPanel snapshot={v.snapshot} />
+          <TechPanel snapshot={v.snapshot} micInfo={v.micInfo} />
         </section>
       </div>
     </div>
   );
 }
 
-function Captions({ state }: { state: CaptionState }) {
+function Captions({ state, turns }: { state: CaptionState; turns: InputTurnView[] }) {
   const [raw, setRaw] = useState(false);
-  const visible = state.captions.filter((c) => c.role === "user" || raw || c.phase !== "queued");
+  const byItem = new Map(turns.map((t) => [t.itemId, t]));
+  const visible = state.captions.filter((c) =>
+    c.role === "user" ? userCaptionView(c, byItem.get(c.itemId)?.decision, byItem.get(c.itemId)?.reason, raw).visible : raw || c.phase !== "queued",
+  );
   return (
     <section className="card">
       <h2>Transcript</h2>
@@ -112,24 +117,25 @@ function Captions({ state }: { state: CaptionState }) {
       <div className="transcript">
         {visible.length === 0 && <div className="empty">No conversation yet.</div>}
         {visible.map((c) => (
-          <CaptionRow key={c.key} caption={c} raw={raw} />
+          <CaptionRow key={c.key} caption={c} raw={raw} turn={c.role === "user" ? byItem.get(c.itemId) : undefined} />
         ))}
       </div>
       <label className="note" style={{ display: "block", marginTop: 10 }}>
         <input type="checkbox" checked={raw} onChange={(e) => setRaw(e.target.checked)} /> Developer: show raw generated text (may include words
-        that were never played)
+        that were never played) and ignored audio candidates (synthetic testing only)
       </label>
     </section>
   );
 }
 
-function CaptionRow({ caption: c, raw }: { caption: Caption; raw: boolean }) {
+function CaptionRow({ caption: c, raw, turn }: { caption: Caption; raw: boolean; turn?: InputTurnView | undefined }) {
   if (c.role === "user") {
     const flags = c.quality?.uncertain ? c.quality.reasons : [];
+    const view = userCaptionView(c, turn?.decision, turn?.reason, raw);
     return (
-      <div className="msg user">
+      <div className={`msg user${view.candidate ? " candidate" : ""}`}>
         <small>
-          You
+          {view.label}
           {c.status === "pending" ? " · …" : c.status === "partial" ? " · transcribing" : c.status === "failed" ? " · transcription failed" : ""}
           {flags.length > 0 && <span className="flag"> · uncertain transcription ({flags.join(", ").replaceAll("_", " ")})</span>}
         </small>
@@ -152,8 +158,19 @@ function CaptionRow({ caption: c, raw }: { caption: Caption; raw: boolean }) {
   );
 }
 
-function FieldCard({ field, canConfirm, onConfirm }: { field: FieldView; canConfirm: boolean; onConfirm: (proposalId: string) => void }) {
+function FieldCard({
+  field,
+  canConfirm,
+  onConfirm,
+  onType,
+}: {
+  field: FieldView;
+  canConfirm: boolean;
+  onConfirm: (proposalId: string) => void;
+  onType: (value: string) => void;
+}) {
   const presentation = field.proposed?.presentation;
+  const [typed, setTyped] = useState("");
   return (
     <div className="field">
       <div className="field-head">
@@ -186,6 +203,30 @@ function FieldCard({ field, canConfirm, onConfirm }: { field: FieldView; canConf
           </button>
           <span className="note" style={{ marginTop: 0 }}>Only if this value is correct.</span>
         </div>
+      )}
+      {field.status !== "confirmed" && (
+        <form
+          className="controls"
+          style={{ marginTop: 10 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (typed.trim()) onType(typed.trim());
+            setTyped("");
+          }}
+        >
+          <input
+            aria-label={`Type ${field.label}`}
+            placeholder={`Or type the ${field.label.toLowerCase()}`}
+            value={typed}
+            maxLength={50}
+            onChange={(e) => setTyped(e.target.value)}
+            disabled={!canConfirm}
+          />
+          <button type="submit" disabled={!canConfirm || !typed.trim()}>
+            Use typed value
+          </button>
+          <span className="note" style={{ marginTop: 0 }}>Synthetic names only. Still needs confirmation.</span>
+        </form>
       )}
     </div>
   );
@@ -224,9 +265,12 @@ function Measurements({ snapshot, local }: { snapshot: SessionSnapshot | null; l
   );
 }
 
-function TechPanel({ snapshot }: { snapshot: SessionSnapshot | null }) {
+function TechPanel({ snapshot, micInfo }: { snapshot: SessionSnapshot | null; micInfo: ({ label: string } & Record<string, unknown>) | null }) {
   if (!snapshot) return <div className="empty">No session.</div>;
   const s = snapshot.session;
+  const a = s.audio;
+  const ca = s.clientAudio;
+  const onOff = (b: boolean | null | undefined) => (b === null || b === undefined ? "?" : b ? "on" : "off");
   const short = (x?: string | null) => (x ? (x.length > 14 ? `${x.slice(0, 14)}…` : x) : "—");
   return (
     <div className="stack">
@@ -242,6 +286,80 @@ function TechPanel({ snapshot }: { snapshot: SessionSnapshot | null }) {
         <span>
           {s.model} / {s.voice} / {s.turnDetection}
         </span>
+        <span>App build</span>
+        <span>{s.appBuild}</span>
+        {a && (
+          <>
+            <span>Input gate / mode</span>
+            <span>
+              {a.inputGate} / {a.inputMode} · transcript wait {a.transcriptWaitMs} ms
+            </span>
+            <span>Transcription</span>
+            <span>
+              {a.transcriptionModel} · prompt {a.transcriptionPrompt}
+            </span>
+            <span>VAD (requested)</span>
+            <span>
+              threshold {a.vadThreshold ?? "—"} · silence {a.vadSilenceMs ?? "—"} ms · prefix {a.vadPrefixPaddingMs ?? "—"} ms
+            </span>
+            <span>Noise reduction</span>
+            <span>{a.noiseReduction}</span>
+          </>
+        )}
+        <span>Provider-reported input</span>
+        <span className="mono">{s.providerAudio ? JSON.stringify(s.providerAudio) : "—"}</span>
+        <span>Mic (applied by browser)</span>
+        <span>
+          {ca
+            ? `echo ${onOff(ca.settings.echoCancellation)} · noise supp. ${onOff(ca.settings.noiseSuppression)} · AGC ${onOff(ca.settings.autoGainControl)} (requested ${onOff(ca.requested.autoGainControl)}) · ${ca.settings.sampleRate ?? "?"} Hz · ${ca.settings.channelCount ?? "?"} ch`
+            : "not reported yet"}
+        </span>
+        <span>Mic tracks / peer connections</span>
+        <span>{ca ? `${ca.liveAudioTracks} live of ${ca.audioTracks} · ${ca.peerConnections} open peer connection(s)` : "—"}</span>
+        <span>Microphone device</span>
+        <span title="Shown in this browser only; never sent to the server">{micInfo?.label || "—"}</span>
+      </div>
+      <div>
+        <div className="note" style={{ marginTop: 0 }}>Input turns (server input gate, metadata only)</div>
+        <div className="scroll">
+          <table className="mini">
+            <thead>
+              <tr>
+                <th>turn</th>
+                <th>item</th>
+                <th>speech ms</th>
+                <th>min p</th>
+                <th>transcript</th>
+                <th>decision</th>
+                <th>reason</th>
+                <th>response</th>
+                <th>context item</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(snapshot.inputTurns ?? [])
+                .slice()
+                .reverse()
+                .map((t) => (
+                  <tr key={t.itemId} className={`decision-${t.decision}`}>
+                    <td>{t.turnId}</td>
+                    <td>{short(t.itemId)}</td>
+                    <td>{t.speechMs ?? "—"}</td>
+                    <td>{t.minTokenProb ?? "—"}</td>
+                    <td>
+                      {t.transcriptStatus}
+                      {t.transcriptLatencyMs !== null ? ` +${t.transcriptLatencyMs}ms` : ""}
+                    </td>
+                    <td>{t.decision}</td>
+                    <td>{[t.reason, t.interruptedAssistant ? "interrupted assistant" : ""].filter(Boolean).join(" · ") || "—"}</td>
+                    <td>{short(t.responseId)}</td>
+                    <td>{t.itemState}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+          {(snapshot.inputTurns ?? []).length === 0 && <div className="empty">No user audio turns yet.</div>}
+        </div>
       </div>
       <div>
         <div className="note" style={{ marginTop: 0 }}>Tool executions (shared executor)</div>
@@ -255,6 +373,7 @@ function TechPanel({ snapshot }: { snapshot: SessionSnapshot | null }) {
                 <th>turn</th>
                 <th>response</th>
                 <th>call</th>
+                <th>evidence</th>
                 <th>v</th>
                 <th>ms</th>
               </tr>
@@ -271,6 +390,7 @@ function TechPanel({ snapshot }: { snapshot: SessionSnapshot | null }) {
                     <td>{e.turnId}</td>
                     <td>{short(e.responseId)}</td>
                     <td>{short(e.toolCallId)}</td>
+                    <td>{e.evidence ?? "—"}</td>
                     <td>
                       {e.versionBefore}→{e.versionAfter}
                     </td>

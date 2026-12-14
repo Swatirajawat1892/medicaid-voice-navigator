@@ -193,6 +193,34 @@ export function captionReducer(state: CaptionState, action: CaptionAction): Capt
   }
 }
 
+export type TurnDecision = "pending" | "accepted" | "rejected" | "clarify";
+
+/**
+ * How a user caption is presented, given the server input gate's decision for
+ * its audio item. Rejected or unclear audio is never shown in the normal view
+ * as something the applicant said; developers can see it, labeled as a raw
+ * candidate.
+ */
+export function userCaptionView(
+  c: UserCaption,
+  decision: TurnDecision | undefined,
+  reason: string | null | undefined,
+  developer: boolean,
+): { visible: boolean; label: string; candidate: boolean } {
+  if (decision === "rejected" || decision === "clarify") {
+    const why = (reason ?? decision).replaceAll("_", " ");
+    return {
+      visible: developer,
+      label: decision === "clarify" ? `Not accepted, asked to repeat (${why}) · raw candidate` : `Ignored (${why}) · raw candidate, may be noise`,
+      candidate: true,
+    };
+  }
+  if (decision === "accepted") return { visible: true, label: "You", candidate: false };
+  // Not decided yet (or gate off: no decision is reported).
+  if (decision === "pending" || (c.status !== "final" && c.status !== "failed")) return { visible: true, label: "You? · checking", candidate: true };
+  return { visible: true, label: "You", candidate: false };
+}
+
 /** Display text: cut at a word boundary unless the whole text is shown. */
 export function displayedText(c: AssistantCaption): string {
   if (c.phase === "spoken") return c.received;

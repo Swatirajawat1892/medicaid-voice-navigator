@@ -30,7 +30,7 @@ describe("unexpected-script detection", () => {
 describe("classifyAcknowledgement (conservative)", () => {
   it.each([
     "Yes.", "Yeah, that's right.", "Um, yes.", "Correct.", "That's it.", "Yes, that's correct, Maria.", "Yep", "Right.", "Exactly!",
-  ])("affirmative: %j", (text) => expect(classifyAcknowledgement(text).verdict).toBe("affirmative"));
+  ])("affirmative: %j", (text) => expect(classifyAcknowledgement(text, "Maria").verdict).toBe("affirmative"));
 
   it.each(["No.", "No, that's wrong.", "Not quite.", "Yes... no, wait.", "Nope", "That isn't right", "Yes and no"])(
     "negative: %j",

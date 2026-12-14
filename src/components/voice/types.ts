@@ -15,6 +15,7 @@ export interface ExecutionEventView {
   toolName: string;
   outcome: "executed" | "replayed" | "rejected";
   code: string | null;
+  evidence?: string | null;
   versionBefore: number;
   versionAfter: number;
   durationMs: number;
@@ -37,6 +38,50 @@ export interface TimelineView {
   sinceSpeechStoppedMs?: number;
 }
 
+export interface InputTurnView {
+  turnId: string;
+  itemId: string;
+  committedAtMs: number;
+  speechMs: number | null;
+  transcriptStatus: "pending" | "completed" | "failed" | "timeout";
+  transcriptLatencyMs: number | null;
+  minTokenProb: number | null;
+  qualityFlags: string[];
+  decision: "pending" | "accepted" | "rejected" | "clarify";
+  reason: string | null;
+  interruptedAssistant: boolean;
+  responseId: string | null;
+  itemState: string;
+}
+
+export interface AudioConfigView {
+  transcriptionModel: string;
+  transcriptionPrompt: string;
+  turnDetection: string;
+  vadThreshold: number | null;
+  vadSilenceMs: number | null;
+  vadPrefixPaddingMs: number | null;
+  noiseReduction: string;
+  mic: { echoCancellation: boolean; noiseSuppression: boolean; autoGainControl: boolean };
+  inputGate: "guarded" | "off";
+  inputMode: "audio" | "text";
+  transcriptWaitMs: number;
+}
+
+export interface ClientAudioReport {
+  audioTracks: number;
+  liveAudioTracks: number;
+  peerConnections: number;
+  settings: {
+    echoCancellation: boolean | null;
+    noiseSuppression: boolean | null;
+    autoGainControl: boolean | null;
+    sampleRate: number | null;
+    channelCount: number | null;
+  };
+  requested: { echoCancellation: boolean; noiseSuppression: boolean; autoGainControl: boolean };
+}
+
 export interface SessionSnapshot {
   session: {
     sessionId: string;
@@ -49,7 +94,12 @@ export interface SessionSnapshot {
     voice: string;
     turnDetection: string;
     expiresAt: string;
+    appBuild: string;
+    audio: AudioConfigView;
+    providerAudio: Record<string, unknown> | null;
+    clientAudio: (ClientAudioReport & { atMs: number }) | null;
   };
+  inputTurns: InputTurnView[];
   application: { version: number; updatedAt: string; fields: FieldView[] } | null;
   executionEvents: ExecutionEventView[];
   timeline: TimelineView[];

@@ -44,3 +44,7 @@ details summary { cursor:pointer; color:var(--muted); font-size:13px; }
 .msg .flag { color: var(--warn); font-weight: 600; }
 .msg.interrupted { opacity: .8; border-left: 3px solid var(--warn); }
 .msg .raw { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); color: var(--muted); font-size: 13px; }
+/* TASK-002.2: audio candidates the input gate has not accepted (dev view / pending). */
+.msg.user.candidate { background: #fff; border: 1px dashed var(--warn); opacity: 0.8; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
+tr.decision-rejected td, tr.decision-clarify td { color: var(--warn); }

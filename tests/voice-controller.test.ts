@@ -50,7 +50,7 @@ const confirm = (v: number, proposalId: string) => ({ expectedVersion: v, confir
 async function proposeAndReadBack(h: Awaited<ReturnType<typeof harness>>) {
   await h.ev({ type: "input_audio_buffer.speech_started" });
   await h.ev({ type: "input_audio_buffer.speech_stopped" });
-  await h.ev({ type: "input_audio_buffer.committed", item_id: "u1" });
+  await h.userSays("u1", "My first name is Maria.");
   await h.ev({ type: "response.created", response: { id: "r1" } });
   await h.ev({ type: "output_audio_buffer.started", response_id: "r1" });
   await h.done("r1", [h.say("Got it."), h.fnCall("propose_answers", propose(0), "call_p")]);
@@ -61,7 +61,7 @@ async function proposeAndReadBack(h: Awaited<ReturnType<typeof harness>>) {
 describe("VoiceSessionController", () => {
   it("does not execute on argument deltas or arguments.done; only at response.done", async () => {
     const h = await harness();
-    await h.ev({ type: "input_audio_buffer.committed", item_id: "u1" });
+    await h.userSays("u1", "My first name is Maria.");
     await h.ev({ type: "response.created", response: { id: "r1" } });
     await h.ev({ type: "response.function_call_arguments.delta", response_id: "r1", call_id: "c1", delta: '{"expectedVersion":0,' });
     await h.ev({ type: "response.function_call_arguments.done", response_id: "r1", call_id: "c1", name: "propose_answers", arguments: JSON.stringify(propose(0)) });
@@ -111,7 +111,7 @@ describe("VoiceSessionController", () => {
 
   it("calls in a cancelled response are not applied and do not trigger a new response", async () => {
     const h = await harness();
-    await h.ev({ type: "input_audio_buffer.committed", item_id: "u1" });
+    await h.userSays("u1", "My first name is Maria.");
     await h.ev({ type: "response.created", response: { id: "r1" } });
     await h.ev({ type: "input_audio_buffer.speech_started" });
     await h.done("r1", [h.fnCall("propose_answers", propose(0), "call_p", "incomplete")], "cancelled", "turn_detected");
@@ -137,7 +137,7 @@ describe("VoiceSessionController", () => {
 
   it("a fully played response that does not read the value back does not count as a read-back", async () => {
     const h = await harness();
-    await h.ev({ type: "input_audio_buffer.committed", item_id: "u1" });
+    await h.userSays("u1", "My first name is Maria.");
     await h.ev({ type: "response.created", response: { id: "r1" } });
     await h.done("r1", [h.fnCall("propose_answers", propose(0), "call_p")]);
     await h.ev({ type: "response.created", response: { id: "r2" } });
@@ -153,7 +153,7 @@ describe("VoiceSessionController", () => {
 
   it("a spelled-out read-back counts (letters-only match)", async () => {
     const h = await harness();
-    await h.ev({ type: "input_audio_buffer.committed", item_id: "u1" });
+    await h.userSays("u1", "My first name is Maria.");
     await h.ev({ type: "response.created", response: { id: "r1" } });
     await h.done("r1", [h.fnCall("propose_answers", propose(0), "call_p")]);
     await h.ev({ type: "response.created", response: { id: "r2" } });
@@ -165,7 +165,7 @@ describe("VoiceSessionController", () => {
 
   it("a duplicate response.done replays without a second mutation", async () => {
     const h = await harness();
-    await h.ev({ type: "input_audio_buffer.committed", item_id: "u1" });
+    await h.userSays("u1", "My first name is Maria.");
     await h.ev({ type: "response.created", response: { id: "r1" } });
     await h.done("r1", [h.fnCall("propose_answers", propose(0), "call_p")]);
     await h.done("r1", [h.fnCall("propose_answers", propose(0), "call_p")]);
@@ -227,7 +227,7 @@ describe("VoiceSessionController", () => {
       await h.ev({ type: "response.created", response: { id: "r3" } });
       await h.done("r3", [h.fnCall("confirm_answers", confirm(1, "prop_1"), "call_c")]);
       expect(h.outputs().at(-1)).toMatchObject({ ok: false, code: "CONFIRMATION_EVIDENCE_UNCERTAIN" });
-      expect(h.c.timeline.find((e) => e.kind === "user_transcript")?.code).toContain("unexpected_script");
+      expect(h.c.timeline.filter((e) => e.kind === "user_transcript").at(-1)?.code).toContain("unexpected_script");
     });
 
     it("combines a reply split into two VAD turns", async () => {

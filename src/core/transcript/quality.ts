@@ -37,7 +37,51 @@ export function unexpectedScripts(text: string): string[] {
   return [...found];
 }
 
-export function assessTranscript(text: string, logprobs?: ReadonlyArray<{ logprob: number }> | null): TranscriptQuality {
+/** One transcription token with its log probability (Realtime `logprobs` entries). */
+export interface TokenLogprob {
+  token?: string;
+  logprob: number;
+}
+
+/**
+ * Minimum token probability over the tokens that spell `value` inside the
+ * transcript reconstructed from the tokens (case-insensitive; spelled values
+ * such as "M-A-R-I-A" match letters only). Null if the tokens are missing or
+ * the value is not found.
+ */
+export function valueTokenMinProb(logprobs: ReadonlyArray<TokenLogprob> | null | undefined, value: string): number | null {
+  if (!logprobs?.length || logprobs.some((l) => typeof l.token !== "string")) return null;
+  let text = "";
+  const spans: Array<[number, number, number]> = [];
+  for (const l of logprobs) {
+    const start = text.length;
+    text += l.token;
+    spans.push([start, text.length, l.logprob]);
+  }
+  const hay = text.toLowerCase();
+  const needle = value.toLowerCase();
+  let start = hay.indexOf(needle);
+  let end = start + needle.length;
+  if (start < 0) {
+    const map: number[] = [];
+    let letters = "";
+    for (let i = 0; i < hay.length; i++) {
+      if (/\p{L}/u.test(hay[i]!)) {
+        letters += hay[i];
+        map.push(i);
+      }
+    }
+    const target = needle.replace(/[^\p{L}]/gu, "");
+    const j = target ? letters.indexOf(target) : -1;
+    if (j < 0) return null;
+    start = map[j]!;
+    end = map[j + target.length - 1]! + 1;
+  }
+  const hit = spans.filter(([a, b]) => a < end && b > start).map(([, , lp]) => lp);
+  return hit.length ? Math.exp(Math.min(...hit)) : null;
+}
+
+export function assessTranscript(text: string, logprobs?: ReadonlyArray<TokenLogprob> | null): TranscriptQuality {
   const empty = text.trim().length === 0;
   const scripts = unexpectedScripts(text);
   const minTokenProb = logprobs && logprobs.length ? Math.exp(Math.min(...logprobs.map((l) => l.logprob))) : null;

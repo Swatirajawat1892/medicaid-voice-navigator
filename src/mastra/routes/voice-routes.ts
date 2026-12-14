@@ -74,6 +74,35 @@ export const voiceRoutes = [
         return c.json(await voiceSessions.confirmOnScreen(session, body));
       }),
   }),
+  registerApiRoute("/voice/sessions/:id/propose", {
+    method: "POST",
+    handler: async (c) =>
+      guarded(c as unknown as Ctx, async () => {
+        const session = sessionOf(c as unknown as Ctx);
+        let body: unknown;
+        try {
+          body = await c.req.json();
+        } catch {
+          return c.json({ error: "INVALID_TYPED_VALUE" }, 400);
+        }
+        return c.json(await voiceSessions.proposeTyped(session, body));
+      }),
+  }),
+  registerApiRoute("/voice/sessions/:id/client-audio", {
+    method: "POST",
+    handler: async (c) =>
+      guarded(c as unknown as Ctx, async () => {
+        const session = sessionOf(c as unknown as Ctx);
+        let body: unknown;
+        try {
+          body = await c.req.json();
+        } catch {
+          return c.json({ error: "INVALID_CLIENT_AUDIO" }, 400);
+        }
+        voiceSessions.recordClientAudio(session, body);
+        return c.json({ ok: true });
+      }),
+  }),
   registerApiRoute("/voice/sessions/:id/end", {
     method: "POST",
     handler: async (c) =>

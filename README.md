@@ -31,7 +31,15 @@ node --env-file=.env scripts/smoke/generate-clips.mjs   # synthetic TTS clips ->
 node --env-file=.env scripts/smoke/voice-smoke.mjs      # drives local Chrome; report -> .smoke/
 ```
 
-Scenarios: `--scenario=main` (default), `--scenario=negative`, `--scenario=greeting-bargein`. The smoke test uses a test-only fake microphone that plays synthetic speech; it is not a human-speech test.
+Scenarios: `--scenario=main` (default), `negative`, `greeting-bargein`, and (TASK-002.2) `silence`, `noise` (reversed-speech babble, clicks + hum, TTS toddler babble) and `intro` ("Great. Now let's start." / "I'm ready." must not produce a name). The smoke test uses a test-only fake microphone that plays synthetic speech and generated noise; it is not a human-speech test, and it bypasses the browser's own mic processing (AGC, noise suppression).
+
+## Input robustness evaluation (optional, uses OpenAI)
+
+```bash
+node --env-file=.env scripts/eval/input-robustness-eval.mjs --reps=2   # -> .smoke/input-robustness-eval.json
+```
+
+Compares transcription configs A–D (+ the owner's effective config) and one-factor-at-a-time audio settings on synthetic speech and noise-only fixtures.
 
 ## Transcription evaluation (optional, uses OpenAI)
 

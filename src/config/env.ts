@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { APP_BUILD } from "./build";
 
 /**
  * Environment contract. The demo is synthetic-only: no other mode exists, and
@@ -24,11 +25,35 @@ const EnvSchema = z.object({
   // state). Default chosen by the TASK-002.1 evaluation; "off" disables it,
   // which makes voice confirmation evidence unavailable (on-screen Confirm only).
   OPENAI_TRANSCRIPTION_MODEL: z.string().min(1).default("gpt-4o-transcribe"),
+  // Transcription prompt (TASK-002.2): "neutral" verbatim instruction, the
+  // TASK-002.1 "domain" prompt (lists expected answers; biased silence toward
+  // "Yes, that's right."), or "none".
+  VOICE_TRANSCRIPTION_PROMPT: z.enum(["neutral", "domain", "none"]).default("neutral"),
   VOICE_TURN_DETECTION: z.enum(["server_vad", "semantic_vad"]).default("server_vad"),
-  // Optional server_vad silence window override (provider default observed: 500 ms).
-  VOICE_VAD_SILENCE_MS: z.coerce.number().int().min(200).max(2000).optional(),
+  // server_vad tuning (provider defaults: threshold 0.5, prefix 300 ms, silence 500 ms).
+  VOICE_VAD_THRESHOLD: z.coerce.number().min(0.3).max(0.95).default(0.5),
+  VOICE_VAD_SILENCE_MS: z.coerce.number().int().min(200).max(2000).default(500),
+  VOICE_VAD_PREFIX_PADDING_MS: z.coerce.number().int().min(0).max(1000).default(300),
+  // Provider-side input noise reduction (before VAD and the model). far_field
+  // (laptop/room microphones) chosen by the TASK-002.2 evaluation; near_field
+  // suits headsets. "off" reproduces the TASK-002/002.1 baseline.
+  VOICE_NOISE_REDUCTION: z.enum(["off", "near_field", "far_field"]).default("far_field"),
+  // Browser getUserMedia autoGainControl. Echo cancellation and browser noise
+  // suppression are always on.
+  VOICE_MIC_AGC: z.enum(["on", "off"]).default("on"),
+  // "guarded": no automatic responses; every committed user turn passes the
+  // server input gate first. "off": TASK-002.1 behavior (VAD auto-responds).
+  VOICE_INPUT_GATE: z.enum(["guarded", "off"]).default("guarded"),
+  // Guarded mode only. "text": an accepted turn's audio item is replaced by its
+  // validated transcript text before the response (audio output unchanged).
+  VOICE_INPUT_MODE: z.enum(["audio", "text"]).default("audio"),
+  // Max wait for a committed turn's transcript before the gate rejects it.
+  VOICE_TRANSCRIPT_WAIT_MS: z.coerce.number().int().min(500).max(8000).default(2500),
   // Mastra model-router ID for the Studio text agent.
   MASTRA_AGENT_MODEL: z.string().regex(/^openai\/[a-z0-9.-]+$/).default("openai/gpt-5.4-mini"),
+}).refine((e) => !(e.VOICE_INPUT_GATE === "guarded" && e.OPENAI_TRANSCRIPTION_MODEL === "off"), {
+  path: ["VOICE_INPUT_GATE"],
+  message: "guarded input requires transcription (OPENAI_TRANSCRIPTION_MODEL must not be off)",
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;
@@ -66,8 +91,36 @@ export function describeEnv(env: AppEnv) {
     realtimeModel: env.OPENAI_REALTIME_MODEL,
     realtimeVoice: env.OPENAI_REALTIME_VOICE,
     transcriptionModel: env.OPENAI_TRANSCRIPTION_MODEL,
+    transcriptionPrompt: env.VOICE_TRANSCRIPTION_PROMPT,
     turnDetection: env.VOICE_TURN_DETECTION,
-    vadSilenceMs: env.VOICE_VAD_SILENCE_MS ?? null,
+    vadThreshold: env.VOICE_VAD_THRESHOLD,
+    vadSilenceMs: env.VOICE_VAD_SILENCE_MS,
+    vadPrefixPaddingMs: env.VOICE_VAD_PREFIX_PADDING_MS,
+    noiseReduction: env.VOICE_NOISE_REDUCTION,
+    micAutoGainControl: env.VOICE_MIC_AGC,
+    inputGate: env.VOICE_INPUT_GATE,
+    inputMode: env.VOICE_INPUT_MODE,
+    transcriptWaitMs: env.VOICE_TRANSCRIPT_WAIT_MS,
     agentModel: env.MASTRA_AGENT_MODEL,
+    appBuild: APP_BUILD,
   };
+}
+
+/** Voice runtime config derived from the validated environment. */
+export function voiceConfigFromEnv(env: AppEnv) {
+  return {
+    model: env.OPENAI_REALTIME_MODEL,
+    voice: env.OPENAI_REALTIME_VOICE,
+    transcriptionModel: env.OPENAI_TRANSCRIPTION_MODEL,
+    transcriptionPrompt: env.VOICE_TRANSCRIPTION_PROMPT,
+    turnDetection: env.VOICE_TURN_DETECTION,
+    vadThreshold: env.VOICE_VAD_THRESHOLD,
+    vadSilenceMs: env.VOICE_VAD_SILENCE_MS,
+    vadPrefixPaddingMs: env.VOICE_VAD_PREFIX_PADDING_MS,
+    noiseReduction: env.VOICE_NOISE_REDUCTION,
+    micAutoGainControl: env.VOICE_MIC_AGC === "on",
+    inputGate: env.VOICE_INPUT_GATE,
+    inputMode: env.VOICE_INPUT_MODE,
+    transcriptWaitMs: env.VOICE_TRANSCRIPT_WAIT_MS,
+  } as const;
 }

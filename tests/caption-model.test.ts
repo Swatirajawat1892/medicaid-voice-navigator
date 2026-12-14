@@ -3,6 +3,7 @@ import {
   captionReducer,
   CHARS_PER_SECOND,
   displayedText,
+  userCaptionView,
   DRAIN_FALLBACK_MS,
   initialCaptionState,
   type AssistantCaption,
@@ -119,5 +120,24 @@ describe("caption lifecycle", () => {
     expect(s.captions[0]).toMatchObject({ role: "user", status: "final", text: "अ अंजली", quality: { uncertain: true } });
     s = run([ev({ type: "conversation.item.input_audio_transcription.failed", item_id: "u2" })], s);
     expect(s.captions[1]).toMatchObject({ role: "user", status: "failed" });
+  });
+});
+
+describe("user captions and the input gate (TASK-002.2)", () => {
+  const cap = (status: "pending" | "partial" | "final" | "failed" = "final") =>
+    ({ role: "user", key: "u:i1", itemId: "i1", text: "Yes, that's right.", status, quality: null }) as const;
+
+  it("rejected or unclear audio is hidden from the normal view, labeled as a raw candidate for developers", () => {
+    expect(userCaptionView(cap(), "rejected", "very_low_confidence", false).visible).toBe(false);
+    expect(userCaptionView(cap(), "clarify", "low_confidence", false).visible).toBe(false);
+    const dev = userCaptionView(cap(), "rejected", "very_low_confidence", true);
+    expect(dev).toMatchObject({ visible: true, candidate: true });
+    expect(dev.label).toContain("raw candidate");
+  });
+
+  it("accepted turns are shown as the user's words; undecided turns are marked as checking", () => {
+    expect(userCaptionView(cap(), "accepted", "accepted", false)).toEqual({ visible: true, label: "You", candidate: false });
+    expect(userCaptionView(cap(), "pending", null, false)).toMatchObject({ visible: true, candidate: true, label: "You? · checking" });
+    expect(userCaptionView(cap("partial"), undefined, undefined, false)).toMatchObject({ candidate: true });
   });
 });

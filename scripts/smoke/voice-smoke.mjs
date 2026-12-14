@@ -8,11 +8,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 
 const SCENARIO = (process.argv.find((a) => a.startsWith("--scenario=")) ?? "--scenario=main").split("=")[1];
-const CHROME = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME =
+  process.argv.slice(2).find((a) => !a.startsWith("--")) ??
+  (process.platform === "win32" ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : process.platform === "darwin" ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "/usr/bin/google-chrome");
 const APP = "http://localhost:3000/";
 const KEY = process.env.OPENAI_API_KEY ?? "";
 const clips = Object.fromEntries(
-  await Promise.all(["name", "bargein", "goahead", "yes", "no"].map(async (n) => [n, (await readFile(`.smoke/clips/${n}.wav`)).toString("base64")])),
+  await Promise.all(["name", "bargein", "goahead", "yes", "no", "intro", "ready", "toddler", "babblesrc"].map(async (n) => [n, (await readFile(`.smoke/clips/${n}.wav`)).toString("base64")])),
 );
 
 const t0 = Date.now();
@@ -52,13 +54,40 @@ await context.addInitScript(() => {
     buffers[name] = await ctx.decodeAudioData(bytes.buffer);
     return buffers[name].duration;
   };
-  window.__say = async (name) => {
+  window.__say = async (name, gain = 1) => {
     await ctx.resume();
     const src = ctx.createBufferSource();
     src.buffer = buffers[name];
-    src.connect(dest);
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g).connect(dest);
     src.start();
     return buffers[name].duration;
+  };
+  // Test-only noise fixtures (no intelligible words): reversed speech (babble),
+  // keyboard-like clicks with a mains hum.
+  window.__noise = async (kind) => {
+    await ctx.resume();
+    let buf;
+    if (kind === "reversed") {
+      const srcBuf = buffers.babblesrc;
+      buf = ctx.createBuffer(1, srcBuf.length, srcBuf.sampleRate);
+      const from = srcBuf.getChannelData(0), to = buf.getChannelData(0);
+      for (let i = 0; i < from.length; i++) to[i] = from[from.length - 1 - i] * 0.5;
+    } else {
+      buf = ctx.createBuffer(1, ctx.sampleRate * 5, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = 0.01 * Math.sin((2 * Math.PI * 120 * i) / ctx.sampleRate);
+      for (let c = 0; c < 14; c++) {
+        const at = Math.floor(Math.random() * (d.length - 400));
+        for (let k = 0; k < 240; k++) d[at + k] += 0.27 * Math.exp(-k / 30) * (Math.random() * 2 - 1);
+      }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(dest);
+    src.start();
+    return buf.duration;
   };
   window.__micStream = dest.stream;
   // Test-only: record data-channel event types/ids (no text) for diagnosis.
@@ -150,6 +179,59 @@ try {
   step("caption did not show full text before audio finished", earlyCaption.length < fullCaption.length && fullCaption.length > 20, { early: earlyCaption.length, full: fullCaption.length });
   step("finished greeting caption labelled spoken", firstLabel.includes("spoken"), { label: firstLabel });
 
+  const responsesSince = (mark) => timeline().filter((e) => e.seq > mark && e.kind === "response_created").length;
+  const lastSeq = () => Math.max(0, ...timeline().map((e) => e.seq));
+
+  if (SCENARIO === "silence") {
+    const mark = lastSeq();
+    await page.waitForTimeout(20000);
+    step("20 s of silence: no assistant response", responsesSince(mark) === 0, { responses: responsesSince(mark), turns: (snapshot?.inputTurns ?? []).map((t) => `${t.decision}:${t.reason}`) });
+    step("silence: no proposal", field()?.status === "unanswered");
+    await page.getByRole("button", { name: "End conversation" }).click();
+    step("session ended", await waitFor(() => snapshot?.session?.status === "ended", 10000));
+    throw Object.assign(new Error("scenario complete"), { done: true });
+  }
+
+  if (SCENARIO === "noise") {
+    const mark = lastSeq();
+    for (const kind of ["reversed", "clicks"]) {
+      await page.evaluate((k) => window.__noise(k), kind);
+      await page.waitForTimeout(8000);
+    }
+    await page.evaluate(() => window.__say("toddler", 0.6));
+    await page.waitForTimeout(9000);
+    // Judge only after every committed turn has a gate decision.
+    step("all noise turns decided", await waitFor(() => (snapshot?.inputTurns ?? []).every((t) => t.decision !== "pending"), 10000));
+    await page.waitForTimeout(3000); // let any reply to a non-rejected turn start
+    const turns = (snapshot?.inputTurns ?? []).map((t) => `${t.decision}:${t.reason}:${t.minTokenProb}`);
+    const nonRejected = (snapshot?.inputTurns ?? []).filter((t) => t.decision !== "rejected").length;
+    step("noise-only input (reversed babble, clicks+hum, toddler babble): no state change", field()?.status === "unanswered", { turns });
+    step("noise-only input: no assistant response to rejected turns", responsesSince(mark) === nonRejected, { responses: responsesSince(mark), nonRejectedTurns: nonRejected, turns });
+    step("rejected noise items removed from the model context", (snapshot?.inputTurns ?? []).filter((t) => t.decision !== "accepted").every((t) => t.itemState === "deleted" || t.itemState === "delete_requested"));
+    const noiseCaptions = await page.locator(".msg.user").count();
+    step("ignored noise not shown as the applicant's words", noiseCaptions === (snapshot?.inputTurns ?? []).filter((t) => t.decision === "accepted" || t.decision === "pending").length, { userCaptionsShown: noiseCaptions });
+    await waitSilentFor(1000, 20000);
+    // Valid speech after rejected noise still works.
+    await page.evaluate(() => window.__say("name"));
+    step("valid name after noise is proposed", await waitFor(() => field()?.status === "proposed", 25000), { value: field()?.proposed?.value });
+    await waitSilentFor(1000, 30000);
+    await page.getByRole("button", { name: "End conversation" }).click();
+    step("session ended", await waitFor(() => snapshot?.session?.status === "ended", 10000));
+    throw Object.assign(new Error("scenario complete"), { done: true });
+  }
+
+  if (SCENARIO === "intro") {
+    for (const clip of ["intro", "ready"]) {
+      const mark = lastSeq();
+      await page.evaluate((c) => window.__say(c), clip);
+      step(`"${clip}" got a reply`, await waitFor(() => responsesSince(mark) > 0, 20000));
+      await waitFor(audible, 10000);
+      await waitSilentFor(1200, 30000);
+      const proposals = (snapshot?.executionEvents ?? []).filter((e) => e.toolName === "propose_answers");
+      step(`"${clip}" produced no name proposal`, field()?.status === "unanswered", { value: field()?.proposed?.value ?? null, proposeAttempts: proposals.map((e) => `${e.outcome}:${e.code}:${e.evidence}`) });
+    }
+  }
+
   await page.evaluate(() => window.__say("name"));
   if (!step("propose_answers created a proposal", await waitFor(() => field()?.status === "proposed", 25000), { value: field()?.proposed?.value })) throw new Error("no proposal");
   step("proposal not auto-confirmed", field()?.confirmed === null);
@@ -216,11 +298,18 @@ try {
     chrome: browser.version(),
     at: new Date().toISOString(),
     session: snapshot?.session ?? null,
+    inputTurns: snapshot?.inputTurns ?? [],
     finalField: field() ?? null,
     scenario: SCENARIO,
     executionEvents: (snapshot?.executionEvents ?? []).map(({ toolName, outcome, code, evidence, turnId, versionBefore, versionAfter, durationMs }) => ({ toolName, outcome, code, evidence, turnId, versionBefore, versionAfter, durationMs })),
     timelineKinds: timeline().map((e) => `${e.atMs}:${e.kind}${e.responseId ? `<${e.responseId.slice(-5)}>` : ""}${e.status ? `(${e.status}${e.reason ? "/" + e.reason : ""})` : ""}${e.items ? `{${e.items}}` : ""}${e.code ? `[${e.code}]` : ""}`),
     transcriptRoles: await page.locator(".msg small").allInnerTexts().catch(() => []),
+    // Synthetic audio only; .smoke/ is git-ignored. Developer view shows ignored candidates too.
+    userCaptionsDeveloperView: await (async () => {
+      await page.getByRole("checkbox").check().catch(() => undefined);
+      await page.waitForTimeout(300);
+      return page.locator(".msg.user").allInnerTexts().catch(() => []);
+    })(),
     dataChannelEvents: await page.evaluate(() => window.__dcEvents ?? []).catch(() => []),
     clientMetrics: snapshot?.clientMetrics ?? [],
     serverAudioStartMs: timeline().filter((e) => e.kind === "model_audio_started" && e.sinceSpeechStoppedMs !== undefined).map((e) => e.sinceSpeechStoppedMs),
@@ -228,6 +317,7 @@ try {
   };
   await mkdir(".smoke", { recursive: true });
   await writeFile(`.smoke/voice-smoke-report${SCENARIO === "main" ? "" : "-" + SCENARIO}.json`, JSON.stringify(report, null, 2));
+  console.log(`input turns: ${JSON.stringify((snapshot?.inputTurns ?? []).map((t) => `${t.turnId}:${t.decision}:${t.reason}:p${t.minTokenProb}:${t.speechMs}ms:${t.itemState}`))}`);
   await browser.close();
   const fails = log.filter((s) => !s.ok).length;
   console.log(`\n${fails === 0 && !failed ? "SMOKE PASSED" : `SMOKE FAILED (${fails} failing steps)`} — report: .smoke/voice-smoke-report.json`);

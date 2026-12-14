@@ -43,7 +43,7 @@ describe("Mastra registration and Studio tool wrappers", () => {
 
   it("propose then confirm requires a later run (user turn) and uses the shared policy", async () => {
     const start = (await repo.getState(STUDIO_SCOPE.sessionId))!.version;
-    const p = (await call(proposeAnswersTool, { expectedVersion: start, answers: [{ fieldId: FIRST_NAME, value: "Ana" }] }, agentCtx("run_1", "tc_1"))) as unknown as {
+    const p = (await call(proposeAnswersTool, { expectedVersion: start, answers: [{ fieldId: FIRST_NAME, value: "Ana" }] }, agentCtx("run_1", "tc_1", "My first name is Ana."))) as unknown as {
       ok: boolean;
       version: number;
       data: { proposals: { proposalId: string }[] };

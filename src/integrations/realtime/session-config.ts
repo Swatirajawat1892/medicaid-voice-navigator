@@ -3,22 +3,68 @@ import { buildAssistantInstructions } from "../../core/harness/instructions";
 import { TOOL_SPECS, toolParametersJsonSchema, type ToolName } from "../../core/harness/tool-specs";
 import type { ApplicationState } from "../../core/state/types";
 
+export type TranscriptionPromptMode = "neutral" | "domain" | "none";
+export type NoiseReductionMode = "off" | "near_field" | "far_field";
+export type InputGateMode = "guarded" | "off";
+export type InputMode = "audio" | "text";
+
 export interface VoiceConfig {
   model: string;
   voice: string;
   transcriptionModel: string; // "off" disables input transcription
   turnDetection: "server_vad" | "semantic_vad";
-  /** Optional server_vad silence_duration_ms override. */
+  transcriptionPrompt?: TranscriptionPromptMode;
+  /** server_vad only. */
+  vadThreshold?: number;
   vadSilenceMs?: number | null;
+  vadPrefixPaddingMs?: number;
+  noiseReduction?: NoiseReductionMode;
+  /** Browser getUserMedia autoGainControl (echo cancellation and noise suppression stay on). */
+  micAutoGainControl?: boolean;
+  inputGate?: InputGateMode;
+  inputMode?: InputMode;
+  transcriptWaitMs?: number;
 }
 
 /**
- * Domain context for user-speech transcription. In the TASK-002.1 evaluation
- * this prompt removed wrong-script output (Han, Devanagari) and reduced mean
- * WER for gpt-4o-mini-transcribe; with gpt-4o-transcribe accuracy was equal.
+ * TASK-002.1 domain prompt. Kept selectable for comparison only: it lists the
+ * expected answers ("yes", "correct", "that's right"), and on silence and noise
+ * the transcriber produced exactly those phrases (TASK-002.2 evaluation).
  */
-export const TRANSCRIPTION_PROMPT =
+export const DOMAIN_TRANSCRIPTION_PROMPT =
   "An English conversation in which a person applies for Ohio Medicaid. Expect personal first names, sometimes spelled letter by letter, short answers such as yes, no, yeah, nope, correct, that's right, and hesitations such as um and uh. Write in English using Latin letters.";
+
+/** Neutral verbatim instruction: no expected answers, no completion. */
+export const NEUTRAL_TRANSCRIPTION_PROMPT =
+  "Transcribe audible English speech faithfully and verbatim. Preserve spoken names and spelling. Do not infer an expected answer or complete unfinished sentences. Do not invent words from unintelligible sounds or silence.";
+
+export function transcriptionPromptText(mode: TranscriptionPromptMode | undefined): string | null {
+  if (mode === "domain") return DOMAIN_TRANSCRIPTION_PROMPT;
+  if (mode === "none") return null;
+  return NEUTRAL_TRANSCRIPTION_PROMPT;
+}
+
+/** Browser microphone constraints (sent to the browser with the session). */
+export function micConstraints(config: VoiceConfig) {
+  return { echoCancellation: true, noiseSuppression: true, autoGainControl: config.micAutoGainControl ?? true } as const;
+}
+
+/** Effective, secret-free audio configuration for diagnostics. */
+export function describeAudioConfig(config: VoiceConfig) {
+  return {
+    transcriptionModel: config.transcriptionModel,
+    transcriptionPrompt: config.transcriptionModel === "off" ? "n/a" : (config.transcriptionPrompt ?? "neutral"),
+    turnDetection: config.turnDetection,
+    vadThreshold: config.turnDetection === "server_vad" ? (config.vadThreshold ?? 0.5) : null,
+    vadSilenceMs: config.turnDetection === "server_vad" ? (config.vadSilenceMs ?? 500) : null,
+    vadPrefixPaddingMs: config.turnDetection === "server_vad" ? (config.vadPrefixPaddingMs ?? 300) : null,
+    noiseReduction: config.noiseReduction ?? "far_field",
+    mic: micConstraints(config),
+    inputGate: config.inputGate ?? "guarded",
+    inputMode: config.inputMode ?? "audio",
+    transcriptWaitMs: config.transcriptWaitMs ?? 2500,
+  };
+}
 
 /**
  * Session object sent with POST /v1/realtime/calls (shape per openai@7.74.0
@@ -32,6 +78,12 @@ export function buildRealtimeSession(config: VoiceConfig, state: ApplicationStat
     description: TOOL_SPECS[name].description,
     parameters: toolParametersJsonSchema(name),
   }));
+  const prompt = transcriptionPromptText(config.transcriptionPrompt);
+  // Guarded mode: VAD never creates a response by itself; the server input gate
+  // requests one per accepted turn. Interruption (barge-in) stays automatic:
+  // per the SDK docs, interrupt_response is independent of create_response.
+  const createResponse = (config.inputGate ?? "guarded") === "off";
+  const noiseReduction = config.noiseReduction ?? "far_field";
 
   return {
     type: "realtime",
@@ -42,19 +94,22 @@ export function buildRealtimeSession(config: VoiceConfig, state: ApplicationStat
     ...(config.transcriptionModel !== "off" ? { include: ["item.input_audio_transcription.logprobs" as const] } : {}),
     audio: {
       input: {
+        noise_reduction: noiseReduction === "off" ? null : { type: noiseReduction },
         ...(config.transcriptionModel !== "off"
-          ? { transcription: { model: config.transcriptionModel, language: "en", prompt: TRANSCRIPTION_PROMPT } }
+          ? { transcription: { model: config.transcriptionModel, language: "en", ...(prompt ? { prompt } : {}) } }
           : {}),
         // Interruption: in WebRTC the server cancels the in-flight response and
         // clears unplayed output audio when speech starts (interrupt_response).
         turn_detection:
           config.turnDetection === "semantic_vad"
-            ? { type: "semantic_vad", eagerness: "auto", create_response: true, interrupt_response: true }
+            ? { type: "semantic_vad", eagerness: "auto", create_response: createResponse, interrupt_response: true }
             : {
                 type: "server_vad",
-                create_response: true,
+                create_response: createResponse,
                 interrupt_response: true,
-                ...(config.vadSilenceMs ? { silence_duration_ms: config.vadSilenceMs } : {}),
+                threshold: config.vadThreshold ?? 0.5,
+                prefix_padding_ms: config.vadPrefixPaddingMs ?? 300,
+                silence_duration_ms: config.vadSilenceMs ?? 500,
               },
       },
       output: { voice: config.voice },

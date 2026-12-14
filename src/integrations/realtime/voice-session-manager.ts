@@ -1,11 +1,12 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { listWritableFields, getFieldDefinition } from "../../core/form-engine/field-catalog";
+import { APP_BUILD } from "../../config/build";
+import { listWritableFields, getFieldDefinition, normalizeFieldValue } from "../../core/form-engine/field-catalog";
 import type { Executor } from "../../core/harness/executor";
 import type { ApplicationStateRepository } from "../../core/state/repository";
 import type { TrustedScope } from "../../core/state/types";
 import { type RealtimeCallsApi, type SidebandSocket, UpstreamError } from "./openai-calls";
-import { buildRealtimeSession, type VoiceConfig } from "./session-config";
+import { buildRealtimeSession, describeAudioConfig, micConstraints, type VoiceConfig } from "./session-config";
 import { VoiceSessionController } from "./voice-session-controller";
 
 export const DEMO_ACTOR_ID = "demo-actor"; // no end-user auth in the demo (documented)
@@ -19,6 +20,8 @@ export type VoiceErrorCode =
   | "INVALID_SDP"
   | "INVALID_METRIC"
   | "INVALID_CONFIRMATION"
+  | "INVALID_TYPED_VALUE"
+  | "INVALID_CLIENT_AUDIO"
   | "UPSTREAM_CALL_FAILED"
   | "UPSTREAM_NO_CALL_ID";
 
@@ -45,6 +48,31 @@ export const ScreenConfirmationSchema = z
   .object({ proposalId: z.string().min(1).max(64), expectedVersion: z.number().int().min(0) })
   .strict();
 
+/** Deliberate typed input of the first name (synthetic demo values only). */
+export const TypedProposalSchema = z
+  .object({ value: z.string().min(1).max(50), expectedVersion: z.number().int().min(0) })
+  .strict();
+
+/** Browser-reported microphone facts (metadata only; no device labels or IDs). */
+export const ClientAudioSchema = z
+  .object({
+    audioTracks: z.number().int().min(0).max(16),
+    liveAudioTracks: z.number().int().min(0).max(16),
+    peerConnections: z.number().int().min(0).max(16),
+    settings: z
+      .object({
+        echoCancellation: z.boolean().nullable(),
+        noiseSuppression: z.boolean().nullable(),
+        autoGainControl: z.boolean().nullable(),
+        sampleRate: z.number().int().min(0).max(384_000).nullable(),
+        channelCount: z.number().int().min(0).max(32).nullable(),
+      })
+      .strict(),
+    requested: z.object({ echoCancellation: z.boolean(), noiseSuppression: z.boolean(), autoGainControl: z.boolean() }).strict(),
+  })
+  .strict();
+export type ClientAudio = z.infer<typeof ClientAudioSchema> & { atMs: number };
+
 interface VoiceSession {
   scope: TrustedScope;
   tokenHash: Buffer;
@@ -59,6 +87,7 @@ interface VoiceSession {
   reconnectAttempts: number;
   controller: VoiceSessionController;
   clientMetrics: ClientMetric[];
+  clientAudio: ClientAudio | null;
 }
 
 export interface VoiceSessionManagerOptions {
@@ -121,6 +150,7 @@ export class VoiceSessionManager {
       sidebandStatus: "idle",
       reconnectAttempts: 0,
       clientMetrics: [],
+      clientAudio: null,
       controller: undefined as unknown as VoiceSessionController,
     };
     session.controller = new VoiceSessionController({
@@ -129,6 +159,9 @@ export class VoiceSessionManager {
       execute: this.opts.execute,
       clock: () => this.now() - createdAt,
       send: (event) => this.send(session, event),
+      gate: this.opts.config.inputGate ?? "guarded",
+      inputMode: this.opts.config.inputMode ?? "audio",
+      transcriptWaitMs: this.opts.config.transcriptWaitMs ?? 2500,
     });
     this.sessions.set(sessionId, session);
     session.controller.record({ kind: "session_created" });
@@ -139,6 +172,7 @@ export class VoiceSessionManager {
       model: this.opts.config.model,
       voice: this.opts.config.voice,
       turnDetection: this.opts.config.turnDetection,
+      mic: micConstraints(this.opts.config),
     };
   }
 
@@ -188,11 +222,9 @@ export class VoiceSessionManager {
       session.sidebandStatus = "open";
       session.controller.record({ kind: "sideband_open" });
       // Realtime only responds after user input unless asked. Request the
-      // opening turn (AI disclosure + first question) once, never on reconnect.
-      if (!isReconnect) {
-        this.send(session, { type: "response.create" });
-        session.controller.record({ kind: "greeting_requested" });
-      }
+      // opening turn (AI disclosure + first question) once, never on reconnect
+      // (the controller also refuses a second greeting).
+      if (!isReconnect) session.controller.requestGreeting();
     });
     socket.on("message", (data) => {
       let event: unknown;
@@ -227,13 +259,64 @@ export class VoiceSessionManager {
     });
   }
 
-  private send(session: VoiceSession, event: Record<string, unknown>): void {
+  private send(session: VoiceSession, event: Record<string, unknown>): boolean {
     const socket = session.socket;
-    if (!socket || socket.readyState !== 1 /* OPEN */) {
+    if (session.status === "ended" || !socket || socket.readyState !== 1 /* OPEN */) {
       session.controller.record({ kind: "sideband_send_dropped", code: String(event.type ?? "") });
-      return;
+      return false;
     }
     socket.send(JSON.stringify(event));
+    return true;
+  }
+
+  recordClientAudio(session: VoiceSession, raw: unknown): void {
+    const parsed = ClientAudioSchema.safeParse(raw);
+    if (!parsed.success) throw new VoiceError("INVALID_CLIENT_AUDIO", 400);
+    session.clientAudio = { ...parsed.data, atMs: this.now() - session.createdAt };
+    session.controller.record({
+      kind: "client_audio",
+      code: `tracks:${parsed.data.liveAudioTracks}/${parsed.data.audioTracks} pcs:${parsed.data.peerConnections} agc:${parsed.data.settings.autoGainControl}`,
+    });
+  }
+
+  /**
+   * Deliberate typed input of the first name (on-screen field). Runs through the
+   * shared executor with typed evidence and a server-generated call ID. The
+   * value is still only a proposal; the model is asked to read it back.
+   */
+  async proposeTyped(session: VoiceSession, raw: unknown) {
+    if (session.status === "ended" || session.status === "failed") throw new VoiceError("SESSION_ENDED", 409);
+    const parsed = TypedProposalSchema.safeParse(raw);
+    if (!parsed.success) throw new VoiceError("INVALID_TYPED_VALUE", 400);
+    const fieldId = "applicant.first_name";
+    const normalized = normalizeFieldValue(fieldId, parsed.data.value) ?? parsed.data.value;
+    const { result, event } = await this.opts.execute({
+      scope: session.scope,
+      toolName: "propose_answers",
+      rawArguments: { expectedVersion: parsed.data.expectedVersion, answers: [{ fieldId, value: parsed.data.value }] },
+      toolCallId: `ui_${randomUUID()}`,
+      turn: { turnId: "ui", responseId: null, userTurnSeq: session.controller.tracker.currentUserTurnSeq, stale: false },
+      evidence: { kind: "typed", value: normalized },
+    });
+    session.controller.record({ kind: "typed_proposal", status: event.outcome, ...(event.code ? { code: event.code } : {}), version: event.versionAfter });
+    if (result.ok && !result.replayed) {
+      const proposalId = (result.data as { proposals?: { proposalId: string }[] }).proposals?.[0]?.proposalId ?? "";
+      this.send(session, {
+        type: "conversation.item.create",
+        item: {
+          type: "message",
+          role: "system",
+          content: [
+            {
+              type: "input_text",
+              text: `The user typed the applicant's first name on screen: "${normalized}". It is a PENDING proposal (proposalId ${proposalId}), not confirmed. Current application state version: ${result.version}. Read it back (spell it) and ask the user to confirm.`,
+            },
+          ],
+        },
+      });
+      session.controller.requestUiFollowUp();
+    }
+    return result;
   }
 
   recordClientMetric(session: VoiceSession, raw: unknown): void {
@@ -295,6 +378,7 @@ export class VoiceSessionManager {
     session.endReason = reason;
     session.endedAt = this.now();
     session.sidebandStatus = "closed";
+    session.controller.close();
     const socket = session.socket;
     session.socket = null;
     socket?.close();
@@ -347,7 +431,12 @@ export class VoiceSessionManager {
         voice: this.opts.config.voice,
         turnDetection: this.opts.config.turnDetection,
         expiresAt: new Date(session.expiresAt).toISOString(),
+        appBuild: APP_BUILD,
+        audio: describeAudioConfig(this.opts.config),
+        providerAudio: session.controller.providerAudio,
+        clientAudio: session.clientAudio,
       },
+      inputTurns: session.controller.inputTurns(),
       application: state
         ? {
             version: state.version,

@@ -1,6 +1,6 @@
 import { normalizeFieldValue } from "../form-engine/field-catalog";
 import type { ApplicationState, Proposal } from "../state/types";
-import { evaluateEvidence, type ConfirmationEvidence, type EvidenceDecision } from "./confirmation-evidence";
+import { evaluateEvidence, evaluateProposalSupport, type ConfirmationEvidence, type EvidenceDecision } from "./confirmation-evidence";
 import { ToolRejection } from "./errors";
 import type { ConfirmAnswersArgs, ProposeAnswersArgs } from "./tool-specs";
 
@@ -17,9 +17,9 @@ export interface TurnContext {
 export interface OperationContext {
   toolCallId: string;
   turn: TurnContext;
-  /** Server-derived user evidence (required for confirmation). */
+  /** Server-derived user evidence (required for proposals and confirmations). */
   evidence?: ConfirmationEvidence;
-  /** Set by confirmAnswers so the executor can record it (metadata only). */
+  /** Set by proposeAnswers/confirmAnswers so the executor can record it (metadata only). */
   onEvidenceDecision?: (decision: EvidenceDecision) => void;
   now: Date;
   newProposalId: () => string;
@@ -30,6 +30,12 @@ function assertUniqueFields(fieldIds: string[]) {
 }
 
 /** Mutates the draft state. Throws ToolRejection with no partial effects (draft is discarded). */
+/**
+ * Proposal policy (TASK-002.2, server-enforced): the value must be supported by
+ * the user's own accepted words (or deliberate typed input) as the applicant's
+ * first name. An invented, introductory, third-party or unverifiable value is
+ * rejected without any state change.
+ */
 export function proposeAnswers(state: ApplicationState, args: ProposeAnswersArgs, ctx: OperationContext) {
   assertUniqueFields(args.answers.map((a) => a.fieldId));
   const normalized = args.answers.map((a, i) => {
@@ -38,6 +44,10 @@ export function proposeAnswers(state: ApplicationState, args: ProposeAnswersArgs
     const answer = state.answers[a.fieldId];
     if (!answer) throw new ToolRejection("UNKNOWN_FIELD");
     if (answer.status === "confirmed") throw new ToolRejection("ALREADY_CONFIRMED", { fields: [`answers.${i}.fieldId`] });
+    const support = evaluateProposalSupport(ctx.evidence, value);
+    ctx.onEvidenceDecision?.({ verdict: support.verdict === "supported" ? "affirmative" : support.verdict === "unsupported" ? "negative" : "uncertain", reason: support.reason });
+    if (support.verdict === "unsupported") throw new ToolRejection("PROPOSAL_NOT_SUPPORTED", { reason: support.reason, fields: [`answers.${i}.value`] });
+    if (support.verdict === "uncertain") throw new ToolRejection("PROPOSAL_EVIDENCE_UNCERTAIN", { reason: support.reason, fields: [`answers.${i}.value`] });
     return { fieldId: a.fieldId, value };
   });
 
@@ -99,7 +109,7 @@ export function confirmAnswers(state: ApplicationState, args: ConfirmAnswersArgs
     if (ctx.turn.userTurnSeq <= proposal.deliveredAtUserTurnSeq) {
       throw new ToolRejection("CONFIRMATION_REQUIRES_USER_REPLY");
     }
-    const decision = evaluateEvidence(ctx.evidence, proposal.deliveredAtUserTurnSeq);
+    const decision = evaluateEvidence(ctx.evidence, proposal.deliveredAtUserTurnSeq, proposal.value);
     ctx.onEvidenceDecision?.(decision);
     if (decision.verdict === "negative") throw new ToolRejection("CONFIRMATION_NOT_AFFIRMATIVE", { reason: decision.reason });
     if (decision.verdict === "uncertain") throw new ToolRejection("CONFIRMATION_EVIDENCE_UNCERTAIN", { reason: decision.reason });

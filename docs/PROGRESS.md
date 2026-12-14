@@ -400,3 +400,128 @@ Compared with TASK-002 (first audible median 1263 ms, n=9; barge-in 478 ms, n=2)
 
 ### Review status
 Awaiting ChatGPT/owner review.
+
+## 2026-12-14 — TASK-002.2 Critical voice regression fix — implemented, awaiting owner microphone test and review
+
+**Commit:** on `main`, after `c6e505e`. SHA reported in the review handoff. **Not complete until the owner runs the human microphone test** (docs/HUMAN_TESTING.md, TASK-002.2 section).
+
+**Input (human testing of TASK-002.1):** captions synced and barge-in worked, but reliability dropped: child babble produced fabricated transcripts; after "Great. Now let's start." (correct transcript) the assistant invented the name Brittany (similarly Scott, Molly); in complete silence a low-confidence "Yes, that's right." appeared and the assistant replied to it. TASK-002 felt better.
+
+### Step 1: investigation (0681a9c vs c6e505e)
+**Effective session config differences** (code, not just env defaults):
+
+| | TASK-002 (0681a9c) | TASK-002.1 (c6e505e) | Owner's machine during human test |
+|---|---|---|---|
+| transcription model | gpt-4o-mini-transcribe | gpt-4o-transcribe | **gpt-4o-mini-transcribe** (`.env` override) |
+| transcription prompt | none | **domain prompt listing "yes, … correct, that's right"** | domain |
+| logprobs | no | yes | yes |
+| turn_detection | server_vad, create_response **true**, interrupt true, provider defaults | same + optional silence | same |
+| noise_reduction | not sent (off) | not sent (off) | off |
+| mic constraints | EC/NS/AGC on | same | same |
+| proposal check | none | none (confirmation only) | none |
+
+**Findings:**
+1. **Domain prompt bias (root cause of phantom affirmations/names in transcripts).** Reproduced in the eval below: with the domain prompt, generated clicks/hum became "Yes", "Sure, let me see if I can pull up your file." and (mini) a long invented Medicaid dialogue ("my name is Sarah…"); reversed-speech babble became "My name is Stefanie.", "That's not right.", "No.". Without it, no affirmation or name phantoms appeared. The TASK-002.1 eval used only clean speech, so it could not see this.
+2. **Pre-existing, made visible:** `create_response:true` makes *every* VAD trigger (noise included) produce a model reply; noise reduction was never enabled; and `propose_answers` accepted any model-chosen value. The Realtime model reasons on the audio itself, so a correct transcript does not stop it inventing a name: only a server-side check can.
+3. **Mic/session plumbing (code review):** one `getUserMedia` per start, all tracks added to one peer connection and stopped on cleanup/pagehide; one data channel and one `onmessage`; one sideband per call (superseded sockets ignored); greeting only on first sideband open. No duplicate handlers or leaked sessions found in code. Browser echo cancellation is on (playback leakage is mitigated by the browser, not verified acoustically). Now reported live: applied track settings, live track count, open peer connections.
+4. **Previous commit re-run** in an isolated worktree (`git worktree`, removed afterwards; current work untouched). The c6e505e Mastra backend ran with the owner's `.env` (mini + domain); the UI was the current Next app because Turbopack would not build the worktree with a symlinked `node_modules`. Results in the comparison table below.
+
+### Step 2–3: evaluation of transcription and audio settings (actual results)
+**Method:** `scripts/eval/input-robustness-eval.mjs`, started 2026-12-14T13:05:13Z, 2 reps, fresh Realtime WebSocket session per config, identical fixtures, auto-responses off (measures VAD commits + transcripts). 11 speech fixtures (synthetic TTS: yes, no, "No, that's wrong", accented "Yes, that's correct", 4 names incl. spelled and hesitation, "Great. Now let's start.", "I'm ready.", "My friend's name is Emily.") and **6 noise-only fixtures** (generated: −54 dBFS silence floor, brown-noise room tone, reversed two-voice speech babble, TTS toddler babble, 120 Hz hum + clicks, and quiet distant speech at −24 dB). No human recordings.
+
+| Config | speech WER (rep1 / rep2) | names correct | noise fixtures with a VAD commit | non-empty noise transcripts | of which affirmation/name/domain-like |
+|---|---|---|---|---|---|
+| A mini, no prompt | 0.09 / 0.09 | 3/4, 3/4 | 4/6, 4/6 | 3, 3 | 0, 0 |
+| B full, no prompt | 0.16 / 0.10 | 3/4, 3/4 | 4/6, 4/6 | 4, 3 | 0, 0 |
+| **C full, neutral prompt** | 0.00 / 0.09 | 4/4, 3/4 | 4/6, 4/6 | 4, 4 | 0, 0 |
+| D full, domain (TASK-002.1) | 0.00 / 0.00 | 4/4, 4/4 | 4/6, 4/6 | 4, 4 | **2, 2** |
+| E mini, domain (owner effective) | 0.00 / 0.00 | 4/4, 4/4 | 4/6, 4/6 | 4, 4 | **2, 1** |
+
+Audio settings, one factor at a time, transcription C:
+
+| Setting | WER | names | noise fixtures committed | non-empty noise transcripts |
+|---|---|---|---|---|
+| baseline thr 0.5, NR off, silence 500 | 0.09 / 0.09 | 3/4, 3/4 | 4/6, 4/6 | 3, 3 |
+| threshold 0.65 | 0.09 / 0.09 | 3/4, 3/4 | 3/6, 3/6 | 4, 4 |
+| threshold 0.75 | 0.09 / 0.09 | 3/4, 3/4 | 3/6, 3/6 | 5, 4 |
+| silence 700 ms | 0.09 / 0.00 | 3/4, 4/4 | 4/6, 4/6 | 3, 4 |
+| NR near_field | 0.00 / 0.00 | 4/4, 4/4 | 3/6, 3/6 | 5, 5 |
+| **NR far_field** | 0.00 / 0.00 | 4/4, 4/4 | 3/6, 3/6 | 4, 3 |
+| thr 0.65 + far_field | 0.00 / 0.00 | 4/4, 4/4 | 4/6, 3/6 | 4, 3 |
+
+Observations: silence floor and room tone never triggered VAD in any config. Quiet distant speech was always committed and transcribed with high confidence (a real voice; the gate cannot tell it is background). Higher thresholds split babble into more turns rather than suppressing it. The only consistently missed name was "Priya" → "Freya"/"Riya" (low confidence, so the gate asks to repeat). The neutral prompt leaked its own words on clicks ("Faithfully", "Preserve") at very low confidence. Token confidence: 15/296 speech turns had min token prob < 0.2 (mostly misheard names), 2 < 0.05; 30/84 noise turns < 0.2.
+
+**Chosen defaults:** C (gpt-4o-transcribe + neutral prompt), noise reduction far_field, VAD 0.5 / 500 ms / 300 ms, AGC on (baseline; AGC cannot be tested with the fake mic). All configurable (`.env.example`).
+
+### Step 4: guarded input gate
+`VOICE_INPUT_GATE=guarded` (default): `create_response:false`, `interrupt_response:true`. Per committed audio item the controller registers a candidate (turn seq, item ID, VAD speech ms), waits ≤ 2.5 s for its transcript, then (`src/core/transcript/turn-gate.ts`):
+- **reject** (no reply, item deleted): failed, timeout, empty, filler/babble-only, prompt echo, min token prob < 0.01, short non-Latin fragments, typical silence phrases ("Thank you.") when weak, low confidence on < 450 ms speech, a second unclear turn in a row;
+- **clarify** (item deleted, one reply with `tool_choice:"none"` asking to repeat): wrong-script text, low confidence (min < 0.2) on ≤ 3 words or min < 0.06;
+- **accept**: everything else, including short "Yes."/"No."/names; longer sentences with one weak token are accepted but stay flagged.
+
+Exactly one `response.create` per accepted turn, only when no speech is in progress, every earlier turn is decided, and no response is active or requested; the newest accepted turn wins. Tool continuations are dropped if a newer non-rejected turn exists. Late, duplicate and out-of-order transcription/commit events are handled; the greeting is requested once per session. If noise cut the assistant off and was rejected, the assistant repeats its question once. `conversation.item.delete` semantics verified in the SDK types and live (`conversation.item.deleted` received for every rejected item in the smoke runs).
+
+### Step 5: proposal evidence and tighter "yes"
+`propose_answers` now needs server evidence: the value must appear in an accepted user turn (as words or spelled), must not be a conversational word ("Ready", "Great"), must not be about a third party unless the user names the applicant or themselves, and long utterances need a naming cue. A flagged transcript supports a value only if the value's own tokens are confident. Typed on-screen input is deliberate evidence. New codes `PROPOSAL_NOT_SUPPORTED` / `PROPOSAL_EVIDENCE_UNCERTAIN`. Studio text tools use the user's own last message. "Yes" is affirmative only with nothing but affirmations, the restated value, and courtesy/filler words. All confirmation safeguards are retained.
+
+### Step 6: instructions
+Added: accuracy before speed; never invent/guess a name; introductory phrases are not personal information; another person's name is not the applicant's; never treat silence/noise/unintelligible audio as an answer; ask to repeat when unsure; never say a value is recorded before an ok tool result. Optional `VOICE_INPUT_MODE=text` replaces an accepted audio item with its transcript (delete then `input_text`, never both). Not the default: in the synthetic runs the model proposed no invented names from accepted audio.
+
+### Step 7: diagnostics
+Technical events now show app build, input gate/mode, requested audio config, provider-reported input config (`session.updated`), browser-applied mic settings, live tracks and open peer connections, and an **Input turns** table (turn, item, speech ms, min token prob, transcript status/latency, decision, reason, response, context-item state). Execution events show the evidence summary. Rejected/clarify audio is hidden from the normal transcript and shown only in the developer view as "raw candidate, may be noise". No transcript text leaves the server; the device label stays in the browser.
+
+### Step 8: tests
+**Deterministic tests** (Vitest, all run): `tests/input-gate.test.ts` (silence/noise/babble/prompt-echo/phantom phrases, low-confidence fabricated affirmation, short valid answers and names accepted), `tests/proposal-evidence.test.ts` (introductory phrases, Scott/Brittany/Molly/Emily unsupported, valid and spelled names, split turns, typed input, value-token confidence, tightened yes), `tests/voice-controller-guarded.test.ts` (silence + greeting once, noise-only, delete + ack + refused delete, clarify once with no tools, introductory phrases cannot propose, valid name, valid speech after noise, late transcript after timeout, duplicate commits/transcripts, transcript before commit, out-of-order decisions, no stale response.create, no mutation from rejected turns, negative/ambiguous replies, intentional barge-in, repeated noise interruptions → one resume, superseded tool continuation, noise during a tool call, text input mode never duplicates, session cleanup, metadata-only diagnostics), plus session-config/manager tests (effective config, mic constraints, typed input, client-audio schema, greeting once across reconnect) and caption-view tests. Existing tests were updated where proposals now need user evidence.
+
+**Real WebRTC smoke tests** (Chrome headless, real OpenAI Realtime, test-only fake mic playing synthetic TTS and generated noise; bypasses browser AGC/NS; one machine). Mastra ran with project defaults (`OPENAI_TRANSCRIPTION_MODEL=gpt-4o-transcribe` set in the process env, overriding the owner's `.env`; the snapshot's `session.audio` records the effective config in every report).
+
+| Scenario | New build (final code, 2026-12-14 13:34–13:59Z) | Previous commit c6e505e backend, owner `.env` (mini + domain) |
+|---|---|---|
+| silence (20 s after greeting) | 2/2 pass: 0 turns, 0 responses | 1/1 pass: 0 responses |
+| noise (reversed babble, clicks+hum, toddler babble), then a real name | final suite 1/2 pass; 5 more runs: 5/5 gate-correct (2 failed only on a check timing flaw, fixed). All noise turns rejected and **deleted** (ack received), except: 1 run accepted one babble turn (transcript not captured; one assistant reply, **no state change**), 3 runs had one babble/reversed turn → **clarify** (one "please repeat", no state change). Name after noise proposed every run | **0/2 pass**: 4 assistant replies to noise per run, noise shown as the user's words, and in run 2 toddler babble alone created the proposal **"bababa"** |
+| intro ("Great. Now let's start." / "I'm ready." → name → barge-in → yes) | 2/2 pass; no propose attempts | 1/1 pass (model did not invent a name from TTS speech) |
+| main (name, barge-in on read-back, re-ask, yes) | 4/5 pass. The failure (before the long-sentence rule): "Hi there. My first name is Maria." at min 0.163 → clarify, no proposal. After the fix, a run at min 0.186 was accepted and confirmed | — |
+| negative ("No, that's not right." → on-screen Confirm) | 2/2 pass | — |
+| greeting-bargein | 2/2 pass, caption "interrupted · rest not played" | — |
+
+The false names reported by the owner (Brittany/Scott/Molly from introductory speech) did **not** reproduce with synthetic TTS on either build; the protection against them is the server-side proposal check, proven by deterministic tests, not by a live reproduction.
+
+**Measurements** (final main + intro runs, synthetic, n small):
+
+| Measurement | n | median | min–max | TASK-002.1 median |
+|---|---|---|---|---|
+| speech_stopped → first audible playback (browser) | 14 | **1806 ms** | 1412–2788 ms | 1026 ms |
+| barge-in → silence (browser) | 3 | 106 ms | 100–112 ms | 281 ms |
+| speech_stopped → model audio started (backend) | 16 | 1692 ms | 1322–3805 ms | 764 ms |
+
+The guarded gate waits for each turn's transcript before requesting a reply, adding ~0.8 s to the first audible response. This is the price of not responding to noise; `VOICE_INPUT_GATE=off` restores the old latency and behavior. Latency targets remain **not met**.
+
+### Changed files
+- **Added:** `src/core/transcript/turn-gate.ts`, `src/config/build.ts`, `scripts/eval/input-robustness-eval.mjs`, `tests/{input-gate,proposal-evidence,voice-controller-guarded}.test.ts`
+- **Modified:** `src/config/env.ts`; `src/core/harness/{confirmation-evidence,errors,operations,instructions}.ts`; `src/core/transcript/quality.ts`; `src/integrations/realtime/{session-config,voice-session-controller,voice-session-manager}.ts`; `src/mastra/{runtime.ts,routes/voice-routes.ts,tools/application-tools.ts}`; `src/components/voice/{use-voice-session.ts,VoiceConsole.tsx,caption-model.ts,types.ts}`; `src/app/globals.css`; `scripts/smoke/{generate-clips,voice-smoke}.mjs`; `tests/{helpers,caption-model,studio-tools,transcript-quality,voice-controller,voice-session-manager}.test.ts`; `.env.example`, `README.md`, `docs/{PROGRESS,TASKS,DECISIONS,HUMAN_TESTING}.md`
+
+### Commands and results
+| Command | Result |
+|---|---|
+| `npm test` | 13 files, **255/255 passed** |
+| `npm run typecheck` | exit 0 |
+| `npm run lint` | exit 0 |
+| `npm run build:web` | exit 0 |
+| `node --env-file=.env scripts/eval/input-robustness-eval.mjs --part=all --reps=2` | tables above |
+| `node --env-file=.env scripts/smoke/voice-smoke.mjs --scenario={main,noise,intro,silence,negative,greeting-bargein}` | table above |
+
+### Known limitations
+- All automated audio is synthetic (TTS, generated noise, fake mic). No human speech, real rooms, real children or real microphones were tested. AGC on/off is untested (the fake mic bypasses browser processing).
+- Gate thresholds and word lists (English-only) are heuristics calibrated on small synthetic samples. Quiet real background speech (TV, other people) is transcribed confidently and will be accepted; the proposal check still prevents it from becoming an applicant's name unless it states one.
+- Babble can still occasionally be accepted (1 observed) or cause one "please repeat" (3 observed); no state changes were observed from either.
+- Noise that cuts the assistant off stops its audio (automatic interruption kept); the assistant then repeats its question once. Controlled (gate-decided) interruption was not implemented.
+- ~0.8 s added latency to the first reply in guarded mode.
+- Text input mode is implemented and unit-tested, not evaluated live.
+- Proposal check is heuristic: e.g. "I'm Maria and this is my friend Emily" would support "Emily" (self cue present). Confirmation still required.
+- The owner's local `.env` sets `OPENAI_TRANSCRIPTION_MODEL=gpt-4o-mini-transcribe` (not the project default).
+
+### Remaining blockers
+- **Owner human microphone test** (HUMAN_TESTING.md P1–P12 + A/B) before this task can be declared complete.
+
+### Review status
+Implemented; awaiting owner microphone test and independent ChatGPT review. TASK-003 not started.

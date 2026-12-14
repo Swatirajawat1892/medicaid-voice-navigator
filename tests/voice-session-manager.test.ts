@@ -4,6 +4,7 @@ import { createExecutor } from "@/core/harness/executor";
 import { InMemoryApplicationStateRepository } from "@/core/state/in-memory-repository";
 import type { RealtimeCallsApi, SidebandSocket } from "@/integrations/realtime/openai-calls";
 import { VoiceError, VoiceSessionManager } from "@/integrations/realtime/voice-session-manager";
+import { buildRealtimeSession, DOMAIN_TRANSCRIPTION_PROMPT, micConstraints, NEUTRAL_TRANSCRIPTION_PROMPT } from "@/integrations/realtime/session-config";
 
 const FAKE_KEY = "sk-test-NEVER-IN-BROWSER-0123456789";
 
@@ -167,6 +168,94 @@ describe("VoiceSessionManager", () => {
     expect(() => mgr.recordClientMetric(s, { kind: "interruption_to_silence", valueMs: -5 })).toThrow(VoiceError);
   });
 
+  describe("effective Realtime session config (TASK-002.2)", () => {
+    const state = { sessionId: "s", applicationId: "a", actorId: "x", version: 0, answers: {}, proposalHistory: [], updatedAt: "" };
+    const base = { model: "gpt-realtime-2.1", voice: "marin", transcriptionModel: "gpt-4o-transcribe", turnDetection: "server_vad" as const };
+
+    it("guarded default: no automatic responses, interruption kept, far-field NR, neutral prompt, explicit VAD", () => {
+      const session = buildRealtimeSession(base, state) as unknown as { audio: { input: Record<string, unknown> } };
+      expect(session.audio.input.turn_detection).toEqual({
+        type: "server_vad", create_response: false, interrupt_response: true, threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 500,
+      });
+      expect(session.audio.input.noise_reduction).toEqual({ type: "far_field" });
+      expect(session.audio.input.transcription).toEqual({ model: "gpt-4o-transcribe", language: "en", prompt: NEUTRAL_TRANSCRIPTION_PROMPT });
+    });
+
+    it("every knob is applied: prompt modes, NR off/near, VAD values, gate off", () => {
+      const cfg = { ...base, transcriptionPrompt: "none" as const, noiseReduction: "off" as const, vadThreshold: 0.65, vadSilenceMs: 700, vadPrefixPaddingMs: 300, inputGate: "off" as const };
+      const a = buildRealtimeSession(cfg, state) as unknown as { audio: { input: Record<string, Record<string, unknown> | null> } };
+      expect(a.audio.input.transcription).toEqual({ model: "gpt-4o-transcribe", language: "en" });
+      expect(a.audio.input.noise_reduction).toBeNull();
+      expect(a.audio.input.turn_detection).toMatchObject({ create_response: true, threshold: 0.65, silence_duration_ms: 700 });
+      const d = buildRealtimeSession({ ...base, transcriptionPrompt: "domain", noiseReduction: "near_field" }, state) as unknown as { audio: { input: Record<string, Record<string, unknown>> } };
+      expect(d.audio.input.transcription!.prompt).toBe(DOMAIN_TRANSCRIPTION_PROMPT);
+      expect(d.audio.input.noise_reduction).toEqual({ type: "near_field" });
+    });
+
+    it("the browser receives mic constraints that always keep echo cancellation and noise suppression", async () => {
+      const { mgr } = setup();
+      const c = await mgr.create();
+      expect(c.mic).toEqual({ echoCancellation: true, noiseSuppression: true, autoGainControl: true });
+      const off = micConstraints({ ...base, micAutoGainControl: false });
+      expect(off).toEqual({ echoCancellation: true, noiseSuppression: true, autoGainControl: false });
+    });
+  });
+
+  describe("typed input and client audio report", () => {
+    async function live() {
+      const ctx = setup();
+      const c = await ctx.mgr.create();
+      const s = ctx.mgr.authorize(c.sessionId, c.sessionToken);
+      await ctx.mgr.startCall(s, "v=0\r\noffer");
+      ctx.sockets[0]!.open();
+      return { ...ctx, s };
+    }
+
+    it("a typed name becomes a proposal (typed evidence) and the model is asked to read it back", async () => {
+      const { mgr, s, sockets } = await live();
+      // The greeting must finish first: one response at a time.
+      const msg = (e: object) => sockets[0]!.emit("message", Buffer.from(JSON.stringify(e)));
+      msg({ type: "response.created", response: { id: "r0" } });
+      msg({ type: "response.done", response: { id: "r0", status: "completed", output: [] } });
+      await new Promise((r) => setTimeout(r, 0));
+      const result = await mgr.proposeTyped(s, { value: "Siobhan", expectedVersion: 0 });
+      expect(result).toMatchObject({ ok: true, version: 1 });
+      const snap = await mgr.snapshot(s);
+      expect(snap.application!.fields[0]).toMatchObject({ status: "proposed", proposed: { value: "Siobhan" }, confirmed: null });
+      expect(snap.executionEvents.at(-1)).toMatchObject({ evidence: "typed:affirmative:typed" });
+      await new Promise((r) => setTimeout(r, 0));
+      const types = sockets[0]!.sent.map((m) => JSON.parse(m).type);
+      expect(types.slice(-2)).toEqual(["conversation.item.create", "response.create"]);
+    });
+
+    it("typed input is validated", async () => {
+      const { mgr, s } = await live();
+      await expect(mgr.proposeTyped(s, { value: "", expectedVersion: 0 })).rejects.toMatchObject({ code: "INVALID_TYPED_VALUE" });
+      expect(await mgr.proposeTyped(s, { value: "R2-D2", expectedVersion: 0 })).toMatchObject({ ok: false, code: "INVALID_VALUE" });
+    });
+
+    it("records the browser's actual mic settings and rejects unknown fields", async () => {
+      const { mgr, s } = await live();
+      const report = {
+        audioTracks: 1, liveAudioTracks: 1, peerConnections: 1,
+        settings: { echoCancellation: true, noiseSuppression: true, autoGainControl: false, sampleRate: 48000, channelCount: 1 },
+        requested: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+      };
+      mgr.recordClientAudio(s, report);
+      expect((await mgr.snapshot(s)).session.clientAudio).toMatchObject(report);
+      expect(() => mgr.recordClientAudio(s, { ...report, deviceLabel: "Mic" })).toThrow(VoiceError);
+    });
+
+    it("the greeting is requested once even across sideband reconnects", async () => {
+      const { mgr, s, sockets } = await live();
+      sockets[0]!.emit("close", 1006);
+      await new Promise((r) => setTimeout(r, 600));
+      sockets[1]!.open();
+      const greetings = (await mgr.snapshot(s)).timeline.filter((e) => e.kind === "greeting_requested");
+      expect(greetings).toHaveLength(1);
+    });
+  });
+
   describe("on-screen confirmation", () => {
     async function withProposal() {
       const ctx = setup();
@@ -177,6 +266,7 @@ describe("VoiceSessionManager", () => {
       // The model proposes through the sideband, as in a live call.
       const msg = (e: object) => ctx.sockets[0]!.emit("message", Buffer.from(JSON.stringify(e)));
       msg({ type: "input_audio_buffer.committed", item_id: "u1" });
+      msg({ type: "conversation.item.input_audio_transcription.completed", item_id: "u1", transcript: "My first name is Maria." });
       msg({ type: "response.created", response: { id: "r1" } });
       msg({
         type: "response.done",

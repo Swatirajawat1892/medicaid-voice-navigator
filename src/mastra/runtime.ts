@@ -1,4 +1,4 @@
-import { loadEnv } from "../config/env";
+import { loadEnv, voiceConfigFromEnv } from "../config/env";
 import { listWritableFields } from "../core/form-engine/field-catalog";
 import { createExecutor } from "../core/harness/executor";
 import { StudioTurnTracker } from "../core/harness/studio-turn-tracker";
@@ -30,12 +30,6 @@ export const voiceSessions = new VoiceSessionManager({
   repo,
   execute,
   api: env.OPENAI_API_KEY ? createRealtimeCallsApi(env.OPENAI_API_KEY) : null,
-  config: {
-    model: env.OPENAI_REALTIME_MODEL,
-    voice: env.OPENAI_REALTIME_VOICE,
-    transcriptionModel: env.OPENAI_TRANSCRIPTION_MODEL,
-    turnDetection: env.VOICE_TURN_DETECTION,
-    vadSilenceMs: env.VOICE_VAD_SILENCE_MS ?? null,
-  },
+  config: voiceConfigFromEnv(env),
 });
 voiceSessions.startSweeper();
