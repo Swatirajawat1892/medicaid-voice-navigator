@@ -25,8 +25,21 @@ const EnvSchema = z.object({
   // which makes voice confirmation evidence unavailable (on-screen Confirm only).
   OPENAI_TRANSCRIPTION_MODEL: z.string().min(1).default("gpt-4o-transcribe"),
   VOICE_TURN_DETECTION: z.enum(["server_vad", "semantic_vad"]).default("server_vad"),
-  // Optional server_vad silence window override (provider default observed: 500 ms).
-  VOICE_VAD_SILENCE_MS: z.coerce.number().int().min(200).max(2000).optional(),
+  // server_vad tuning. TASK-002.2 starting point for noisy rooms: 0.75 / 700 / 300
+  // (provider defaults 0.5 / 500 / 300).
+  VOICE_VAD_THRESHOLD: z.coerce.number().min(0.1).max(0.95).default(0.75),
+  VOICE_VAD_SILENCE_MS: z.coerce.number().int().min(200).max(2000).default(700),
+  VOICE_VAD_PREFIX_MS: z.coerce.number().int().min(0).max(1000).default(300),
+  // OpenAI input noise reduction: near_field (headset), far_field (laptop mic), off.
+  VOICE_NOISE_REDUCTION: z.enum(["near_field", "far_field", "off"]).default("far_field"),
+  // Input acceptance gate: the server accepts a user turn before any response.
+  // "off" restores TASK-002.1 behaviour (VAD creates and interrupts responses).
+  VOICE_INPUT_GATE: z.enum(["on", "off"]).default("on"),
+  // With the gate on: interrupt the assistant at speech start, or only after the turn is accepted.
+  VOICE_BARGE_IN: z.enum(["immediate", "after_accept"]).default("immediate"),
+  // Hands-free distance heuristic: ignore speech this many dB quieter than the
+  // user's own accepted turns (browser-measured mic level). 0 disables it.
+  VOICE_LEVEL_GATE_DB: z.coerce.number().min(0).max(40).default(12),
   // Mastra model-router ID for the Studio text agent.
   MASTRA_AGENT_MODEL: z.string().regex(/^openai\/[a-z0-9.-]+$/).default("openai/gpt-5.4-mini"),
 });
@@ -67,7 +80,11 @@ export function describeEnv(env: AppEnv) {
     realtimeVoice: env.OPENAI_REALTIME_VOICE,
     transcriptionModel: env.OPENAI_TRANSCRIPTION_MODEL,
     turnDetection: env.VOICE_TURN_DETECTION,
-    vadSilenceMs: env.VOICE_VAD_SILENCE_MS ?? null,
+    vad: { threshold: env.VOICE_VAD_THRESHOLD, silenceMs: env.VOICE_VAD_SILENCE_MS, prefixMs: env.VOICE_VAD_PREFIX_MS },
+    noiseReduction: env.VOICE_NOISE_REDUCTION,
+    inputGate: env.VOICE_INPUT_GATE,
+    bargeIn: env.VOICE_BARGE_IN,
+    levelGateDb: env.VOICE_LEVEL_GATE_DB,
     agentModel: env.MASTRA_AGENT_MODEL,
   };
 }

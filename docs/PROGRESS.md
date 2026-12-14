@@ -400,3 +400,101 @@ Compared with TASK-002 (first audible median 1263 ms, n=9; barge-in 478 ms, n=2)
 
 ### Review status
 Awaiting ChatGPT/owner review.
+
+## 2026-12-13/14 — TASK-002.2 Controlled voice input and background speech — complete, awaiting review
+
+Trigger: human testing with a child babbling ("Mumma") in the room produced unintended low-confidence transcriptions ("Mara", "Lumi", "That's right", "My name is Johnson"…), the model inferred a name that was never given, and once said "I heard your name Scott" after "Let's start." Caption sync and natural interruption were working.
+
+All audio below is **synthetic**: TTS of fictional text, TTS instructed to babble like a toddler (an approximation, not a real child), and programmatic room noise. No recordings of real people. Machine speech, not human testing.
+
+### Verified provider behaviour (live probe `scripts/eval/realtime-probe.mjs`, smoke tests)
+- `server_vad` with `create_response:false, interrupt_response:false`: speech_started/stopped, commit and input transcription still happen; no response is created until the server sends `response.create`.
+- `audio.input.noise_reduction` `{type: near_field|far_field}` accepted (`session.updated` echoes it, `strength: 1`); `null` = off.
+- `conversation.item.delete` on a user audio item: `conversation.item.deleted`, and a later response did not see the item (model answered "NO USER MESSAGE").
+- `turn_detection: null`: manual `input_audio_buffer.commit` + `response.create` works; committing < 100 ms fails with `input_audio_buffer_commit_empty`.
+- WebRTC via the **sideband**: `response.cancel` + `output_audio_buffer.clear` stop the assistant; the provider emits `output_audio_buffer.cleared` and truncates the assistant item itself (`conversation.item.truncated` 6 ms later). Push-to-talk: with the browser track disabled outside the press, `input_audio_buffer.clear` at press and `commit` at release worked over WebRTC (unheld background babble produced no speech events and no commit).
+
+### Phase A — controlled baseline (`evals/input-gate.eval.ts`, real Realtime over WebSocket, real `VoiceSessionController`/executor, identical fixtures, 2 repetitions; text output, so read-backs/confirmations cannot occur in this harness)
+Noise fixtures (10): silence, room noise, 3 babble variants (near/far), background conversation, background "Yeah, that's right", background TV "My name is Johnson…", "Um…", three noises in a row. Intentional (6, + 3 added later): "Let's start", name, name over babble, "Yes, that's correct", "No, that's not right", babble then name, and "Let's start" followed by background speech.
+
+| Config | Noise runs answered (phantom) | Noise commits | Missed intentional | Correct names | Wrong name proposals | Commit → response (median) |
+|---|---|---|---|---|---|---|
+| T002 (mini, no prompt, VAD 0.5/500, VAD drives responses) | 16/20 | 34 | 0/12 | 6/6 | 5 ("Mama", "Johnson") | 6 ms |
+| T002.1 (full + prompt, VAD 0.5/500) | 16/20 | 34 | 0/12 | 6/6 | 5 | 6 ms |
+| VAD 0.75/700/300 + far_field, no gate | 16/20 | 20 | 0/12 | 6/6 | 0 | 8 ms |
+| **T002.2** gate + VAD 0.75/700/300 + far_field | 9/20 → **8/20** after babble-rule fix | 20 | 0/12 | 6/6 | 1 ("Johnson", TV before any user speech) | 912 ms |
+| T002.2 + near_field | 8/20 | 20 | 0/12 | 6/6 | 1 | 916 ms |
+| T002.2 + noise reduction off | 8/20 | 20 | 0/12 | 6/6 | 2 | 884 ms |
+| T002.2 without transcription prompt | 9/20 | 20 | 0/12 | 6/6 | 1 | 784 ms |
+
+Second run with the distance heuristic (T002.1 vs T002.2, 38 runs each): background speech **after** the user had spoken was answered 6/6 (T002.1) vs **0/6** (T002.2, all `distant_voice`); phantom 16/20 vs 8/20; wrong name proposals 4 vs 2; missed intentional 0/18 both.
+
+Conclusions:
+- **No evidence of a TASK-002.1 model regression**: T002 and T002.1 behave the same on identical audio; both answer babble and both proposed "Mama"/"Johnson". Background speech is the cause, as suspected.
+- Higher VAD threshold + longer silence merges segments (34 → 20 commits) but does not stop phantom turns.
+- Noise reduction (near/far/off) showed **no measurable difference** on this synthetic WebSocket path (8–9/20). Kept far_field default; needs real-mic comparison (HUMAN_TESTING H17).
+- The transcription prompt did not cause the babble hallucinations here (no-prompt config equal; it produced one wrong-script output). Kept.
+- Remaining phantom turns are all **clear background speech before the user has spoken** (no loudness reference yet): conversation, "yeah, that's right", TV. See limitations.
+
+### Phase B — preprocessing (configurable, env)
+`VOICE_NOISE_REDUCTION` near_field | far_field (default) | off; `VOICE_VAD_THRESHOLD` 0.75, `VOICE_VAD_SILENCE_MS` 700, `VOICE_VAD_PREFIX_MS` 300 (defaults per brief). Browser AGC is a UI checkbox (echo cancellation and noise suppression always requested); the Technical panel shows what the browser actually applied (`getSettings()`). The automated fake mic is a WebAudio track and reports no EC/NS/AGC (shown as "not reported"), so **AGC on/off could not be compared automatically**: human scenario H18.
+
+### Phase C — input acceptance gate (`src/core/voice/input-gate.ts`, controller)
+- Gate on (default, `VOICE_INPUT_GATE=on`): VAD never creates or interrupts a response. Each speech segment is a candidate correlated by provider `item_id` (speech_started → committed → transcript → decision → response/tool timeline, metadata only).
+- Deterministic decision, no model call. Reject: transcript failed/missing (3 s wait), empty, wrong script, filler-only ("um"), **babble-only** ("Mama, Mama, Baba" — confidently transcribed, token confidence did not catch it), low confidence (mean token prob < 0.5, or a weak token in ≤ 3 words), and **distant voice** (browser-measured segment level > 12 dB below the loudest of the user's recent accepted turns). "Mm-hmm"/"uh-huh" are replies, not fillers.
+- Rejected: no response, and the item is removed from model context (`conversation.item.delete`). Accepted: exactly one `response.create`, only when no segment is undecided and no response is generating (split answers get one reply; duplicate creation prevented). A transcript arriving after the wait cannot accept the turn (decided once).
+- Staleness now ignores rejected noise: a tool call is fenced only by newer speech that was accepted (or is still undecided after a bounded wait).
+- Controlled barge-in (`VOICE_BARGE_IN`): `immediate` (default) cuts the assistant off at speech start via sideband cancel + clear; if that segment is then rejected, the assistant repeats its last question once (system note). `after_accept` keeps talking through noise and cuts off only an accepted turn (higher latency; unit-tested, not live-measured).
+- Shown in the UI: ignored audio captions ("Ignored audio · not answered, removed from the assistant's context (reason)"), accepted/ignored counts, levels, and a push-to-talk hint after 3 ignored segments in a row.
+- Distance heuristic: browser `InputLevelMonitor` (WebAudio, one number per VAD segment, `POST /voice/sessions/:id/input-level`; no audio leaves the browser by this path). Hands-free only; `VOICE_LEVEL_GATE_DB=0` disables it.
+
+### Phase D — grounded mutations (`src/core/harness/proposal-evidence.ts`)
+- `propose_answers` now requires server-derived evidence: each value must appear as a word (or spelled letters, "M, A, R, I, A" / "M-A-R-I-A") in the user's latest accepted voice turns (last 2) or the user's own typed Studio message. Otherwise `PROPOSAL_NOT_SUPPORTED` (transcript disagrees with the model's audio interpretation → ask to say/spell) or `PROPOSAL_EVIDENCE_UNCERTAIN`. No mutation in either case.
+- "Let's start" cannot support "Scott" (unit + live: no proposal in 4/4 browser runs). Rejected noise is never evidence for proposals or confirmations.
+- Instructions: never infer or guess a name; on these codes ask the user to say or spell it. On-screen Confirm remains the fallback.
+
+### Phase E — push-to-talk (`mode: push_to_talk` per session)
+- Mode chosen before Start (hands-free / push-to-talk). `turn_detection: null`; the mic track is disabled except while the button is held (pointer or Space/Enter).
+- Press: `POST …/ptt {action:"start"}` → server cuts the assistant off (deliberate barge-in) and clears the input buffer, then the browser enables the track. Release: 250 ms tail, track disabled, `stop` → server commits; the gate decides on the transcript (confidence/babble/level rules do not apply to deliberate input; empty/filler/wrong script still rejected). Empty commit errors are handled.
+- Live finding fixed: a 60 ms tap committed ~375 ms of near-silence, the transcriber produced words and the assistant answered. Now a release < 450 ms after the press (server receipt) clears the buffer instead of committing (`too_short`).
+
+### Phase F — tests and live results
+Unit/integration (`npm test`): **212 passed** (was 144). New: `tests/input-gate.test.ts` (gate rules incl. silence, babble, filler, script, low confidence, short yes/no, distance, push-to-talk; grounding incl. Let's start→Scott, spelled names, substrings), gated controller tests (noise-only, consecutive noise, valid speech after noise, split answers, delayed transcript, duplicate response prevention, unsupported/background names, background affirmative never confirms, rejected noise does not fence, accepted speech does, immediate/after_accept barge-in, resume, push-to-talk press/release/tap/empty), manager tests (modes, session config, ptt routing, snapshot without transcript text).
+
+Browser smoke (real Chrome + WebRTC + Realtime, fake mic with synthetic clips; run against the owner's already-running dev servers, hot-reloaded; not restarted by the implementer):
+
+| Scenario | Runs | Result |
+|---|---|---|
+| main (name, barge-in, re-ask, yes) | 1 | passed (all steps incl. new "proposal grounded") |
+| negative ("No, that's not right" + on-screen Confirm) | 1 | passed |
+| greeting-bargein | 1 | passed |
+| noise-bargein (babble during greeting → cut off, rejected `babble`, item deleted, assistant resumes once, no turn answered) | 2 | passed |
+| letsstart ("Let's start" answered, no name proposed; then Maria confirmed) | 2 | passed |
+| noise (3 unintelligible sounds ignored; "Let's start"; 3 quieter background speech clips) | 2 | 1 passed (all 4 background segments `distant_voice`; user −13…−18 dBFS vs background −30…−36). 1 failed: **"Let's start" not detected by VAD at all** after ~30 s of babble/noise; the first background clip then became the level reference and later background speech was answered (proposal "Johnson", later corrected by the user, confirmed "Maria"). |
+| ptt (unheld babble never committed; press barge-in; tap; yes) | 2 | 1 failed (tap answered → fixed with minimum hold), then passed |
+
+Measurements (this task's smoke runs; synthetic speech; small samples):
+- Browser: speech_stopped → first audible reply: **median 1789 ms** (n=26, 1359–2712). TASK-002.1: 1026 ms. The gate waits for the transcript (~0.45–1.1 s) before `response.create`; speech_stopped itself now comes 700 ms (was 500 ms) after the end of speech.
+- Browser: barge-in → assistant silent: **median 99 ms** (n=7: 70, 78, 84, 99, 111, 180, 363 [push-to-talk press]). TASK-002.1: 281 ms. Small sample; measured from the speech_started receipt/press in the browser.
+- Backend: speech_stopped → model audio started: median 1622 ms (n=22).
+- Rejected turns, false activations, missed speech, wrong proposals: see tables above. Incorrect confirmations: **0** in all live runs; no confirmation from background speech observed.
+
+### Changed files
+- New: `src/core/voice/input-gate.ts`, `src/core/harness/proposal-evidence.ts`, `src/components/voice/input-level-monitor.ts`, `evals/input-gate.eval.ts`, `vitest.eval.config.ts`, `scripts/eval/realtime-probe.mjs`, `scripts/smoke/generate-noise-clips.mjs`, `tests/input-gate.test.ts`.
+- Changed: voice controller (candidates, gate, owed responses, barge-in, push-to-talk, levels), session manager (modes, ptt, input-level, snapshot), session config (gate, noise reduction, VAD tuning, PTT), voice turn tracker (rejected speech), operations/errors/instructions (grounding), Studio tools (grounded proposals), env + `.env.example`, routes, UI (mode selector, hold-to-talk, AGC checkbox, mic settings, ignored captions, hint), quality (mean token prob), smoke script (4 new scenarios), tests.
+
+### Commands and results
+- `npm run lint` exit 0 · `npm run typecheck` exit 0 · `npm test` 212/212.
+- `node --env-file=.env scripts/run-vitest.mjs run --config vitest.eval.config.ts` (live eval; env `EVAL_REPS`, `EVAL_CONFIGS`, `EVAL_FIXTURES`) — results above; report `.smoke/input-gate-eval.json` (git-ignored, synthetic transcripts only).
+
+### Known limitations (background-speaker isolation)
+- **The system cannot identify who is speaking.** Transcript confidence is not speaker identity. A clear voice from a TV or another adult is, to the gate, the same as the applicant.
+- The distance heuristic only works **after the applicant has spoken** (it needs a reference) and only when the other voice is clearly quieter (> 12 dB in the browser measurement). A loud nearby second speaker, or the applicant speaking softly, defeats it; browser AGC reduces level differences; a background voice heard before the applicant speaks becomes the reference.
+- Consequence: before the applicant speaks, background speech can be answered, and a background name can be **proposed** (grounding passes because the words were really said). Confirmation still needs a delivered read-back and a clear "yes" from an accepted turn afterwards; a background "yes" at a similar level would pass. Not observed, but possible. **Push-to-talk is the mitigation for noisy rooms** (unheld audio is never committed).
+- Babble detection is a word list for the reported scenario (mama/baba/dada…), not general babble recognition.
+- One missed intentional utterance in live runs ("Let's start" after prolonged babble/noise, 1 of 4 plays); cause not established (VAD threshold 0.75 + far_field after noise exposure is a hypothesis, untested).
+- Latency regression (~+0.75 s to first audio) is the cost of judging the transcript before replying.
+- Noise-reduction modes and AGC not compared on a real microphone; network recovery (H14) still untested.
+
+### Review status
+Committed locally for independent review; not pushed. Stop before TASK-003.

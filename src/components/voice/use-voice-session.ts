@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { captionReducer, initialCaptionState } from "./caption-model";
+import { InputLevelMonitor } from "./input-level-monitor";
 import { PlaybackMonitor, type PlaybackMetricKind } from "./playback-monitor";
-import type { Phase, SessionSnapshot } from "./types";
+import type { MicSettings, Phase, SessionSnapshot, VoiceMode } from "./types";
 
 const API = "/voice-api"; // Next.js rewrite -> Mastra /voice/*
 const POLL_MS = 500;
@@ -17,9 +18,21 @@ interface Active {
   dc: RTCDataChannel | null;
   mic: MediaStream | null;
   monitor: PlaybackMonitor | null;
+  level: InputLevelMonitor | null;
+  /** VAD silence window from the backend snapshot (for the level window). */
+  vadSilenceMs: number;
   poll: ReturnType<typeof setInterval> | null;
   tick: ReturnType<typeof setInterval> | null;
 }
+
+export interface StartOptions {
+  mode: VoiceMode;
+  /** Browser automatic gain control (echo cancellation and noise suppression stay on). */
+  autoGainControl: boolean;
+}
+
+/** Audio after release that still belongs to the utterance (in flight / trailing syllable). */
+const PTT_TAIL_MS = 250;
 
 export interface LocalMetric {
   kind: PlaybackMetricKind;
@@ -38,13 +51,19 @@ export function useVoiceSession() {
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [metrics, setMetrics] = useState<LocalMetric[]>([]);
+  const [mode, setMode] = useState<VoiceMode>("hands_free");
+  const [micSettings, setMicSettings] = useState<MicSettings | null>(null);
+  const [talking, setTalking] = useState<"idle" | "pressing" | "talking" | "releasing">("idle");
+  const pttSeq = useRef(0);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   /** Callback ref for the remote-audio element (keeps refs out of render output). */
   const bindAudio = useCallback((el: HTMLAudioElement | null) => {
     audioRef.current = el;
   }, []);
-  const active = useRef<Active>({ attempt: 0, sessionId: null, token: null, pc: null, dc: null, mic: null, monitor: null, poll: null, tick: null });
+  const active = useRef<Active>({
+    attempt: 0, sessionId: null, token: null, pc: null, dc: null, mic: null, monitor: null, level: null, vadSilenceMs: 700, poll: null, tick: null,
+  });
 
   const headers = () => ({ "x-voice-session-token": active.current.token ?? "" });
 
@@ -53,7 +72,11 @@ export function useVoiceSession() {
     if (!sessionId || !token) return;
     try {
       const res = await fetch(`${API}/sessions/${sessionId}/state`, { headers: { "x-voice-session-token": token }, cache: "no-store" });
-      if (res.ok) setSnapshot((await res.json()) as SessionSnapshot);
+      if (res.ok) {
+        const snap = (await res.json()) as SessionSnapshot;
+        if (snap.session.input?.vadSilenceMs) active.current.vadSilenceMs = snap.session.input.vadSilenceMs;
+        setSnapshot(snap);
+      }
     } catch {
       /* transient; next poll retries */
     }
@@ -69,15 +92,28 @@ export function useVoiceSession() {
       return;
     }
     dispatchCaption({ type: "server_event", event: ev });
+    const itemId = typeof ev.item_id === "string" ? ev.item_id : null;
     switch (ev.type) {
       case "input_audio_buffer.speech_started":
         setUserSpeaking(true);
         active.current.monitor?.markUserSpeechStarted();
+        if (itemId) active.current.level?.segmentStarted(itemId);
         break;
-      case "input_audio_buffer.speech_stopped":
+      case "input_audio_buffer.speech_stopped": {
         setUserSpeaking(false);
         active.current.monitor?.markSpeechStopped();
+        const a = active.current;
+        const levelDb = itemId ? a.level?.segmentStopped(itemId, a.vadSilenceMs) : null;
+        // One number per speech segment for the server's distance heuristic (no audio).
+        if (itemId && typeof levelDb === "number" && a.sessionId && a.token) {
+          void fetch(`${API}/sessions/${a.sessionId}/input-level`, {
+            method: "POST",
+            headers: { "x-voice-session-token": a.token, "Content-Type": "application/json" },
+            body: JSON.stringify({ itemId, levelDb }),
+          }).catch(() => undefined);
+        }
         break;
+      }
       case "output_audio_buffer.started":
         setModelAudioStreaming(true);
         break;
@@ -100,6 +136,7 @@ export function useVoiceSession() {
     if (a.poll) clearInterval(a.poll);
     if (a.tick) clearInterval(a.tick);
     a.monitor?.stop();
+    a.level?.stop();
     try {
       a.dc?.close();
     } catch {
@@ -109,7 +146,7 @@ export function useVoiceSession() {
     a.pc?.close();
     a.mic?.getTracks().forEach((t) => t.stop());
     if (audioRef.current) audioRef.current.srcObject = null;
-    Object.assign(a, { pc: null, dc: null, mic: null, monitor: null, poll: null, tick: null });
+    Object.assign(a, { pc: null, dc: null, mic: null, monitor: null, level: null, poll: null, tick: null });
     dispatchCaption({ type: "audible", audible: false });
     setUserSpeaking(false);
     setModelAudioStreaming(false);
@@ -135,7 +172,7 @@ export function useVoiceSession() {
     [cleanup, endRemote, fetchState],
   );
 
-  const start = useCallback(async () => {
+  const start = useCallback(async (options: StartOptions = { mode: "hands_free", autoGainControl: true }) => {
     const attempt = ++active.current.attempt;
     const stale = () => attempt !== active.current.attempt;
     setError(null);
@@ -144,11 +181,16 @@ export function useVoiceSession() {
     setMetrics([]);
     setSnapshot(null);
     setMuted(false);
+    setMode(options.mode);
+    setTalking("idle");
+    setMicSettings(null);
 
     setPhase("requesting_mic");
     let mic: MediaStream;
     try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      mic = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: options.autoGainControl },
+      });
     } catch (err) {
       const name = err instanceof DOMException ? err.name : "";
       setError(name === "NotAllowedError" ? "MIC_PERMISSION_DENIED" : name === "NotFoundError" ? "NO_MICROPHONE" : "MIC_UNAVAILABLE");
@@ -157,10 +199,32 @@ export function useVoiceSession() {
     }
     if (stale()) return mic.getTracks().forEach((t) => t.stop());
     active.current.mic = mic;
+    // What the browser actually applied (constraints are requests, not guarantees).
+    const settings = mic.getAudioTracks()[0]?.getSettings() ?? {};
+    setMicSettings({
+      echoCancellation: typeof settings.echoCancellation === "boolean" ? settings.echoCancellation : null,
+      noiseSuppression: typeof settings.noiseSuppression === "boolean" ? settings.noiseSuppression : null,
+      autoGainControl: typeof settings.autoGainControl === "boolean" ? settings.autoGainControl : null,
+      sampleRate: typeof settings.sampleRate === "number" ? settings.sampleRate : null,
+      channelCount: typeof settings.channelCount === "number" ? settings.channelCount : null,
+    });
+    // Push-to-talk: the microphone is only live while the button is held.
+    if (options.mode === "push_to_talk") mic.getAudioTracks().forEach((t) => (t.enabled = false));
+    else {
+      try {
+        active.current.level = new InputLevelMonitor(mic);
+      } catch {
+        active.current.level = null; // heuristic unavailable; the gate works without it
+      }
+    }
 
     setPhase("connecting");
     try {
-      const created = await fetch(`${API}/sessions`, { method: "POST" });
+      const created = await fetch(`${API}/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: options.mode }),
+      });
       const body = (await created.json()) as { sessionId?: string; sessionToken?: string; error?: string };
       if (!created.ok || !body.sessionId || !body.sessionToken) return void (await fail(body.error ?? "SESSION_CREATE_FAILED"));
       if (stale()) return;
@@ -257,6 +321,54 @@ export function useVoiceSession() {
     [fetchState],
   );
 
+  const ptt = useCallback(async (action: "start" | "stop") => {
+    const { sessionId, token } = active.current;
+    if (!sessionId || !token) return false;
+    try {
+      const res = await fetch(`${API}/sessions/${sessionId}/ptt`, {
+        method: "POST",
+        headers: { "x-voice-session-token": token, "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  /**
+   * Push-to-talk press: the server cuts the assistant off and clears the
+   * input buffer FIRST, then the mic goes live (audio sent before the clear
+   * would be discarded).
+   */
+  const pressToTalk = useCallback(async () => {
+    if (mode !== "push_to_talk" || phase !== "connected") return;
+    const seq = ++pttSeq.current;
+    setTalking("pressing");
+    active.current.monitor?.markUserSpeechStarted(); // barge-in latency starts at the press
+    const ok = await ptt("start");
+    if (seq !== pttSeq.current) return; // released meanwhile
+    if (!ok) {
+      setTalking("idle");
+      setError("PTT_FAILED");
+      return;
+    }
+    active.current.mic?.getAudioTracks().forEach((t) => (t.enabled = true));
+    setTalking("talking");
+  }, [mode, phase, ptt]);
+
+  /** Release: keep the mic open briefly for the trailing syllable, then mute and commit. */
+  const releaseToTalk = useCallback(async () => {
+    if (mode !== "push_to_talk") return;
+    const seq = ++pttSeq.current;
+    setTalking("releasing");
+    await new Promise((r) => setTimeout(r, PTT_TAIL_MS));
+    active.current.mic?.getAudioTracks().forEach((t) => (t.enabled = false));
+    active.current.monitor?.markSpeechStopped();
+    await ptt("stop");
+    if (seq === pttSeq.current) setTalking("idle");
+  }, [mode, ptt]);
+
   const toggleMute = useCallback(() => {
     const tracks = active.current.mic?.getAudioTracks() ?? [];
     const next = !muted;
@@ -292,6 +404,11 @@ export function useVoiceSession() {
     confirmOnScreen,
     snapshot,
     metrics,
+    mode,
+    micSettings,
+    talking,
+    pressToTalk,
+    releaseToTalk,
     bindAudio,
     start,
     stop,

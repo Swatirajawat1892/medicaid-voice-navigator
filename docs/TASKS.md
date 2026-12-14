@@ -17,6 +17,14 @@ Remaining development window is Saturday evening + Sunday + Monday (14 Dec). Tim
 - [x] Confirmation evidence from the user's own transcript (or on-screen Confirm); negative/ambiguous/uncertain never confirms.
 - [x] Re-run voice smoke tests; human testing instructions (docs/HUMAN_TESTING.md). Network recovery still untested.
 
+## TASK-002.2 — Controlled voice input and background speech (P0) — DONE 2026-12-14, awaiting review
+- [x] Controlled baseline: TASK-002 vs TASK-002.1 vs new settings on identical synthetic fixtures (silence, noise, babble, background speech, hesitation, intentional answers). Main Realtime model unchanged.
+- [x] Preprocessing: configurable OpenAI noise reduction (near/far/off), VAD threshold/silence/prefix (0.75/700/300), browser AGC toggle, actual mic settings shown.
+- [x] Input acceptance gate: server-controlled responses (`create_response:false`, `interrupt_response:false`), item-ID correlation, rejected items deleted from context, no duplicate responses, delayed transcripts cannot accept obsolete turns, controlled barge-in, distance heuristic. No extra LLM call.
+- [x] Grounded `propose_answers` (value must be in the user's own words); rejected input never mutates state.
+- [x] Push-to-talk mode (press clears + barge-in, release commits; taps discarded).
+- [x] Tests and live evaluation; limitations of background-speaker isolation documented (PROGRESS, HUMAN_TESTING H15–H20).
+
 ## TASK-003 — Domain + persistence (P0)
 - [ ] PostgreSQL state, schema and transactional executor; members and 25–35 selected logical fields; confirmation, correction, deferred answers, branching for non-applicant, A/E; scoped live UI. Tests E03–E12. Resume from canonical DB after reconnect.
 

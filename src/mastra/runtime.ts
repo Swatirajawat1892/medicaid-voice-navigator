@@ -35,7 +35,13 @@ export const voiceSessions = new VoiceSessionManager({
     voice: env.OPENAI_REALTIME_VOICE,
     transcriptionModel: env.OPENAI_TRANSCRIPTION_MODEL,
     turnDetection: env.VOICE_TURN_DETECTION,
-    vadSilenceMs: env.VOICE_VAD_SILENCE_MS ?? null,
+    vadThreshold: env.VOICE_VAD_THRESHOLD,
+    vadSilenceMs: env.VOICE_VAD_SILENCE_MS,
+    vadPrefixMs: env.VOICE_VAD_PREFIX_MS,
+    noiseReduction: env.VOICE_NOISE_REDUCTION,
+    inputGate: env.VOICE_INPUT_GATE === "on",
+    bargeIn: env.VOICE_BARGE_IN,
+    levelGateDb: env.VOICE_LEVEL_GATE_DB,
   },
 });
 voiceSessions.startSweeper();

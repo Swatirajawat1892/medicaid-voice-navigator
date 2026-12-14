@@ -2,8 +2,9 @@
 // Realtime audio). The microphone is replaced by a test-only getUserMedia
 // override that plays SYNTHETIC TTS clips (fictional text) on cue. This is
 // machine speech, not a human; results are reported as such.
-// Prereqs: npm run dev:mastra, npm run dev:web, node --env-file=.env scripts/smoke/generate-clips.mjs
-// Usage:   node --env-file=.env scripts/smoke/voice-smoke.mjs [chromePath]
+// Prereqs: npm run dev:mastra, npm run dev:web, node --env-file=.env scripts/smoke/generate-clips.mjs,
+//          node --env-file=.env scripts/smoke/generate-noise-clips.mjs
+// Usage:   node --env-file=.env scripts/smoke/voice-smoke.mjs [chromePath] [--scenario=main|negative|greeting-bargein|noise|letsstart|noise-bargein|ptt]
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 
@@ -12,7 +13,12 @@ const CHROME = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "C:/Pro
 const APP = "http://localhost:3000/";
 const KEY = process.env.OPENAI_API_KEY ?? "";
 const clips = Object.fromEntries(
-  await Promise.all(["name", "bargein", "goahead", "yes", "no"].map(async (n) => [n, (await readFile(`.smoke/clips/${n}.wav`)).toString("base64")])),
+  await Promise.all(
+    ["name", "bargein", "goahead", "yes", "no", "babble", "babble2", "bgconvo", "bgyes", "noise", "letsstart", "tvname"].map(async (n) => [
+      n,
+      (await readFile(`.smoke/clips/${n}.wav`)).toString("base64"),
+    ]),
+  ),
 );
 
 const t0 = Date.now();
@@ -101,6 +107,18 @@ page.on("response", async (res) => {
 const field = () => snapshot?.application?.fields?.[0];
 const audible = async () => (await page.locator(".chip", { hasText: "Assistant audio:" }).innerText()).includes("audible");
 const timeline = () => snapshot?.timeline ?? [];
+const after = (mark, kind) => timeline().filter((e) => e.seq > mark && e.kind === kind);
+const markNow = () => Math.max(0, ...timeline().map((e) => e.seq));
+const inputTurns = () => snapshot?.inputTurns ?? [];
+async function holdToTalk(clip, extraMs = 600) {
+  const btn = page.getByRole("button", { name: /Hold to talk/ });
+  await btn.hover();
+  await page.mouse.down();
+  await waitFor(async () => (await page.locator("button.ptt").innerText()).includes("Talking"), 5000, 20);
+  const dur = await page.evaluate((c) => window.__say(c), clip);
+  await page.waitForTimeout(Math.round(dur * 1000) + extraMs);
+  await page.mouse.up();
+}
 async function waitFor(fn, timeoutMs, intervalMs = 100) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
@@ -124,11 +142,32 @@ try {
   for (const [n, b64] of Object.entries(clips)) await page.evaluate(([n, b]) => window.__loadClip(n, b), [n, b64]);
   step("page loaded, clips decoded", true);
 
+  if (SCENARIO === "ptt") await page.getByLabel(/Push-to-talk/).check();
   await page.getByRole("button", { name: "Start conversation" }).click();
   if (!step("WebRTC connected", await waitFor(async () => (await page.locator(".chip", { hasText: "Connection:" }).innerText()).includes("Connected"), 20000))) throw new Error("connect");
   step("sideband open", await waitFor(() => snapshot?.session?.sidebandStatus === "open", 10000));
 
   if (!step("assistant greeting audible", await waitFor(audible, 25000))) throw new Error("no greeting");
+  if (SCENARIO === "noise-bargein") {
+    // Background babble starts while the assistant is greeting: the assistant
+    // is cut off (immediate barge-in), the babble is rejected, and the
+    // assistant resumes. No user turn is answered.
+    await page.waitForTimeout(1500);
+    const mark = markNow();
+    await page.evaluate(() => window.__say("babble"));
+    step("assistant cut off by speech start (controlled barge-in)", await waitFor(() => after(mark, "barge_in").length > 0, 10000));
+    step("assistant audio cleared via sideband output_audio_buffer.clear", await waitFor(() => after(mark, "model_audio_interrupted").length > 0, 10000));
+    step("babble rejected by the input gate", await waitFor(() => after(mark, "turn_rejected").length > 0, 15000), { reasons: after(mark, "turn_rejected").map((e) => e.reason) });
+    step("rejected item deleted from model context", await waitFor(() => after(mark, "user_item_deleted").length > 0, 10000));
+    step("assistant resumed (one response, reason resume)", await waitFor(() => after(mark, "response_requested").some((e) => e.reason === "resume"), 15000), { requested: after(mark, "response_requested").map((e) => e.reason) });
+    step("no user turn was answered", !after(mark, "response_requested").some((e) => e.reason === "turn"));
+    step("assistant audible again", await waitFor(audible, 15000));
+    step("truncation event observed after manual clear", after(0, "assistant_audio_truncated").length > 0, { truncated: after(0, "assistant_audio_truncated").length });
+    await waitSilentFor(1000, 30000);
+    await page.getByRole("button", { name: "End conversation" }).click();
+    step("session ended", await waitFor(() => snapshot?.session?.status === "ended", 10000));
+    throw Object.assign(new Error("scenario complete"), { done: true });
+  }
   if (SCENARIO === "greeting-bargein") {
     await page.waitForTimeout(1500);
     await page.evaluate(() => window.__say("bargein"));
@@ -150,9 +189,92 @@ try {
   step("caption did not show full text before audio finished", earlyCaption.length < fullCaption.length && fullCaption.length > 20, { early: earlyCaption.length, full: fullCaption.length });
   step("finished greeting caption labelled spoken", firstLabel.includes("spoken"), { label: firstLabel });
 
+  if (SCENARIO === "noise") {
+    // Phase 1: unintelligible background sounds before the user speaks. None
+    // may start a conversation turn or change state.
+    const playAll = async (clips) => {
+      for (const clip of clips) {
+        await waitSilentFor(600, 30000);
+        const dur = await page.evaluate((c) => window.__say(c), clip);
+        await page.waitForTimeout(Math.round(dur * 1000) + 2500);
+      }
+      await page.waitForTimeout(2500);
+    };
+    const m1 = markNow();
+    await playAll(["babble", "noise", "babble2"]);
+    const p1 = { committed: after(m1, "user_turn_committed").length, rejected: after(m1, "turn_rejected").map((e) => e.reason), accepted: after(m1, "turn_accepted").length, requested: after(m1, "response_requested").map((e) => e.reason) };
+    step("unintelligible background audio started no conversation turn", !p1.requested.includes("turn") && p1.accepted === 0, p1);
+    step("no application mutation from unintelligible audio", field()?.status === "unanswered" && (snapshot?.application?.version ?? -1) === 0);
+    step("ignored audio labelled in captions", (await page.locator(".msg.ignored").count()) >= p1.rejected.length && p1.rejected.length > 0, { ignoredCaptions: await page.locator(".msg.ignored").count() });
+    // Phase 2: the user speaks (sets the level reference), then clear but
+    // quieter background speech (TV / another person): distance heuristic.
+    await waitSilentFor(600, 30000);
+    const m2 = markNow();
+    await page.evaluate(() => window.__say("letsstart"));
+    step("user's 'Let's start' accepted", await waitFor(() => after(m2, "turn_accepted").length > 0, 15000));
+    await waitFor(audible, 15000);
+    const m3 = markNow();
+    await playAll(["bgyes", "tvname", "bgconvo"]);
+    const p2 = { committed: after(m3, "user_turn_committed").length, rejected: after(m3, "turn_rejected").map((e) => e.reason), accepted: after(m3, "turn_accepted").length, requested: after(m3, "response_requested").map((e) => e.reason), levels: inputTurns().map((t) => t.levelDb) };
+    step("quieter background speech after the user spoke was not answered", p2.accepted === 0 && !p2.requested.includes("turn"), p2);
+    step("no name proposed from background speech or 'Let's start'", field()?.status === "unanswered", { status: field()?.status, value: field()?.proposed?.value });
+    await waitSilentFor(800, 30000);
+  }
+  if (SCENARIO === "letsstart") {
+    const mark = markNow();
+    await page.evaluate(() => window.__say("letsstart"));
+    step("'Let's start' accepted and answered", await waitFor(() => after(mark, "turn_accepted").length > 0 && after(mark, "response_requested").length > 0, 15000));
+    await waitFor(audible, 15000);
+    await waitSilentFor(1000, 30000);
+    const proposeEvents = (snapshot?.executionEvents ?? []).filter((e) => e.toolName === "propose_answers");
+    step("no name proposed from 'Let's start'", field()?.status === "unanswered", { proposeAttempts: proposeEvents.map((e) => e.code ?? e.outcome), status: field()?.status });
+  }
+
+  if (SCENARIO === "ptt") {
+    step("mic track disabled until held", await page.evaluate(() => window.__micStream.getAudioTracks().every((t) => !t.enabled)));
+    const mark = markNow();
+    // Background babble while nobody holds the button: nothing is committed.
+    const d = await page.evaluate(() => window.__say("babble"));
+    await page.waitForTimeout(Math.round(d * 1000) + 2500);
+    step("unheld background audio is never committed", after(mark, "user_turn_committed").length === 0 && after(mark, "user_speech_started").length === 0);
+    await holdToTalk("name");
+    step("held speech committed on release", await waitFor(() => after(mark, "ptt_stop").length > 0 && after(mark, "user_turn_committed").length > 0, 10000));
+    if (!step("propose_answers created a proposal (push-to-talk)", await waitFor(() => field()?.status === "proposed", 25000), { value: field()?.proposed?.value })) throw new Error("no proposal");
+    // Barge in deliberately during the read-back by pressing the button.
+    if (step("read-back audible", await waitFor(audible, 15000))) {
+      await page.waitForTimeout(700);
+      const m2 = markNow();
+      await holdToTalk("bargein");
+      step("press cut the assistant off", after(m2, "barge_in").some((e) => e.reason === "ptt_press"));
+      step("read-back fenced as interrupted (press)", await waitFor(() => field()?.proposed?.presentation === "interrupted", 10000));
+    }
+    await waitFor(audible, 12000);
+    await waitSilentFor(1200, 30000);
+    const m3 = markNow();
+    await holdToTalk("goahead");
+    const reread = await waitFor(() => after(m3, "readback_delivered").length > 0, 35000);
+    if (!step("re-asked read-back delivered (push-to-talk)", reread)) throw new Error("no re-read");
+    await waitSilentFor(800, 20000);
+    // A very short press with no speech: rejected, no response.
+    const m4 = markNow();
+    await page.getByRole("button", { name: /Hold to talk/ }).hover();
+    await page.mouse.down();
+    await page.waitForTimeout(60);
+    await page.mouse.up();
+    await page.waitForTimeout(2500);
+    step("empty press gets no response", !after(m4, "response_requested").some((e) => e.reason === "turn"), { rejected: after(m4, "turn_rejected").map((e) => e.reason), errors: after(m4, "provider_error").map((e) => e.code) });
+    await holdToTalk("yes");
+    step("explicit yes confirmed the proposal (push-to-talk)", await waitFor(() => field()?.status === "confirmed", 25000), { value: field()?.confirmed?.value });
+    await waitSilentFor(1000, 20000);
+    await page.getByRole("button", { name: "End conversation" }).click();
+    step("session ended", await waitFor(() => snapshot?.session?.status === "ended", 10000));
+    throw Object.assign(new Error("scenario complete"), { done: true });
+  }
+
   await page.evaluate(() => window.__say("name"));
   if (!step("propose_answers created a proposal", await waitFor(() => field()?.status === "proposed", 25000), { value: field()?.proposed?.value })) throw new Error("no proposal");
   step("proposal not auto-confirmed", field()?.confirmed === null);
+  step("proposal grounded in the user's words", (snapshot?.executionEvents ?? []).some((e) => e.toolName === "propose_answers" && e.outcome === "executed" && e.evidence === "utterances:affirmative:value_in_user_words"));
 
   if (SCENARIO === "negative") {
     if (!step("read-back delivered", await waitFor(() => field()?.proposed?.presentation === "delivered", 25000))) throw new Error("no read-back");
@@ -219,7 +341,9 @@ try {
     finalField: field() ?? null,
     scenario: SCENARIO,
     executionEvents: (snapshot?.executionEvents ?? []).map(({ toolName, outcome, code, evidence, turnId, versionBefore, versionAfter, durationMs }) => ({ toolName, outcome, code, evidence, turnId, versionBefore, versionAfter, durationMs })),
-    timelineKinds: timeline().map((e) => `${e.atMs}:${e.kind}${e.responseId ? `<${e.responseId.slice(-5)}>` : ""}${e.status ? `(${e.status}${e.reason ? "/" + e.reason : ""})` : ""}${e.items ? `{${e.items}}` : ""}${e.code ? `[${e.code}]` : ""}`),
+    timelineKinds: timeline().map((e) => `${e.atMs}:${e.kind}${e.responseId ? `<${e.responseId.slice(-5)}>` : ""}${e.status ? `(${e.status}${e.reason ? "/" + e.reason : ""})` : e.reason ? `(${e.reason})` : ""}${e.items ? `{${e.items}}` : ""}${e.code ? `[${e.code}]` : ""}`),
+    inputTurns: inputTurns(),
+    micSettings: await page.locator(".kv", { hasText: "Mic (browser-reported)" }).innerText().catch(() => null),
     transcriptRoles: await page.locator(".msg small").allInnerTexts().catch(() => []),
     dataChannelEvents: await page.evaluate(() => window.__dcEvents ?? []).catch(() => []),
     clientMetrics: snapshot?.clientMetrics ?? [],

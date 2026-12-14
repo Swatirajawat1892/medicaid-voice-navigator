@@ -48,12 +48,46 @@ export interface SessionSnapshot {
     model: string;
     voice: string;
     turnDetection: string;
+    mode: VoiceMode;
+    input: {
+      gate: boolean;
+      bargeIn: string;
+      noiseReduction: string;
+      vadThreshold: number | null;
+      vadSilenceMs: number | null;
+      vadPrefixMs: number | null;
+      rejectedInARow: number;
+      levelGateDb: number | null;
+    };
     expiresAt: string;
   };
   application: { version: number; updatedAt: string; fields: FieldView[] } | null;
   executionEvents: ExecutionEventView[];
   timeline: TimelineView[];
   clientMetrics: { kind: string; valueMs: number; responseId?: string; atMs: number }[];
+  inputTurns: InputTurnView[];
+}
+
+export type VoiceMode = "hands_free" | "push_to_talk";
+
+/** Server gate decision for one user audio item (no transcript text). */
+export interface InputTurnView {
+  turnId: string | null;
+  itemId: string | null;
+  speechIndex: number;
+  state: "speaking" | "committed" | "accepted" | "rejected";
+  reason: string | null;
+  bargedIn: boolean;
+  levelDb: number | null;
+}
+
+/** Actual microphone processing reported by the browser (MediaTrackSettings subset). */
+export interface MicSettings {
+  echoCancellation: boolean | null;
+  noiseSuppression: boolean | null;
+  autoGainControl: boolean | null;
+  sampleRate: number | null;
+  channelCount: number | null;
 }
 
 export type Phase = "idle" | "requesting_mic" | "connecting" | "connected" | "ending" | "ended" | "error";

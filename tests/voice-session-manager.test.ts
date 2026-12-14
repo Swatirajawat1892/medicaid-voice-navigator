@@ -4,6 +4,7 @@ import { createExecutor } from "@/core/harness/executor";
 import { InMemoryApplicationStateRepository } from "@/core/state/in-memory-repository";
 import type { RealtimeCallsApi, SidebandSocket } from "@/integrations/realtime/openai-calls";
 import { VoiceError, VoiceSessionManager } from "@/integrations/realtime/voice-session-manager";
+import { buildRealtimeSession, type VoiceConfig } from "@/integrations/realtime/session-config";
 
 const FAKE_KEY = "sk-test-NEVER-IN-BROWSER-0123456789";
 
@@ -24,7 +25,7 @@ class FakeSocket extends EventEmitter implements SidebandSocket {
   }
 }
 
-function setup(opts: { maxActiveSessions?: number; failCreate?: boolean } = {}) {
+function setup(opts: { maxActiveSessions?: number; failCreate?: boolean; config?: Partial<VoiceConfig> } = {}) {
   const repo = new InMemoryApplicationStateRepository();
   const sockets: FakeSocket[] = [];
   const calls: { sdp: string; session: unknown }[] = [];
@@ -49,7 +50,7 @@ function setup(opts: { maxActiveSessions?: number; failCreate?: boolean } = {}) 
     repo,
     execute: createExecutor({ repo }),
     api,
-    config: { model: "gpt-realtime-2.1", voice: "marin", transcriptionModel: "gpt-4o-mini-transcribe", turnDetection: "server_vad" },
+    config: { model: "gpt-realtime-2.1", voice: "marin", transcriptionModel: "gpt-4o-mini-transcribe", turnDetection: "server_vad", ...opts.config },
     now: () => now,
     maxActiveSessions: opts.maxActiveSessions ?? 3,
     ttlMs: 60_000,
@@ -169,14 +170,17 @@ describe("VoiceSessionManager", () => {
 
   describe("on-screen confirmation", () => {
     async function withProposal() {
-      const ctx = setup();
+      const ctx = setup({ config: { levelGateDb: 0 } }); // no browser level reports in this test
       const c = await ctx.mgr.create();
       const s = ctx.mgr.authorize(c.sessionId, c.sessionToken);
       await ctx.mgr.startCall(s, "v=0\r\noffer");
       ctx.sockets[0]!.open();
       // The model proposes through the sideband, as in a live call.
       const msg = (e: object) => ctx.sockets[0]!.emit("message", Buffer.from(JSON.stringify(e)));
+      msg({ type: "input_audio_buffer.speech_started", item_id: "u1" });
       msg({ type: "input_audio_buffer.committed", item_id: "u1" });
+      msg({ type: "conversation.item.input_audio_transcription.completed", item_id: "u1", transcript: "My first name is Maria." });
+      await new Promise((r) => setTimeout(r, 20)); // gate accepts the turn
       msg({ type: "response.created", response: { id: "r1" } });
       msg({
         type: "response.done",
@@ -209,6 +213,81 @@ describe("VoiceSessionManager", () => {
       const { mgr, s, proposalId } = await withProposal();
       await mgr.end(s, "client_end");
       await expect(mgr.confirmOnScreen(s, { proposalId, expectedVersion: 1 })).rejects.toMatchObject({ code: "SESSION_ENDED" });
+    });
+  });
+
+  describe("voice modes and input configuration (TASK-002.2)", () => {
+    const state = { sessionId: "s", applicationId: "a", actorId: "x", version: 0, answers: {}, proposalHistory: [], updatedAt: "" } as never;
+    const base: VoiceConfig = { model: "gpt-realtime-2.1", voice: "marin", transcriptionModel: "gpt-4o-transcribe", turnDetection: "server_vad" };
+    type Input = { audio: { input: { turn_detection: unknown; noise_reduction: unknown; transcription: { prompt?: string } } } };
+
+    it("gate on: VAD detects and commits but never creates or interrupts responses itself", () => {
+      const s = buildRealtimeSession({ ...base, vadThreshold: 0.75, vadSilenceMs: 700, vadPrefixMs: 300, noiseReduction: "far_field" }, state) as unknown as Input;
+      expect(s.audio.input.turn_detection).toEqual({ type: "server_vad", create_response: false, interrupt_response: false, threshold: 0.75, silence_duration_ms: 700, prefix_padding_ms: 300 });
+      expect(s.audio.input.noise_reduction).toEqual({ type: "far_field" });
+    });
+
+    it("gate off restores TASK-002.1 behaviour; noise reduction off is null", () => {
+      const s = buildRealtimeSession({ ...base, inputGate: false, noiseReduction: "off" }, state) as unknown as Input;
+      expect(s.audio.input.turn_detection).toMatchObject({ type: "server_vad", create_response: true, interrupt_response: true });
+      expect(s.audio.input.noise_reduction).toBeNull();
+    });
+
+    it("push-to-talk disables turn detection (the server commits on release)", () => {
+      const s = buildRealtimeSession({ ...base, noiseReduction: "near_field" }, state, "push_to_talk") as unknown as Input;
+      expect(s.audio.input.turn_detection).toBeNull();
+      expect(s.audio.input.noise_reduction).toEqual({ type: "near_field" });
+    });
+
+    it("the transcription prompt can be disabled for baseline comparison only", () => {
+      expect((buildRealtimeSession(base, state) as unknown as Input).audio.input.transcription.prompt).toBeTruthy();
+      expect((buildRealtimeSession({ ...base, transcriptionPrompt: false }, state) as unknown as Input).audio.input.transcription.prompt).toBeUndefined();
+    });
+
+    it("creates a push-to-talk session, sends turn_detection null, and drives the input buffer from press/release", async () => {
+      const { mgr, sockets, calls, advance } = setup();
+      const c = await mgr.create({ mode: "push_to_talk" });
+      expect(c.mode).toBe("push_to_talk");
+      const s = mgr.authorize(c.sessionId, c.sessionToken);
+      await mgr.startCall(s, "v=0\r\noffer");
+      expect((calls[0]!.session as Input).audio.input.turn_detection).toBeNull();
+      sockets[0]!.open();
+      await mgr.pushToTalk(s, { action: "start" });
+      advance(800);
+      await mgr.pushToTalk(s, { action: "stop" });
+      const types = sockets[0]!.sent.map((m) => JSON.parse(m).type);
+      expect(types).toEqual(["response.create", "input_audio_buffer.clear", "input_audio_buffer.commit"]);
+      const snap = await mgr.snapshot(s);
+      expect(snap.session).toMatchObject({ mode: "push_to_talk", input: { gate: true } });
+      await expect(mgr.pushToTalk(s, { action: "hold" })).rejects.toMatchObject({ code: "INVALID_MODE" });
+    });
+
+    it("rejects unknown modes and push-to-talk on a hands-free session", async () => {
+      const { mgr } = setup();
+      await expect(mgr.create({ mode: "always_on" })).rejects.toMatchObject({ code: "INVALID_MODE" });
+      await expect(mgr.create({ mode: "hands_free", extra: 1 })).rejects.toMatchObject({ code: "INVALID_MODE" });
+      const c = await mgr.create();
+      const s = mgr.authorize(c.sessionId, c.sessionToken);
+      await mgr.startCall(s, "v=0\r\noffer");
+      await expect(mgr.pushToTalk(s, { action: "start" })).rejects.toMatchObject({ code: "WRONG_MODE" });
+    });
+
+    it("the browser snapshot lists gate decisions without transcript text", async () => {
+      const { mgr, sockets } = setup({ config: { levelGateDb: 0 } });
+      const c = await mgr.create();
+      const s = mgr.authorize(c.sessionId, c.sessionToken);
+      await mgr.startCall(s, "v=0\r\noffer");
+      sockets[0]!.open();
+      const msg = (e: object) => sockets[0]!.emit("message", Buffer.from(JSON.stringify(e)));
+      msg({ type: "input_audio_buffer.speech_started", item_id: "n1" });
+      msg({ type: "input_audio_buffer.committed", item_id: "n1" });
+      msg({ type: "conversation.item.input_audio_transcription.completed", item_id: "n1", transcript: "Mumma mumma" , logprobs: [{ logprob: -2 }, { logprob: -2 }] });
+      await new Promise((r) => setTimeout(r, 20));
+      const snap = await mgr.snapshot(s);
+      expect(snap.inputTurns).toEqual([{ turnId: "turn_1", itemId: "n1", speechIndex: 1, state: "rejected", reason: "babble", bargedIn: false, levelDb: null }]);
+      expect(snap.session.input.rejectedInARow).toBe(1);
+      expect(JSON.stringify(snap)).not.toContain("umma");
+      expect(sockets[0]!.sent.map((m) => JSON.parse(m))).toContainEqual({ type: "conversation.item.delete", item_id: "n1" });
     });
   });
 });

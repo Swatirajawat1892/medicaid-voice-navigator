@@ -18,6 +18,8 @@ export const ERROR_MESSAGES = {
   STALE_TURN: "The user started speaking again before this call finished. It was not applied; respond to the user's latest words.",
   STALE_VERSION: "Application state changed. Use currentVersion if the action is still appropriate.",
   RESPONSE_CANCELLED: "The response containing this call was cancelled; the call was not applied.",
+  PROPOSAL_NOT_SUPPORTED: "That value is not in the user's own words. Do not guess. Ask the user to say or spell their first name.",
+  PROPOSAL_EVIDENCE_UNCERTAIN: "The user's words could not be verified. Ask the user to say or spell their first name again.",
   PROPOSAL_NOT_CURRENT: "That proposal is not the current pending proposal for the field.",
   CONFIRMATION_NOT_PRESENTED: "The proposed value has not been read back to the user yet. Read it back and ask for confirmation.",
   CONFIRMATION_PROMPT_INTERRUPTED: "The confirmation question was interrupted. Ask again and wait for an explicit answer.",

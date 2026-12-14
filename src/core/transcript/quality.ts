@@ -23,6 +23,8 @@ export interface TranscriptQuality {
   empty: boolean;
   unexpectedScripts: string[];
   minTokenProb: number | null;
+  /** Geometric-mean token probability (exp of mean logprob); null without logprobs. */
+  meanTokenProb: number | null;
   lowConfidence: boolean;
   uncertain: boolean;
   reasons: string[];
@@ -41,11 +43,13 @@ export function assessTranscript(text: string, logprobs?: ReadonlyArray<{ logpro
   const empty = text.trim().length === 0;
   const scripts = unexpectedScripts(text);
   const minTokenProb = logprobs && logprobs.length ? Math.exp(Math.min(...logprobs.map((l) => l.logprob))) : null;
+  const meanTokenProb =
+    logprobs && logprobs.length ? Math.exp(logprobs.reduce((a, l) => a + l.logprob, 0) / logprobs.length) : null;
   const lowConfidence = minTokenProb !== null && minTokenProb < LOW_CONFIDENCE_MIN_TOKEN_PROB;
   const reasons = [
     ...(empty ? ["empty"] : []),
     ...(scripts.length ? [`unexpected_script:${scripts.join("+")}`] : []),
     ...(lowConfidence ? ["low_confidence"] : []),
   ];
-  return { empty, unexpectedScripts: scripts, minTokenProb, lowConfidence, uncertain: reasons.length > 0, reasons };
+  return { empty, unexpectedScripts: scripts, minTokenProb, meanTokenProb, lowConfidence, uncertain: reasons.length > 0, reasons };
 }

@@ -1,6 +1,7 @@
 import { normalizeFieldValue } from "../form-engine/field-catalog";
 import type { ApplicationState, Proposal } from "../state/types";
 import { evaluateEvidence, type ConfirmationEvidence, type EvidenceDecision } from "./confirmation-evidence";
+import { evaluateProposalEvidence } from "./proposal-evidence";
 import { ToolRejection } from "./errors";
 import type { ConfirmAnswersArgs, ProposeAnswersArgs } from "./tool-specs";
 
@@ -17,7 +18,7 @@ export interface TurnContext {
 export interface OperationContext {
   toolCallId: string;
   turn: TurnContext;
-  /** Server-derived user evidence (required for confirmation). */
+  /** Server-derived user evidence (required for proposals and confirmations). */
   evidence?: ConfirmationEvidence;
   /** Set by confirmAnswers so the executor can record it (metadata only). */
   onEvidenceDecision?: (decision: EvidenceDecision) => void;
@@ -40,6 +41,12 @@ export function proposeAnswers(state: ApplicationState, args: ProposeAnswersArgs
     if (answer.status === "confirmed") throw new ToolRejection("ALREADY_CONFIRMED", { fields: [`answers.${i}.fieldId`] });
     return { fieldId: a.fieldId, value };
   });
+
+  // Grounding: every value must appear in the user's own recent words.
+  const grounding = evaluateProposalEvidence(ctx.evidence, normalized.map((n) => n.value));
+  ctx.onEvidenceDecision?.(grounding);
+  if (grounding.verdict === "negative") throw new ToolRejection("PROPOSAL_NOT_SUPPORTED", { reason: grounding.reason });
+  if (grounding.verdict === "uncertain") throw new ToolRejection("PROPOSAL_EVIDENCE_UNCERTAIN", { reason: grounding.reason });
 
   const newVersion = state.version + 1;
   const created: Proposal[] = normalized.map(({ fieldId, value }) => {

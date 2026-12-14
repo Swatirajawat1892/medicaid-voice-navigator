@@ -29,11 +29,42 @@ const MAX_TRACKED_RESPONSES = 64;
 export class VoiceTurnTracker {
   private userTurnSeq = 0;
   private speechStarts = 0;
+  /** Speech segments (by speech-start index) judged to be noise by the input gate. */
+  private readonly rejectedSpeech = new Set<number>();
   private readonly responses = new Map<string, ResponseRecord>();
 
-  /** input_audio_buffer.speech_started */
-  onSpeechStarted(): void {
+  /** input_audio_buffer.speech_started (or a push-to-talk press). Returns the speech index. */
+  onSpeechStarted(): number {
     this.speechStarts += 1;
+    return this.speechStarts;
+  }
+
+  /**
+   * The input gate rejected this speech segment: it no longer supersedes
+   * responses that started before it (background noise must not fence a
+   * legitimate tool call).
+   */
+  onSpeechRejected(speechIndex: number): void {
+    this.rejectedSpeech.add(speechIndex);
+    if (this.rejectedSpeech.size > 256) this.rejectedSpeech.delete(this.rejectedSpeech.values().next().value as number);
+  }
+
+  /** Speech indexes after `basis` that were not rejected (pending or accepted). */
+  supersedingSpeech(basis: number): number[] {
+    const out: number[] = [];
+    for (let i = basis + 1; i <= this.speechStarts; i++) if (!this.rejectedSpeech.has(i)) out.push(i);
+    return out;
+  }
+
+  get speechCount(): number {
+    return this.speechStarts;
+  }
+
+  /** The most recent response still generating, if any. */
+  activeResponse(): ResponseRecord | undefined {
+    let found: ResponseRecord | undefined;
+    for (const r of this.responses.values()) if (r.status === "in_progress") found = r;
+    return found;
   }
 
   /** input_audio_buffer.committed: a finalized user turn. */
@@ -109,7 +140,7 @@ export class VoiceTurnTracker {
 
   isStale(responseId: string): boolean {
     const record = this.responses.get(responseId);
-    return !record || this.speechStarts > record.basisSpeechStarts;
+    return !record || this.supersedingSpeech(record.basisSpeechStarts).length > 0;
   }
 
   turnContext(responseId: string): TurnContext {
@@ -122,7 +153,7 @@ export class VoiceTurnTracker {
       turnId: `turn_${record.basisUserTurnSeq}`,
       responseId,
       userTurnSeq: record.basisUserTurnSeq,
-      stale: this.speechStarts > record.basisSpeechStarts,
+      stale: this.supersedingSpeech(record.basisSpeechStarts).length > 0,
     };
   }
 

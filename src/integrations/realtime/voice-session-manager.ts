@@ -6,6 +6,7 @@ import type { ApplicationStateRepository } from "../../core/state/repository";
 import type { TrustedScope } from "../../core/state/types";
 import { type RealtimeCallsApi, type SidebandSocket, UpstreamError } from "./openai-calls";
 import { buildRealtimeSession, type VoiceConfig } from "./session-config";
+import { DEFAULT_GATE_POLICY, type VoiceMode } from "../../core/voice/input-gate";
 import { VoiceSessionController } from "./voice-session-controller";
 
 export const DEMO_ACTOR_ID = "demo-actor"; // no end-user auth in the demo (documented)
@@ -19,6 +20,9 @@ export type VoiceErrorCode =
   | "INVALID_SDP"
   | "INVALID_METRIC"
   | "INVALID_CONFIRMATION"
+  | "INVALID_MODE"
+  | "INVALID_LEVEL"
+  | "WRONG_MODE"
   | "UPSTREAM_CALL_FAILED"
   | "UPSTREAM_NO_CALL_ID";
 
@@ -41,12 +45,23 @@ export const ClientMetricSchema = z
   .strict();
 export type ClientMetric = z.infer<typeof ClientMetricSchema> & { atMs: number };
 
+export const CreateSessionSchema = z
+  .object({ mode: z.enum(["hands_free", "push_to_talk"]).default("hands_free") })
+  .strict();
+
+export const InputLevelSchema = z
+  .object({ itemId: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/), levelDb: z.number().min(-160).max(10) })
+  .strict();
+
+export const PttSchema = z.object({ action: z.enum(["start", "stop"]) }).strict();
+
 export const ScreenConfirmationSchema = z
   .object({ proposalId: z.string().min(1).max(64), expectedVersion: z.number().int().min(0) })
   .strict();
 
 interface VoiceSession {
   scope: TrustedScope;
+  mode: VoiceMode;
   tokenHash: Buffer;
   createdAt: number;
   expiresAt: number;
@@ -98,7 +113,10 @@ export class VoiceSessionManager {
     this.sweeper.unref();
   }
 
-  async create() {
+  async create(raw: unknown = {}) {
+    const parsedMode = CreateSessionSchema.safeParse(raw ?? {});
+    if (!parsedMode.success) throw new VoiceError("INVALID_MODE", 400);
+    const mode = parsedMode.data.mode;
     const active = [...this.sessions.values()].filter((s) => s.status !== "ended" && s.status !== "failed").length;
     if (active >= this.maxActive) throw new VoiceError("TOO_MANY_SESSIONS", 429);
 
@@ -110,6 +128,7 @@ export class VoiceSessionManager {
     const createdAt = this.now();
     const session: VoiceSession = {
       scope,
+      mode,
       tokenHash: hashToken(token),
       createdAt,
       expiresAt: createdAt + this.ttlMs,
@@ -129,6 +148,10 @@ export class VoiceSessionManager {
       execute: this.opts.execute,
       clock: () => this.now() - createdAt,
       send: (event) => this.send(session, event),
+      mode,
+      inputGate: this.opts.config.inputGate !== false,
+      bargeIn: this.opts.config.bargeIn ?? "immediate",
+      gatePolicy: { ...DEFAULT_GATE_POLICY, maxLevelDropDb: this.opts.config.levelGateDb ?? DEFAULT_GATE_POLICY.maxLevelDropDb },
     });
     this.sessions.set(sessionId, session);
     session.controller.record({ kind: "session_created" });
@@ -139,6 +162,7 @@ export class VoiceSessionManager {
       model: this.opts.config.model,
       voice: this.opts.config.voice,
       turnDetection: this.opts.config.turnDetection,
+      mode,
     };
   }
 
@@ -163,7 +187,7 @@ export class VoiceSessionManager {
     const state = await this.opts.repo.getState(session.scope.sessionId);
     if (!state) throw new VoiceError("SESSION_NOT_FOUND", 404);
     try {
-      const { answerSdp, callId } = await this.opts.api.createCall(offerSdp, buildRealtimeSession(this.opts.config, state));
+      const { answerSdp, callId } = await this.opts.api.createCall(offerSdp, buildRealtimeSession(this.opts.config, state, session.mode));
       session.callId = callId;
       session.status = "connected";
       session.controller.record({ kind: "call_created" });
@@ -234,6 +258,23 @@ export class VoiceSessionManager {
       return;
     }
     socket.send(JSON.stringify(event));
+  }
+
+  /** Push-to-talk press/release (deliberate user interaction). */
+  async pushToTalk(session: VoiceSession, raw: unknown): Promise<void> {
+    if (session.status !== "connected") throw new VoiceError("SESSION_ENDED", 409);
+    if (session.mode !== "push_to_talk") throw new VoiceError("WRONG_MODE", 409);
+    const parsed = PttSchema.safeParse(raw);
+    if (!parsed.success) throw new VoiceError("INVALID_MODE", 400);
+    if (parsed.data.action === "start") await session.controller.pttStart();
+    else await session.controller.pttStop();
+  }
+
+  /** Mic level of one VAD segment, measured in the browser (number only, no audio). */
+  recordInputLevel(session: VoiceSession, raw: unknown): void {
+    const parsed = InputLevelSchema.safeParse(raw);
+    if (!parsed.success) throw new VoiceError("INVALID_LEVEL", 400);
+    session.controller.onInputLevel(parsed.data.itemId, parsed.data.levelDb);
   }
 
   recordClientMetric(session: VoiceSession, raw: unknown): void {
@@ -345,7 +386,18 @@ export class VoiceSessionManager {
         reconnectAttempts: session.reconnectAttempts,
         model: this.opts.config.model,
         voice: this.opts.config.voice,
-        turnDetection: this.opts.config.turnDetection,
+        turnDetection: session.mode === "push_to_talk" ? "none (push-to-talk)" : this.opts.config.turnDetection,
+        mode: session.mode,
+        input: {
+          gate: session.controller.controlled,
+          bargeIn: session.controller.bargeInPolicy,
+          noiseReduction: this.opts.config.noiseReduction ?? "off",
+          vadThreshold: session.mode === "push_to_talk" ? null : this.opts.config.vadThreshold ?? null,
+          vadSilenceMs: session.mode === "push_to_talk" ? null : this.opts.config.vadSilenceMs ?? null,
+          vadPrefixMs: session.mode === "push_to_talk" ? null : this.opts.config.vadPrefixMs ?? null,
+          rejectedInARow: session.controller.rejectedInARow,
+          levelGateDb: session.mode === "push_to_talk" ? null : (this.opts.config.levelGateDb ?? DEFAULT_GATE_POLICY.maxLevelDropDb),
+        },
         expiresAt: new Date(session.expiresAt).toISOString(),
       },
       application: state
@@ -367,6 +419,7 @@ export class VoiceSessionManager {
         : null,
       executionEvents: events,
       timeline: session.controller.timeline.slice(-80),
+      inputTurns: session.controller.inputTurns(20),
       clientMetrics: session.clientMetrics.slice(-40),
     };
   }

@@ -14,7 +14,10 @@ export async function setup(sessionId = "sess_a") {
   const scope: TrustedScope = { sessionId, applicationId: `app_${sessionId}`, actorId: "demo-actor", channel: "voice" };
   await repo.createSession(scope, [FIRST_NAME]);
   let call = 0;
-  /** Confirm calls get an affirmative user utterance in the calling turn unless evidence is given. */
+  /**
+   * Unless evidence is given: confirm calls get an affirmative user utterance,
+   * propose calls get a user utterance that contains the proposed values.
+   */
   const run = (
     toolName: string,
     rawArguments: unknown,
@@ -29,7 +32,13 @@ export async function setup(sessionId = "sess_a") {
       rawArguments,
       toolCallId,
       turn: fullTurn,
-      ...(evidence ? { evidence } : toolName === "confirm_answers" ? { evidence: saidYes(fullTurn.userTurnSeq) } : {}),
+      ...(evidence
+        ? { evidence }
+        : toolName === "confirm_answers"
+          ? { evidence: saidYes(fullTurn.userTurnSeq) }
+          : toolName === "propose_answers"
+            ? { evidence: saidValues(fullTurn.userTurnSeq, rawArguments) }
+            : {}),
     };
     return execute(req);
   };
@@ -63,4 +72,18 @@ export const utterance = (userTurnSeq: number, transcript: string | null, status
 
 export function saidYes(userTurnSeq: number): ConfirmationEvidence {
   return { kind: "utterances", turns: [utterance(userTurnSeq, "Yes, that's correct.")] };
+}
+
+/** The user said the proposed value(s) in the calling turn (grounded proposal). */
+export function saidValues(userTurnSeq: number, rawArguments: unknown): ConfirmationEvidence {
+  let args = rawArguments;
+  if (typeof args === "string") {
+    try {
+      args = JSON.parse(args);
+    } catch {
+      args = {};
+    }
+  }
+  const answers = ((args as { answers?: { value?: unknown }[] })?.answers ?? []).map((a) => String(a?.value ?? ""));
+  return { kind: "utterances", turns: [utterance(userTurnSeq, `My first name is ${answers.join(" and ")}.`)] };
 }

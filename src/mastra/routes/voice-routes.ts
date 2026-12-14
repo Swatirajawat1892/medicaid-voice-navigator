@@ -29,7 +29,19 @@ const sessionOf = (c: Ctx) => voiceSessions.authorize(c.req.param("id") ?? "", c
 export const voiceRoutes = [
   registerApiRoute("/voice/sessions", {
     method: "POST",
-    handler: async (c) => guarded(c as unknown as Ctx, async () => c.json(await voiceSessions.create(), 201)),
+    handler: async (c) =>
+      guarded(c as unknown as Ctx, async () => {
+        let body: unknown = {};
+        const text = await c.req.text();
+        if (text.trim()) {
+          try {
+            body = JSON.parse(text);
+          } catch {
+            return c.json({ error: "INVALID_MODE" }, 400);
+          }
+        }
+        return c.json(await voiceSessions.create(body), 201);
+      }),
   }),
   registerApiRoute("/voice/sessions/:id/call", {
     method: "POST",
@@ -72,6 +84,36 @@ export const voiceRoutes = [
           return c.json({ error: "INVALID_CONFIRMATION" }, 400);
         }
         return c.json(await voiceSessions.confirmOnScreen(session, body));
+      }),
+  }),
+  registerApiRoute("/voice/sessions/:id/input-level", {
+    method: "POST",
+    handler: async (c) =>
+      guarded(c as unknown as Ctx, async () => {
+        const session = sessionOf(c as unknown as Ctx);
+        let body: unknown;
+        try {
+          body = await c.req.json();
+        } catch {
+          return c.json({ error: "INVALID_LEVEL" }, 400);
+        }
+        voiceSessions.recordInputLevel(session, body);
+        return c.json({ ok: true });
+      }),
+  }),
+  registerApiRoute("/voice/sessions/:id/ptt", {
+    method: "POST",
+    handler: async (c) =>
+      guarded(c as unknown as Ctx, async () => {
+        const session = sessionOf(c as unknown as Ctx);
+        let body: unknown;
+        try {
+          body = await c.req.json();
+        } catch {
+          return c.json({ error: "INVALID_MODE" }, 400);
+        }
+        await voiceSessions.pushToTalk(session, body);
+        return c.json({ ok: true });
       }),
   }),
   registerApiRoute("/voice/sessions/:id/end", {
