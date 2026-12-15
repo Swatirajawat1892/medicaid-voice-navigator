@@ -3,7 +3,7 @@ import { always } from "../../../src/core/form-engine/rule-types";
 import type { FieldDef, FieldOption, ImplementationStatus, SourceRef } from "../../../src/core/form-engine/types";
 
 export const FORM_ID = "ohio_odm_07216";
-export const SCHEMA_VERSION = "2025-11.1";
+export const SCHEMA_VERSION = "2025-11.2";
 
 /** [page, question reference, wording printed on the form] */
 export type Printed = [page: number, question: string, label: string];
@@ -22,9 +22,9 @@ interface Spec {
   section: string;
   group?: string;
   type: FieldDef["dataType"];
-  /** Conversational wording; {name} is the person. */
+  /** Neutral wording, right whoever is answering; {name} is the person, {primary} is Person 1 or "you". */
   ask: string;
-  /** Wording when the record belongs to Person 1 (SELF). */
+  /** Wording when the person answering is the person asked about. */
   self?: string;
   sources: SourceRef[];
   options?: FieldOption[];
@@ -36,6 +36,10 @@ interface Spec {
   origin?: FieldDef["origin"];
   status?: ImplementationStatus;
   notes?: string[];
+  /** Compared with Person 1, so reviewed when Person 1 is replaced. */
+  relative?: boolean;
+  /** Unresolved questions about the form: [id, text shown for review, printed variant it concerns]. */
+  issues?: [id: string, text: string, variant?: string][];
 }
 
 const MODE: Partial<Record<ImplementationStatus, FieldDef["collectionMode"]>> = { manual_only: "manual_only", external_party: "external_party", informational: "informational" };
@@ -64,6 +68,8 @@ export function field(s: Spec): FieldDef {
     confirmation: mode === "informational" ? "none" : mode !== "conversational" ? "human_only" : s.type === "person_name" ? "explicit_spelled" : "explicit",
     implementation: status,
     ...(s.notes ? { reviewNotes: s.notes } : {}),
+    ...(s.relative ? { relativeToPrimary: true } : {}),
+    ...(s.issues ? { openIssues: s.issues.map(([id, text, variant]) => ({ id, text, ...(variant ? { variant } : {}) })) } : {}),
   };
 }
 

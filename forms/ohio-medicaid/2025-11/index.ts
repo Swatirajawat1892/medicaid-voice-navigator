@@ -12,6 +12,7 @@ import { householdFields } from "./fields/household";
 import { incomeFields } from "./fields/income";
 import { groups } from "./groups";
 import manifest from "./manifest.json";
+import { contactIsAnswering, HOUSEHOLD, person1IsAnswering } from "./rules";
 import { sections } from "./sections";
 
 /** ODM 07216 (Rev. 11/2025) as a logical form. Logical IDs are independent of PDF widget names. */
@@ -21,6 +22,10 @@ export const ohioMedicaidForm: FormDefinition = {
   revision: manifest.revision,
   schemaVersion: SCHEMA_VERSION,
   pageCount: manifest.source.pageCount,
+  parties: {
+    people: { group: HOUSEHOLD, primaryTag: "person_1", primaryLabel: "Person 1", relationshipField: "person.relationship_to_person_1", selfWhen: person1IsAnswering },
+    contact: { nameField: "applicant.first_name", fallback: "the contact person", selfWhen: contactIsAnswering },
+  },
   sections,
   groups,
   fields: [...applicantFields, ...householdFields, ...incomeFields, ...healthCoverageFields, ...appendixAFields, ...appendixBFields, ...appendixCFields, ...appendixDFields, ...appendixEFields],

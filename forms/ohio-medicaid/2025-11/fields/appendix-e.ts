@@ -13,7 +13,7 @@ const typeOf = (group: string, page: number, q: string, options: FieldOption[]):
 export const appendixEFields: FieldDef[] = [
   // Q1 (name) comes from the linked household member.
   field({ ...in_("abd_person"), id: "abd_person.has_medicare", type: "boolean", ask: "Is {name} receiving or entitled to Medicare?", sources: src([25, "E Q2", "Is this person currently receiving or entitled to Medicare?"]) }),
-  field({ ...in_("abd_person"), id: "abd_person.medicare_number", type: "sensitive_id", status: "manual_only", when: eq("abd_person.has_medicare", true), ask: "The Medicare number is entered by the person on the form, never by voice.", sources: src([25, "E Q2", "If yes, Medicare number"]) }),
+  field({ ...in_("abd_person"), id: "abd_person.medicare_number", type: "sensitive_id", status: "manual_only", when: eq("abd_person.has_medicare", true), ask: "The Medicare number is written by hand on the official form and is not collected here.", sources: src([25, "E Q2", "If yes, Medicare number"]) }),
   field({ ...in_("abd_person"), id: "abd_person.is_blind", type: "boolean", ask: "Is {name} blind?", sources: src([25, "E Q3", "Is this person blind?"]) }),
   field({ ...in_("abd_person"), id: "abd_person.requests_care", type: "boolean", ask: "Is {name} requesting in-home care or nursing facility care?", sources: src([25, "E Q4", "Is this person requesting in-home care or nursing facility care?"]), notes: ["Similar to Step 2 Q11/Q12 but asked again; not copied."] }),
   field({ ...in_("abd_person"), id: "abd_person.care_type", type: "multi_select", when: eq("abd_person.requests_care", true), options: printed(["in_home", "In-home care"], ["nursing_facility", "Nursing facility care"]), ask: "Is that in-home care or nursing facility care?", sources: src([25, "E Q4", "If yes, select an option below"]) }),
@@ -32,7 +32,7 @@ export const appendixEFields: FieldDef[] = [
     ["tribal_gaming", "Tribal Gaming Ongoing Distributions"], ["trust", "Trust"], ["other", "Other"],
   )),
   typeOther("resource", 26, "E Q7", "Other – Type"),
-  field({ ...in_("resource"), id: "resource.account_number", type: "sensitive_id", status: "manual_only", ask: "Account and policy numbers are entered by the person on the form, never by voice.", sources: src([26, "E Q7", "Account/Policy Number"], [26, "E Q8", "Account/Policy Number"]) }),
+  field({ ...in_("resource"), id: "resource.account_number", type: "sensitive_id", status: "manual_only", ask: "Account and policy numbers are written by hand on the official form and are not collected here.", sources: src([26, "E Q7", "Account/Policy Number"], [26, "E Q8", "Account/Policy Number"]) }),
   field({ ...in_("resource"), ...money, id: "resource.value", ask: "What is its value?", sources: src([26, "E Q7", "Value"], [26, "E Q8", "Value"]) }),
 
   typeOf("real_property", 26, "E Q9", printed(["building", "Building"], ["noncitizen_sponsor_property", "Real Estate Property of Non-Citizen Sponsor"], ["house", "House/Condominium"], ["land", "Land"], ["life_estate", "Life Estate"], ["vacant_lot", "Lot – Vacant"], ["lot_with_buildings", "Lot with Buildings"], ["mobile_home", "Mobile Home"])),

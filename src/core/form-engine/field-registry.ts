@@ -119,6 +119,15 @@ function validateReferences(
     }
   };
 
+  if (form.parties) {
+    const { people, contact } = form.parties;
+    const g = groups.get(people.group);
+    if (!g || g.parent || !g.uniqueTags?.includes(people.primaryTag)) issues.push("parties: people.group must be a top-level group with primaryTag as a unique tag");
+    if (people.relationshipField && !(fields.get(people.relationshipField)?.scope.kind === "group")) issues.push(`parties: unknown relationship field ${people.relationshipField}`);
+    if (fields.get(contact.nameField)?.scope.kind !== "application") issues.push(`parties: ${contact.nameField} must be an application field`);
+    checkRule("parties people.selfWhen", people.selfWhen, []);
+    checkRule("parties contact.selfWhen", contact.selfWhen, []);
+  }
   for (const s of form.sections) {
     checkRule(`section ${s.id}`, s.applicability, []);
     for (const p of s.pages) if (p > form.pageCount) issues.push(`section ${s.id}: page ${p} does not exist`);
@@ -130,6 +139,7 @@ function validateReferences(
     if (g.parent && lineage(g.parent).includes(g.id)) issues.push(`${where}: parent cycle`);
     checkRule(where, g.applicability, []);
     if (g.recordApplicability) checkRule(where, g.recordApplicability, g.parent ? lineage(g.parent) : []);
+    for (const t of g.requiredTags ?? []) if (!g.tags?.includes(t)) issues.push(`${where}: required tag ${t} is not declared`);
     for (const t of g.uniqueTags ?? []) if (!g.tags?.includes(t)) issues.push(`${where}: unique tag ${t} is not declared`);
     if (g.coversSelection) {
       const sel = fields.get(g.coversSelection.field);
@@ -149,6 +159,12 @@ function validateReferences(
     if ((f.dataType === "enum" || f.dataType === "multi_select") !== Boolean(f.options)) issues.push(`${where}: options are required for, and only for, enum and multi_select`);
     if (f.options && new Set(f.options.map((o) => o.value)).size !== f.options.length) issues.push(`${where}: duplicate option`);
     if (f.dataType === "record_refs" && !groups.has(f.validation.refGroup ?? "")) issues.push(`${where}: record_refs needs a valid refGroup`);
+    if (f.validation.refWhere) {
+      if (f.dataType !== "record_refs") issues.push(`${where}: refWhere is only for record_refs`);
+      else checkRule(`${where} refWhere`, f.validation.refWhere, lineage(f.validation.refGroup ?? ""));
+    }
+    if (f.relativeToPrimary && !form.parties) issues.push(`${where}: relativeToPrimary needs parties`);
+    for (const i of f.openIssues ?? []) if (i.variant && !f.sources.some((s) => s.variant === i.variant)) issues.push(`${where}: open issue ${i.id} names an unknown variant`);
     if (f.origin === "official" && f.sources.length === 0) issues.push(`${where}: official field without a source reference`);
     for (const s of f.sources) if (s.page > form.pageCount) issues.push(`${where}: page ${s.page} does not exist`);
     // Safety: sensitive identifiers and signatures can never be conversational.

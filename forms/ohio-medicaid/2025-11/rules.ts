@@ -10,6 +10,10 @@ export const HOUSEHOLD = "household_member";
 export const isPerson1 = recordTag(HOUSEHOLD, "person_1");
 export const isAdditionalPerson = recordTag(HOUSEHOLD, "additional");
 
+/** Wording only. "You" is used when the person answering is the contact, and for Person 1 when the contact is also Person 1. */
+export const contactIsAnswering = eq("parties.respondent_role", "contact_person");
+export const person1IsAnswering = and(contactIsAnswering, eq("parties.contact_is_person_1", true));
+
 /** p6 Q6 / p8 Q7 / p23 Q7: "Yes. Please answer questions a-c. No. Skip to question c." Only a and b are skipped. */
 export const filesTaxes = eq("person.plans_to_file_taxes", true);
 

@@ -3,7 +3,7 @@
   "title": "Application for Health Coverage & Help Paying Costs (ODM 07216)",
   "agency": "Ohio Department of Medicaid",
   "revision": "Rev. 11/2025",
-  "schemaVersion": "2025-11.1",
+  "schemaVersion": "2025-11.2",
   "source": {
     "pdf": "ODM07216fillx.pdf",
     "sha256": "34584845cfcf34842c91caeeb8ff3d813c046c9b9febaac65182314e856609e9",

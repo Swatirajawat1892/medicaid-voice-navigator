@@ -191,7 +191,7 @@ describe("Step 3: income", () => {
   });
   it("removing a person makes their jobs inactive but keeps them", () => {
     const { scenario: s, ids } = syntheticHousehold();
-    const r = removeRecord(s.state, ids.maria);
+    const r = removeRecord(reg, s.state, ids.maria);
     if (!r.ok) throw new Error(r.code);
     expect(createEvaluator(reg, r.state).record(ids.job1)).toBe("not_applicable");
     expect(projectReview(reg, r.state).inactive).toContainEqual({ address: at("employment.employer_name", ids.job1), value: "Sample Bakery", reason: "record_removed" });

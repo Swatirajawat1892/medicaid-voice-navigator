@@ -1,6 +1,8 @@
+import { checkValue, reviewFlags } from "./answer-review";
 import type { FormRegistry } from "./field-registry";
-import { validateValue, type ValidationCode } from "./field-validator";
+import type { ValidationCode } from "./field-validator";
 import { activeRecords, createEvaluator } from "./rule-evaluator";
+import { settle } from "./settle";
 import {
   type Answer, answerKey, type Applicability, type Candidate, type FieldAddress, type FieldDef, type FormState, getAnswer, type Provenance,
 } from "./types";
@@ -9,7 +11,7 @@ import { type NormalizeCode, normalizeValue } from "./value-normalizer";
 export type AnswerCode =
   | NormalizeCode | ValidationCode
   | "UNKNOWN_FIELD" | "UNKNOWN_RECORD" | "WRONG_SCOPE" | "FIELD_NOT_APPLICABLE" | "APPLICABILITY_UNDETERMINED" | "MANUAL_ONLY" | "EXTERNAL_PARTY_REQUIRED"
-  | "NO_PENDING_VALUE" | "CANDIDATE_MISMATCH" | "HAS_CONFIRMED_VALUE" | "NO_STATED_PRECONDITION";
+  | "NO_PENDING_VALUE" | "CANDIDATE_MISMATCH" | "HAS_CONFIRMED_VALUE" | "NO_STATED_PRECONDITION" | "NOTHING_TO_REVIEW";
 
 export interface ApplicabilityChange {
   address: FieldAddress;
@@ -83,7 +85,7 @@ export function proposeAnswer(
   if (createEvaluator(registry, state, "preview").field(at) === "not_applicable") return fail("FIELD_NOT_APPLICABLE");
   const n = normalizeValue(g.field!, raw);
   if (!n.ok) return fail(n.code, n.needsClarification);
-  const invalid = validateValue(g.field!, n.value, { state, ...(opts.asOf ? { asOf: opts.asOf } : {}) });
+  const invalid = checkValue(registry, state, g.field!, n.value, createEvaluator(registry, state), opts.asOf);
   if (invalid) return fail(invalid);
   const prev = getAnswer(state, at);
   const kind = opts.provenance.source === "prefill" ? "prefilled" : "proposed";
@@ -92,24 +94,64 @@ export function proposeAnswer(
   return { ok: true, state: next, changes: [] };
 }
 
-/** Commits exactly the candidate the person was shown. The replaced value moves to history. */
-export function confirmAnswer(registry: FormRegistry, state: FormState, at: FieldAddress, candidateId: string): AnswerResult {
-  const g = guard(registry, state, at);
-  if (g.code) return fail(g.code);
+/** Applies a change to one answer, then everything that follows from it. */
+function commit(registry: FormRegistry, state: FormState, at: FieldAddress, answer: Answer): AnswerResult {
+  const next = settle(registry, state, write(state, at, answer), answerKey(at));
+  return { ok: true, state: next, changes: applicabilityChanges(registry, state, next) };
+}
+
+const superseded = (a: Answer) => (a.confirmed ? [...a.history, a.confirmed] : a.history);
+
+/**
+ * Commits exactly the candidate the person was shown. The replaced value moves
+ * to history. Everything is checked again against the current state, because a
+ * value can become invalid after it was proposed (a referenced person was
+ * removed, the branch closed, the date passed). When it is refused, nothing
+ * changes: an earlier confirmed value stays in force.
+ */
+export function confirmAnswer(registry: FormRegistry, state: FormState, at: FieldAddress, candidateId: string, opts: { asOf?: string } = {}): AnswerResult {
   const prev = getAnswer(state, at);
+  const g = guard(registry, state, at, prev.candidate?.provenance.source);
+  if (g.code) return fail(g.code);
   if (!prev.candidate) return fail("NO_PENDING_VALUE");
   if (prev.candidate.candidateId !== candidateId) return fail("CANDIDATE_MISMATCH");
-  const applies = createEvaluator(registry, state).field(at);
+  const evaluator = createEvaluator(registry, state);
+  const applies = evaluator.field(at);
   if (applies === "not_applicable") return fail("FIELD_NOT_APPLICABLE");
   if (applies === "undetermined") return fail("APPLICABILITY_UNDETERMINED");
-  const next = write(state, at, {
+  const invalid = checkValue(registry, state, g.field!, prev.candidate.value, evaluator, opts.asOf);
+  if (invalid) return fail(invalid);
+  return commit(registry, state, at, {
     status: "confirmed",
     candidate: null,
     confirmed: { value: prev.candidate.value, provenance: prev.candidate.provenance, revision: state.revision + 1 },
-    history: prev.confirmed ? [...prev.history, prev.confirmed] : prev.history,
+    history: superseded(prev),
     reason: null,
   });
-  return { ok: true, state: next, changes: applicabilityChanges(registry, state, next) };
+}
+
+/**
+ * The person looked at a kept answer that was flagged for review and says it
+ * is still right. The same checks as for a new confirmation apply, so an
+ * answer that refers to a removed person cannot be kept this way.
+ */
+export function reaffirmAnswer(registry: FormRegistry, state: FormState, at: FieldAddress, opts: { asOf?: string } = {}): AnswerResult {
+  const prev = getAnswer(state, at);
+  const g = guard(registry, state, at, prev.confirmed?.provenance.source);
+  if (g.code) return fail(g.code);
+  const evaluator = createEvaluator(registry, state);
+  const applies = evaluator.field(at);
+  if (applies === "undetermined") return fail("APPLICABILITY_UNDETERMINED");
+  if (!reviewFlags(registry, state, at, evaluator).length) return fail("NOTHING_TO_REVIEW");
+  const invalid = prev.confirmed && checkValue(registry, state, g.field!, prev.confirmed.value, evaluator, opts.asOf);
+  if (invalid) return fail(invalid);
+  return commit(registry, state, at, {
+    status: prev.confirmed ? "confirmed" : prev.status,
+    candidate: null,
+    confirmed: prev.confirmed && { ...prev.confirmed, revision: state.revision + 1 },
+    history: prev.history,
+    reason: prev.confirmed ? null : prev.reason,
+  });
 }
 
 /** Drops the pending value; an earlier confirmed value stays in force. */
@@ -126,10 +168,11 @@ export function setAside(registry: FormRegistry, state: FormState, at: FieldAddr
   const g = guard(registry, state, at);
   if (g.code) return fail(g.code);
   const prev = getAnswer(state, at);
-  if (prev.confirmed) return fail("HAS_CONFIRMED_VALUE");
-  if (createEvaluator(registry, state).field(at) === "not_applicable") return fail("FIELD_NOT_APPLICABLE");
-  const next = write(state, at, { ...prev, status: as, candidate: null, reason: null });
-  return { ok: true, state: next, changes: applicabilityChanges(registry, state, next) };
+  const evaluator = createEvaluator(registry, state);
+  if (evaluator.field(at) === "not_applicable") return fail("FIELD_NOT_APPLICABLE");
+  // A current answer is never discarded this way; one that needs review may be.
+  if (prev.confirmed && !reviewFlags(registry, state, at, evaluator).length) return fail("HAS_CONFIRMED_VALUE");
+  return commit(registry, state, at, { status: as, candidate: null, confirmed: null, history: superseded(prev), reason: null });
 }
 
 /** Records that the last input was ambiguous. Any confirmed value stays in force. */
@@ -148,13 +191,6 @@ export function markNotApplicable(registry: FormRegistry, state: FormState, at: 
   const g = guard(registry, state, at);
   if (g.code) return fail(g.code);
   if (!g.field!.statedPrecondition) return fail("NO_STATED_PRECONDITION");
-  const prev = getAnswer(state, at);
-  const next = write(state, at, {
-    status: "not_applicable",
-    candidate: null,
-    confirmed: null,
-    history: prev.confirmed ? [...prev.history, prev.confirmed] : prev.history,
-    reason: g.field!.statedPrecondition,
-  });
-  return { ok: true, state: next, changes: applicabilityChanges(registry, state, next) };
+  if (createEvaluator(registry, state).field(at) === "not_applicable") return fail("FIELD_NOT_APPLICABLE");
+  return commit(registry, state, at, { status: "not_applicable", candidate: null, confirmed: null, history: superseded(getAnswer(state, at)), reason: g.field!.statedPrecondition });
 }

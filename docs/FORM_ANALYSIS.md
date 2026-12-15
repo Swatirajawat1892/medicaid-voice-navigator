@@ -104,12 +104,12 @@ One logical definition carries all three wordings, so there is a single set of r
 
 ## For review: ambiguous or inconsistent source
 
-Implemented conservatively as described; please confirm or correct.
+Implemented conservatively as described; please confirm or correct. **All 14 are still open.** Since TASK-003B the ones that affect a question are also stored on the field (`openIssues`), shown beside the question and on the review screen of `/application`, and keep the section from counting as complete.
 
 1. **Who Step 1 describes.** "For you or for the person for whom you are applying", but also "one adult… the contact person"; Step 2 then starts "with yourself". The engine asks who is answering and whether the contact is Person 1, and copies nothing.
 2. **Homeless checkbox.** No rule on whether an address is still needed. Address is still asked but becomes optional.
-3. **Person 2 Q13 "Pregnancy end date"** for a current pregnancy. Treated as the optional due date printed in the other two variants.
-4. **"Recently" pregnant** is not defined. Asked as printed.
+3. **Person 2 Q13 "Pregnancy end date"** for a current pregnancy. The engine asks for, and records, the expected due date. It does **not** decide that this answers the Person 2 line: that is an open issue for whoever is printed as Person 2, and any PDF mapping must wait for an official answer.
+4. **"Recently" pregnant** is not defined. Asked as printed, with no timeframe suggested.
 5. **"Lived in the U.S. since 1996" and "veteran or active-duty"** sit inside the immigration question with no condition of their own. Asked for every non-citizen who wants coverage, whatever the eligible-status answer.
 6. **Main caregiver** has a precondition (lives with a child under 19) that is never asked. A person can mark it as not applying to them.
 7. **Type of school** has no elementary or high-school choice.
@@ -117,9 +117,9 @@ Implemented conservatively as described; please confirm or correct.
 9. **Step 3 status boxes** are household-level and may conflict (one person employed, another not). Any combination is accepted.
 10. **"Left a job in the past 90 days" is skipped** for self-employed and not-employed households by the printed directions, though it seems most relevant to them. The directions are followed literally.
 11. **Self-employment expenses** "should be listed here" but have no row. Offered as a choice; on paper they need an "Other" row.
-12. **Step 5 "for anyone who needs health coverage"** prints no skip. Always asked.
+12. **Step 5 "for anyone who needs health coverage"** prints no skip. Q1 is always asked, worded for people who need coverage, and only people who have not declined coverage can be named as covered. Q2 (job offer) is a separate question about everyone listed and is never derived from Q1.
 13. **Appendix B Q4** has one amount box for three kinds of income.
-14. **Appendix E** does not say who is listed when only a Step 1 program triggered it. People must be chosen by the person, never inferred.
+14. **Appendix E** does not say who is listed when only a Step 1 program triggered it. People must be chosen by the person, never inferred: `/application` lists everyone with nobody preselected, including the person whose answer triggered the appendix.
 
 Other choices: frequencies printed in Step 3 are weekly, biweekly and monthly beside a free-text box; "twice a month", "yearly" and "other" are engine additions marked `printedOnForm: false`. "Bimonthly" is refused as ambiguous. Hispanic/Latino has no printed "No", so skipping it is *declined*, not No.
 
@@ -141,6 +141,14 @@ Full list in the manifest under `pdfIssues`.
 - **Signatures and authorizations:** Step 6 signature, date and representative box; all of Appendix C; the voter choice and form. The engine refuses values for these.
 - The Step 6 statements must be read by the signer.
 
+## Who is answering, and how questions are worded
+
+The form says "you" for Person 1, but the person answering may be a representative or helper. `parties` in the form definition names the rules that decide this. "You" is used only after it is **confirmed** that the contact person is answering (Step 1 questions) and that this contact is Person 1 (Person 1's questions). Otherwise the person's name is used, or a neutral phrase until the name is known. Replacing Person 1 makes the wording neutral again until the link is checked.
+
+## Traces and privacy
+
+Full rule traces contain answer values and are for synthetic development only (`/form-engine`; a test stops other code from using them). `projectTrace` / `projectExplanation` give a metadata-only view for later production use: which questions were consulted and which are open. It omits values, the value compared with, true/false results, record IDs, record counts and applicability, because each of these can reveal an answer. Nothing uses it yet.
+
 ## Using the engine for another form
 
-`src/core/form-engine` has no Ohio or LLM, voice, Mastra or database code (tested). Provide a `FormDefinition` (sections, groups, fields with declarative rules) and call `createFormRegistry`, which rejects unknown references, impossible comparisons, unreachable scopes and cycles with a full list of problems. `tests/form-engine/engine.test.ts` runs the engine on a small unrelated form. Developer page: `/form-engine` (development builds only).
+`src/core/form-engine` has no Ohio or LLM, voice, Mastra or database code (tested). Provide a `FormDefinition` (sections, groups, fields with declarative rules) and call `createFormRegistry`, which rejects unknown references, impossible comparisons, unreachable scopes and cycles with a full list of problems. `tests/form-engine/engine.test.ts` runs the engine on a small unrelated form. Developer page: `/form-engine` (development builds only). Patient-facing page: `/application`.

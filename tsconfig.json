@@ -42,6 +42,7 @@
     "src/**/*.tsx",
     "forms/**/*.ts",
     "tests/**/*.ts",
+    "tests/**/*.tsx",
     "vitest.config.ts",
     "next.config.ts",
     ".next/types/**/*.ts",

@@ -68,7 +68,15 @@ export interface Answer {
   history: ConfirmedValue[];
   /** Why clarification or not_applicable was recorded (stable code or precondition). */
   reason: string | null;
+  /**
+   * Set when something this answer depends on changed. The value is kept, but
+   * must be reaffirmed or replaced before it counts as current again.
+   * BRANCH_REACTIVATED matters only once the field applies again.
+   */
+  recheck?: RecheckReason;
 }
+
+export type RecheckReason = "BRANCH_REACTIVATED" | "PRIMARY_PERSON_CHANGED";
 
 // ---------- records and state ----------
 export interface FormRecord {
@@ -81,7 +89,11 @@ export interface FormRecord {
   removed: boolean;
 }
 
-/** open: more records may follow. complete: the person said there are no more. */
+/**
+ * What the person said about a list. open: more records may follow. complete:
+ * there are no more. Read it through Evaluator.collectionComplete, which also
+ * checks that the list really is complete.
+ */
 export type CollectionStatus = "open" | "complete" | "deferred";
 
 export interface FormState {

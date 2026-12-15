@@ -11,7 +11,7 @@ const later = { minRecords: 0, implementation: "defined_only" } as const;
 export const groups: GroupDef[] = [
   {
     id: HOUSEHOLD, section: "step_2", label: "Household members", itemLabel: "a household member", applicability: always, minRecords: 1,
-    tags: ["person_1", "additional"], uniqueTags: ["person_1"], physicalCapacity: 3, idPrefix: "hm", implementation: "implemented",
+    tags: ["person_1", "additional"], uniqueTags: ["person_1"], requiredTags: ["person_1"], physicalCapacity: 3, idPrefix: "hm", implementation: "implemented",
     morePrompt: "Is there anyone else who needs to be included on this application?",
     sources: src([6, "Step 2", "Complete Step 2 for each person in your family"], [23, "Appendix D", "Complete APPENDIX D for your spouse/partner and children who live with you"]),
   },
@@ -66,7 +66,7 @@ export const groups: GroupDef[] = [
     sources: src([19, "Appendix B", "Tell us about your American Indian or Alaska Native family member(s)."]),
   },
   {
-    id: "abd_person", section: "appendix_e", ...later, ...person, label: "People applying (Appendix E)", itemLabel: "a person applying under Appendix E", applicability: always,
+    id: "abd_person", section: "appendix_e", ...later, ...person, label: "People applying (Appendix E)", itemLabel: "a person applying under Appendix E", applicability: always, deliberateSelection: true,
     physicalCapacity: 2, idPrefix: "abd", morePrompt: "Is anyone else applying for Medicaid for the Aged, Blind, or Disabled?",
     sources: src([25, "Appendix E Q1-5", "Tell us about who is applying."]),
   },

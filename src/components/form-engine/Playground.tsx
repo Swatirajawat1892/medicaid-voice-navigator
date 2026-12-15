@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import {
-  addRecord, allAddresses, type AnswerResult, answerKey, calculateProgress, confirmAnswer, createEvaluator, createFormState, displayValue, type FieldAddress, type FormState,
+  addRecord, allAddresses, type AnswerResult, answerKey, calculateProgress, confirmAnswer, createEvaluator, createFormState, displayValue, type FieldAddress, fieldState, type FormState,
   getAnswer, markNotApplicable, nextQuestion, projectReview, proposeAnswer, questionText, recordLabel, rejectCandidate, removeRecord, setAside, setCollection, sourceFor, type TraceNode,
 } from "@/core/form-engine";
 import { ohioMedicaidRegistry as registry } from "@forms/ohio-medicaid/2025-11";
@@ -136,7 +136,7 @@ export function Playground() {
                 <p className="ask">{questionText(registry, state, current)}</p>
                 <div className="chips">
                   <span className={`chip ${tone[explained.applicability]}`}>{words(explained.applicability)}</span>
-                  <span className="chip">{words(answer.status)}</span>
+                  <span className="chip">{words(fieldState(registry, state, current, evaluator))}</span>
                   <span className="chip">{words(field.collectionMode)}</span>
                   <span className="chip">{who(current)}</span>
                 </div>
@@ -171,7 +171,7 @@ export function Playground() {
                     <div className="controls">
                       {answer.candidate && (
                         <>
-                          <button className="primary" onClick={() => goNext(confirmAnswer(registry, state, current, answer.candidate!.candidateId), "Confirmed")}>Confirm pending</button>
+                          <button className="primary" onClick={() => goNext(confirmAnswer(registry, state, current, answer.candidate!.candidateId, { asOf: SYNTHETIC_AS_OF }), "Confirmed")}>Confirm pending</button>
                           <button onClick={() => apply(rejectCandidate(registry, state, current), "Pending value dropped")}>Reject pending</button>
                         </>
                       )}
@@ -297,7 +297,7 @@ function Records({ groupId, state, onChange, onMessage }: { groupId: string; sta
               className="link"
               aria-label={`Remove ${r.recordId}`}
               onClick={() => {
-                const x = removeRecord(state, r.recordId);
+                const x = removeRecord(registry, state, r.recordId);
                 if (x.ok) onChange(x.state);
                 onMessage(x.ok ? `Removed ${r.recordId}; its answers are kept.` : `Refused: ${x.code}`);
               }}

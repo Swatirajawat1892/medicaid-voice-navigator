@@ -28,6 +28,7 @@ export const incomeFields: FieldDef[] = [
     options: printed(["employed", "Employed"], ["self_employed", "Self-Employed"], ["not_employed", "Not Employed"]),
     sources: src([10, "Step 3", "If anyone in the household is currently employed, tell us about the income."]),
     notes: ["REVIEW: three independent checkboxes for the whole household, with no printed rule on combining them. Any combination is accepted."],
+    issues: [["household_employment_status", "The form has one set of employment boxes for the whole household and does not say what to check when people differ."]],
   }),
 
   field({ ...S, group: "employment", id: "employment.employer_name", type: "text", check: { maxLength: 120 }, ask: "What is the name of {name}'s employer?", self: "What is the name of your employer?", sources: src([10, "Step 3 Q1", "Employer Name and Address"]) }),
@@ -36,7 +37,7 @@ export const incomeFields: FieldDef[] = [
   field({ ...S, group: "employment", id: "employment.pay_frequency", type: "enum", options: STEP3_PAY_FREQUENCY, ask: "How often is {name} paid?", self: "How often are you paid?", help: "Every two weeks and twice a month are different.", sources: src([10, "Step 3 Q1", "How Often? (weekly, biweekly, monthly)"]), notes: ["The form prints weekly, biweekly, monthly as examples beside a free-text box; twice a month, yearly and other are engine additions."] }),
   field({ ...S, group: "employment", id: "employment.pay_frequency_other", type: "text", check: { maxLength: 60 }, when: eq("employment.pay_frequency", "other"), ask: "Please describe how often.", sources: src([10, "Step 3 Q1", "How Often? (weekly, biweekly, monthly)"]) }),
 
-  field({ ...S, id: "income.anyone_left_job", type: "boolean", when: anyoneEmployed, ask: "Did anyone in the household leave a job in the past 90 days?", sources: src([10, "Step 3 Q2", "Did anyone in the household leave a job in the past 90 days?"]), notes: ["REVIEW: 'Self-Employed: skip to question 3' and 'Not Employed: skip to question 4' both skip this question, although it seems most relevant to people who just stopped working. The printed skip is followed literally."] }),
+  field({ ...S, id: "income.anyone_left_job", type: "boolean", when: anyoneEmployed, ask: "Did anyone in the household leave a job in the past 90 days?", sources: src([10, "Step 3 Q2", "Did anyone in the household leave a job in the past 90 days?"]), notes: ["REVIEW: 'Self-Employed: skip to question 3' and 'Not Employed: skip to question 4' both skip this question, although it seems most relevant to people who just stopped working. The printed skip is followed literally."], issues: [["left_job_skip", "As printed, households that are self-employed or not employed skip this question, although it may matter most to them."]] }),
   field({ ...S, id: "income.people_who_left_job", type: "record_refs", check: { refGroup: HOUSEHOLD }, when: eq("income.anyone_left_job", true), ask: "Who left a job?", sources: src([10, "Step 3 Q2", "If yes, list individual(s)"]) }),
 
   field({ ...S, group: "self_employment", id: "self_employment.work_type", type: "text", check: { maxLength: 120 }, ask: "What type of self-employed work does {name} do?", self: "What type of self-employed work do you do?", sources: src([10, "Step 3 Q3", "Type of Work"]) }),

@@ -1,3 +1,5 @@
+import { invalidReferences } from "./answer-review";
+import { collectionIssues } from "./collections";
 import type { FormRegistry } from "./field-registry";
 import type { Rule, RuleScalar } from "./rule-types";
 import { type Applicability, type FieldAddress, type FieldValue, type FormRecord, type FormState, getAnswer } from "./types";
@@ -6,10 +8,17 @@ import { type Applicability, type FieldAddress, type FieldValue, type FormRecord
 export type EvaluationMode = "confirmed" | "preview";
 export type Truth = "true" | "false" | "unknown";
 
+/**
+ * DEVELOPER ONLY. `detail` contains answer values and `result` can reveal them,
+ * so full traces are for inspecting synthetic data. Anything else uses
+ * projectTrace (trace-projection.ts).
+ */
 export interface TraceNode {
   op: string;
   detail: string;
   result: Truth;
+  /** What was read, without its value. */
+  reads?: { fieldId: string; state: Read["kind"] } | { groupId: string };
   children: TraceNode[];
 }
 
@@ -22,6 +31,8 @@ export interface Evaluator {
   record(recordId: string): Applicability;
   /** Whether a new record could be added under this parent. */
   newRecord(groupId: string, parentId: string | null): Applicability;
+  /** The person said there are no more, and nothing contradicts it. */
+  collectionComplete(groupId: string): boolean;
   field(address: FieldAddress): Applicability;
   /** Evaluates any rule from a record's point of view, with a trace. */
   rule(rule: Rule, recordId: string | null): TraceNode;
@@ -61,6 +72,7 @@ export function recordInGroup(state: FormState, recordId: string | null, groupId
 /** Pure, memoized view of one state. Create a new evaluator for every new state. */
 export function createEvaluator(registry: FormRegistry, state: FormState, mode: EvaluationMode = "confirmed"): Evaluator {
   const memo = new Map<string, Applicability>();
+  const complete = new Map<string, boolean>();
   const cached = (key: string, compute: () => Applicability): Applicability => {
     const hit = memo.get(key);
     if (hit) return hit;
@@ -87,9 +99,13 @@ export function createEvaluator(registry: FormRegistry, state: FormState, mode: 
     if (applies === "not_applicable") return { kind: "inapplicable" };
     if (applies === "undetermined") return { kind: "unknown" };
     const a = getAnswer(state, at);
+    // Relative to a person who was replaced: not current until reviewed. A
+    // reactivated branch keeps reading its values, so follow-ups stay visible
+    // for review; none of them counts as confirmed (see fieldState).
+    if (a.recheck === "PRIMARY_PERSON_CHANGED" && !(mode === "preview" && a.candidate)) return { kind: "unknown" };
     if (a.status === "not_applicable") return { kind: "inapplicable" };
     if (mode === "preview" && a.candidate) return { kind: "value", value: a.candidate.value };
-    if (a.confirmed) return { kind: "value", value: a.confirmed.value };
+    if (a.confirmed) return invalidReferences(registry, state, registry.field(fieldId)!, a.confirmed.value, self).length ? { kind: "unknown" } : { kind: "value", value: a.confirmed.value };
     return a.status === "declined" ? { kind: "declined" } : { kind: "unknown" };
   };
 
@@ -97,7 +113,7 @@ export function createEvaluator(registry: FormRegistry, state: FormState, mode: 
   const compare = (op: string, fieldId: string, ctx: string | null, expected: string, test: (v: FieldValue) => boolean): TraceNode => {
     const r = read(fieldId, ctx);
     const result: Truth = r.kind === "value" ? toTruth(test(r.value)) : r.kind === "inapplicable" ? "false" : "unknown";
-    return leaf(op, `${fieldId} ${expected} (is ${show(r)})`, result);
+    return { ...leaf(op, `${fieldId} ${expected} (is ${show(r)})`, result), reads: { fieldId, state: r.kind } };
   };
   const same = (v: FieldValue, x: RuleScalar) => v === x;
   const has = (v: FieldValue, xs: string[]) => Array.isArray(v) && xs.some((x) => v.includes(x));
@@ -116,7 +132,7 @@ export function createEvaluator(registry: FormRegistry, state: FormState, mode: 
         return compare("containsAny", rule.field, ctx, `contains any of ${rule.values.join(", ")}`, (v) => has(v, rule.values));
       case "exists": {
         const r = read(rule.field, ctx);
-        return leaf("exists", `${rule.field} has a value (is ${show(r)})`, r.kind === "value" ? "true" : r.kind === "unknown" ? "unknown" : "false");
+        return { ...leaf("exists", `${rule.field} has a value (is ${show(r)})`, r.kind === "value" ? "true" : r.kind === "unknown" ? "unknown" : "false"), reads: { fieldId: rule.field, state: r.kind } };
       }
       case "and": case "or": {
         const children = rule.rules.map((r) => evaluate(r, ctx));
@@ -129,15 +145,15 @@ export function createEvaluator(registry: FormRegistry, state: FormState, mode: 
       }
       case "recordTag": {
         const rec = recordInGroup(state, ctx, rule.group);
-        return leaf("recordTag", `${rule.group} is ${rule.tag} (is ${rec?.tag ?? "untagged"})`, rec ? toTruth(rec.tag === rule.tag) : "unknown");
+        return { ...leaf("recordTag", `${rule.group} is ${rule.tag} (is ${rec?.tag ?? "untagged"})`, rec ? toTruth(rec.tag === rule.tag) : "unknown"), reads: { groupId: rule.group } };
       }
       case "anyRecord": case "allRecords": {
         const applies = self.group(rule.group);
-        const open = state.collections[rule.group] !== "complete";
         if (applies !== "applicable") {
           // No such collection: nothing matches "any", and "all" is not satisfied by absence.
-          return leaf(rule.op, `${rule.group} is ${applies}`, applies === "not_applicable" ? "false" : "unknown");
+          return { ...leaf(rule.op, `${rule.group} is ${applies}`, applies === "not_applicable" ? "false" : "unknown"), reads: { groupId: rule.group } };
         }
+        const open = !self.collectionComplete(rule.group);
         const children = activeRecords(state, rule.group)
           .filter((r) => self.record(r.recordId) !== "not_applicable")
           .map((r) => {
@@ -147,13 +163,13 @@ export function createEvaluator(registry: FormRegistry, state: FormState, mode: 
         const results = children.map((c) => c.result);
         // An open collection may still gain a deciding record.
         const result = rule.op === "anyRecord" ? any([...results, ...(open ? (["unknown"] as const) : [])]) : all([...results, ...(open ? (["unknown"] as const) : [])]);
-        return { op: rule.op, detail: `${rule.op === "anyRecord" ? "any" : "every"} ${rule.group} record (${children.length}${open ? ", list still open" : ""})`, result, children };
+        return { op: rule.op, detail: `${rule.op === "anyRecord" ? "any" : "every"} ${rule.group} record (${children.length}${open ? ", list still open" : ""})`, result, children, reads: { groupId: rule.group } };
       }
       case "countAtLeast": {
         const applies = self.group(rule.group);
         const n = applies === "not_applicable" ? 0 : activeRecords(state, rule.group).length;
-        const open = applies !== "not_applicable" && state.collections[rule.group] !== "complete";
-        return leaf("countAtLeast", `${rule.group} has at least ${rule.count} (has ${n}${open ? ", list still open" : ""})`, n >= rule.count ? "true" : open ? "unknown" : "false");
+        const open = applies !== "not_applicable" && !self.collectionComplete(rule.group);
+        return { ...leaf("countAtLeast", `${rule.group} has at least ${rule.count} (has ${n}${open ? ", list still open" : ""})`, n >= rule.count ? "true" : open ? "unknown" : "false"), reads: { groupId: rule.group } };
       }
     }
   };
@@ -177,6 +193,13 @@ export function createEvaluator(registry: FormRegistry, state: FormState, mode: 
         const r = state.records[id];
         return !r || r.removed ? "not_applicable" : self.newRecord(r.groupId, r.parentId);
       }),
+    collectionComplete: (id) => {
+      const hit = complete.get(id);
+      if (hit !== undefined) return hit;
+      const value = state.collections[id] === "complete" && collectionIssues(registry, state, id, self).length === 0;
+      complete.set(id, value);
+      return value;
+    },
     field: (a) =>
       cached(`f:${a.recordId ?? ""}/${a.fieldId}`, () => {
         const f = registry.field(a.fieldId);

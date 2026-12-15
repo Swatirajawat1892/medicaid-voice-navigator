@@ -51,10 +51,12 @@ export function buildDependencyGraph(form: FormDefinition): DependencyGraph {
       ...(g.parent ? [`group:${g.parent}`] : []),
       ...refs(g.applicability),
       ...(g.recordApplicability ? refs(g.recordApplicability) : []),
+      // Completeness of the list depends on the options chosen here.
+      ...(g.coversSelection ? [`field:${g.coversSelection.field}`] : []),
     ]);
   }
   for (const f of form.fields) {
-    deps.set(`field:${f.id}`, [`section:${f.section}`, ...(f.scope.kind === "group" ? [`group:${f.scope.groupId}`] : []), ...refs(f.applicability)]);
+    deps.set(`field:${f.id}`, [`section:${f.section}`, ...(f.scope.kind === "group" ? [`group:${f.scope.groupId}`] : []), ...refs(f.applicability), ...(f.validation.refWhere ? refs(f.validation.refWhere) : [])]);
   }
   for (const [k, v] of deps) deps.set(k, [...new Set(v)]);
 

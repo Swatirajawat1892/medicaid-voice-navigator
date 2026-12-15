@@ -1,8 +1,10 @@
+import { collectionIssues } from "./collections";
 import type { FormRegistry } from "./field-registry";
 import { activeRecords, createEvaluator } from "./rule-evaluator";
+import { settle } from "./settle";
 import type { CollectionStatus, FormRecord, FormState } from "./types";
 
-export type RecordCode = "UNKNOWN_GROUP" | "UNKNOWN_RECORD" | "PARENT_REQUIRED" | "PARENT_NOT_ALLOWED" | "WRONG_PARENT" | "INVALID_TAG" | "TAG_IN_USE" | "NOT_APPLICABLE" | "TOO_FEW_RECORDS";
+export type RecordCode = "UNKNOWN_GROUP" | "UNKNOWN_RECORD" | "PARENT_REQUIRED" | "PARENT_NOT_ALLOWED" | "WRONG_PARENT" | "INVALID_TAG" | "TAG_IN_USE" | "NOT_APPLICABLE" | "TOO_FEW_RECORDS" | "MISSING_REQUIRED_TAG" | "DUPLICATE_TAG" | "UNCOVERED_OPTIONS";
 export type RecordResult = { ok: true; state: FormState; recordId: string } | { ok: false; code: RecordCode };
 
 export function createFormState(registry: FormRegistry): FormState {
@@ -31,23 +33,29 @@ export function addRecord(registry: FormRegistry, state: FormState, input: { gro
 
   const recordId = `${g.idPrefix}_${String(state.nextSeq).padStart(4, "0")}`;
   const record: FormRecord = { recordId, groupId: g.id, parentId, tag, seq: state.nextSeq, removed: false };
-  return {
-    ok: true,
-    recordId,
-    state: { ...state, revision: state.revision + 1, nextSeq: state.nextSeq + 1, records: { ...state.records, [recordId]: record }, collections: { ...state.collections, [g.id]: "open" } },
-  };
+  const next: FormState = { ...state, revision: state.revision + 1, nextSeq: state.nextSeq + 1, records: { ...state.records, [recordId]: record }, collections: { ...state.collections, [g.id]: "open" } };
+  return { ok: true, recordId, state: settle(registry, state, next) };
 }
 
-/** Soft delete: the record and its answers (and its children) become inactive but are kept. */
-export function removeRecord(state: FormState, recordId: string): RecordResult {
+/**
+ * Soft delete: the record and its answers (and its children) become inactive
+ * but are kept. Lists that are no longer complete reopen, and answers that
+ * point at the record are flagged for review (see removalImpact for a preview).
+ */
+export function removeRecord(registry: FormRegistry, state: FormState, recordId: string): RecordResult {
   const r = state.records[recordId];
   if (!r || r.removed) return { ok: false, code: "UNKNOWN_RECORD" };
-  return { ok: true, recordId, state: { ...state, revision: state.revision + 1, records: { ...state.records, [recordId]: { ...r, removed: true } } } };
+  const next: FormState = { ...state, revision: state.revision + 1, records: { ...state.records, [recordId]: { ...r, removed: true } } };
+  return { ok: true, recordId, state: settle(registry, state, next) };
 }
 
 export function setCollection(registry: FormRegistry, state: FormState, groupId: string, status: CollectionStatus): { ok: true; state: FormState } | { ok: false; code: RecordCode } {
   const g = registry.group(groupId);
   if (!g) return { ok: false, code: "UNKNOWN_GROUP" };
-  if (status === "complete" && activeRecords(state, groupId).length < g.minRecords) return { ok: false, code: "TOO_FEW_RECORDS" };
-  return { ok: true, state: { ...state, revision: state.revision + 1, collections: { ...state.collections, [groupId]: status } } };
+  const evaluator = createEvaluator(registry, state);
+  if (evaluator.group(groupId) === "not_applicable") return { ok: false, code: "NOT_APPLICABLE" };
+  const issue = status === "complete" ? collectionIssues(registry, state, groupId, evaluator)[0] : undefined;
+  if (issue) return { ok: false, code: issue.code };
+  const next: FormState = { ...state, revision: state.revision + 1, collections: { ...state.collections, [groupId]: status } };
+  return { ok: true, state: settle(registry, state, next) };
 }

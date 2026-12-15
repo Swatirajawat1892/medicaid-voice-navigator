@@ -44,8 +44,20 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Deterministic tests, synthetic three-person household, `/form-engine` developer playground.
 - [ ] Owner/reviewer decisions on the 14 ambiguities listed in FORM_ANALYSIS.md.
 
-## TASK-003B — Persistence and integration (P0) — not started, scope to be confirmed
-- [ ] From the former TASK-003: PostgreSQL state, transactional executor using the form engine, scoped live UI, resume from canonical DB after reconnect. Tests E03–E12.
+## TASK-003B — Form UI and engine hardening (P0) — implemented 2026-12-15, awaiting review
+- [x] Independent review findings 1–8 fixed or documented, each with regression tests (`tests/form-engine/hardening.test.ts`).
+- [x] Patient-facing `/application`: guided questions, sections, household members, repeatable records, corrections, review, progress.
+- [x] Shared renderer registry for all 104 implemented fields; manual, employer and unsupported fields are placeholders.
+- [x] Command/store boundary with an in-memory store; no persistence, no API use.
+- [x] UI integration tests (jsdom) and a scripted Chrome walkthrough at desktop and iPad sizes.
+- [ ] Owner/reviewer decisions on the 14 form ambiguities (carried over from TASK-003A).
+- [ ] Try `/application` on a real iPad and with a screen reader (not done).
+
+## TASK-003C — PostgreSQL persistence (P0) — not started
+- [ ] PostgreSQL state, transactional executor using the form engine, server-owned `ApplicationStore`, resume from canonical DB after reconnect. Tests E03–E12.
+
+## TASK-003D — Voice and Mastra integration (P0) — not started
+- [ ] Voice harness and Mastra tools use the form engine; replace the temporary `field-catalog.ts`.
 
 ## TASK-004 — Context and EMR (P0)
 - [ ] Dynamic ContextBuilder, typed synthetic EmrPrefillAdapter, source provenance, approved explanations, scoped tool registry. Show context inspector, rejected stale call, timeout fallback. Test E01/E02/E15. No live EMR.

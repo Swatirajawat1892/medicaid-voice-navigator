@@ -245,7 +245,7 @@ describe("records", () => {
     const s = scenario(reg).set("a.seen", true);
     const [a, b] = [s.add("visit"), s.add("visit")];
     s.set("visit.urgent", true, a).set("visit.urgent", false, b);
-    const r = removeRecord(s.state, a);
+    const r = removeRecord(reg, s.state, a);
     if (!r.ok) throw new Error(r.code);
     expect(activeRecords(r.state, "visit").map((x) => x.recordId)).toEqual([b]);
     expect(getAnswer(r.state, at("visit.urgent", b)).confirmed?.value).toBe(false);

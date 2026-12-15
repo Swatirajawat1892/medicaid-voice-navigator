@@ -1,53 +1,22 @@
+import { fieldState, pendingProblem, type ReviewFlag, reviewFlags } from "./answer-review";
+import { collectionIssues } from "./collections";
 import type { FormRegistry } from "./field-registry";
-import { activeRecords, createEvaluator, type Evaluator } from "./rule-evaluator";
-import { type FieldAddress, type FormState, getAnswer, type GroupDef } from "./types";
+import type { ValidationCode } from "./field-validator";
+import { activeRecords, createEvaluator } from "./rule-evaluator";
+import { type FieldAddress, type FormState, getAnswer } from "./types";
+import { questionText } from "./wording";
 
 export type PlanItem =
-  /** Ask the question (again, if the last answer was ambiguous). */
-  | { kind: "answer"; section: string; address: FieldAddress; text: string; needsClarification: boolean }
+  /** Ask the question (again, if the last answer was ambiguous or its pending value became invalid). */
+  | { kind: "answer"; section: string; address: FieldAddress; text: string; needsClarification: boolean; problem?: ValidationCode }
   /** A value is pending: read it back and ask for confirmation. */
   | { kind: "confirm"; section: string; address: FieldAddress; text: string; candidateId: string }
-  /** The form needs a record that does not exist yet. */
-  | { kind: "add_record"; section: string; groupId: string; text: string; missingOptions: string[] }
+  /** A kept answer may be out of date: ask whether it is still right. */
+  | { kind: "review"; section: string; address: FieldAddress; text: string; flags: ReviewFlag[] }
+  /** The form needs a record that does not exist yet. `tag`: it must be this one. */
+  | { kind: "add_record"; section: string; groupId: string; text: string; tag: string | null; missingOptions: string[] }
   /** All known records are done: ask whether there are more. */
   | { kind: "more_records"; section: string; groupId: string; text: string };
-
-/** First name if known, confirmed before pending. Falls back to a neutral phrase. */
-export function recordLabel(registry: FormRegistry, state: FormState, recordId: string): string {
-  const r = state.records[recordId];
-  if (!r) return recordId;
-  const nameField = registry.groupFields(r.groupId).find((f) => f.dataType === "person_name");
-  const a = nameField && getAnswer(state, { fieldId: nameField.id, recordId });
-  const name = a?.confirmed?.value ?? a?.candidate?.value;
-  if (typeof name === "string") return name;
-  return r.parentId && !nameField ? recordLabel(registry, state, r.parentId) : "this person";
-}
-
-export function questionText(registry: FormRegistry, state: FormState, at: FieldAddress): string {
-  const q = registry.field(at.fieldId)!.question;
-  if (at.recordId === null) return q.default;
-  // "self" wording for the record tagged as the person the form calls SELF, and anything that belongs to them.
-  let root = state.records[at.recordId];
-  while (root?.parentId) root = state.records[root.parentId];
-  const unique = root && registry.group(root.groupId)?.uniqueTags;
-  if (q.self && root?.tag && unique?.includes(root.tag)) return q.self;
-  return q.default.replaceAll("{name}", recordLabel(registry, state, at.recordId));
-}
-
-/** Options chosen in the form that still have no record. */
-export function uncoveredOptions(registry: FormRegistry, state: FormState, g: GroupDef, evaluator: Evaluator): string[] {
-  const c = g.coversSelection;
-  if (!c || evaluator.group(g.id) !== "applicable") return [];
-  const selected = getAnswer(state, { fieldId: c.field, recordId: null }).confirmed?.value;
-  if (!Array.isArray(selected)) return [];
-  const have = new Set(
-    activeRecords(state, g.id).map((r) => {
-      const a = getAnswer(state, { fieldId: c.recordField, recordId: r.recordId });
-      return a.confirmed?.value ?? a.candidate?.value;
-    }),
-  );
-  return selected.filter((o) => !c.ignore.includes(o) && !have.has(o));
-}
 
 /**
  * Every open item in form order; the first is the current question. Order
@@ -60,12 +29,20 @@ export function planQuestions(registry: FormRegistry, state: FormState): PlanIte
   const items: PlanItem[] = [];
 
   const visit = (section: string, at: FieldAddress) => {
-    const f = registry.field(at.fieldId)!;
-    if (f.implementation !== "implemented" || evaluator.field(at) !== "applicable") return;
+    const text = () => questionText(registry, state, at, evaluator);
     const a = getAnswer(state, at);
-    const text = questionText(registry, state, at);
-    if (a.candidate) items.push({ kind: "confirm", section, address: at, text, candidateId: a.candidate.candidateId });
-    else if (a.status === "unanswered" || a.status === "needs_clarification") items.push({ kind: "answer", section, address: at, text, needsClarification: a.status === "needs_clarification" });
+    switch (fieldState(registry, state, at, evaluator)) {
+      case "pending":
+        items.push({ kind: "confirm", section, address: at, text: text(), candidateId: a.candidate!.candidateId });
+        return;
+      case "needs_review":
+        items.push({ kind: "review", section, address: at, text: text(), flags: reviewFlags(registry, state, at, evaluator) });
+        return;
+      case "unanswered": case "needs_clarification": {
+        const problem = pendingProblem(registry, state, at, evaluator);
+        items.push({ kind: "answer", section, address: at, text: text(), needsClarification: a.status === "needs_clarification" || problem !== null, ...(problem ? { problem } : {}) });
+      }
+    }
   };
 
   for (const section of registry.sections.all) {
@@ -81,14 +58,23 @@ export function planQuestions(registry: FormRegistry, state: FormState): PlanIte
       if (doneGroups.has(g.id)) continue;
       doneGroups.add(g.id);
       if (g.implementation !== "implemented" || evaluator.group(g.id) !== "applicable") continue;
-      const records = activeRecords(state, g.id).filter((r) => evaluator.record(r.recordId) === "applicable");
-      for (const r of records) for (const gf of registry.groupFields(g.id)) visit(section.id, { fieldId: gf.id, recordId: r.recordId });
-      const missing = uncoveredOptions(registry, state, g, evaluator);
-      if (records.length < g.minRecords || missing.length > 0) {
-        if (state.collections[g.id] !== "deferred") items.push({ kind: "add_record", section: section.id, groupId: g.id, text: `Add ${g.itemLabel}.`, missingOptions: missing });
-      } else if ((state.collections[g.id] ?? "open") === "open") {
-        items.push({ kind: "more_records", section: section.id, groupId: g.id, text: g.morePrompt });
+      const issues = collectionIssues(registry, state, g.id, evaluator);
+      const later = state.collections[g.id] === "deferred";
+      const add = (tag: string | null, missingOptions: string[]) => {
+        const p = registry.form.parties?.people;
+        const what = tag && p?.group === g.id && p.primaryTag === tag ? p.primaryLabel : g.itemLabel;
+        items.push({ kind: "add_record", section: section.id, groupId: g.id, text: `Add ${what}.`, tag, missingOptions });
+      };
+      // A missing required record comes first: other answers are relative to it.
+      const missingTag = issues.find((i) => i.code === "MISSING_REQUIRED_TAG");
+      if (missingTag && !later) add(missingTag.tag, []);
+      for (const r of activeRecords(state, g.id)) {
+        if (evaluator.record(r.recordId) === "applicable") for (const gf of registry.groupFields(g.id)) visit(section.id, { fieldId: gf.id, recordId: r.recordId });
       }
+      if (later || missingTag) continue;
+      const uncovered = issues.find((i) => i.code === "UNCOVERED_OPTIONS");
+      if (issues.length) add(null, uncovered?.options ?? []);
+      else if (!evaluator.collectionComplete(g.id)) items.push({ kind: "more_records", section: section.id, groupId: g.id, text: g.morePrompt });
     }
   }
   return items;

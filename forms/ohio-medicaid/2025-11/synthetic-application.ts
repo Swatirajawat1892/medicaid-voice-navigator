@@ -25,7 +25,7 @@ export function scenario(registry: FormRegistry, start: FormState = createFormSt
     },
     confirm(fieldId: string, recordId: string | null = null) {
       const at = { fieldId, recordId };
-      const r = confirmAnswer(registry, state, at, getAnswer(state, at).candidate?.candidateId ?? "");
+      const r = confirmAnswer(registry, state, at, getAnswer(state, at).candidate?.candidateId ?? "", { asOf: SYNTHETIC_AS_OF });
       if (!r.ok) throw new Error(`confirm ${recordId ?? ""}/${fieldId}: ${r.code}`);
       state = r.state;
       return self;

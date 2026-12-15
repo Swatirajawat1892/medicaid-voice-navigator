@@ -645,3 +645,44 @@ Implemented and pushed for independent review. TASK-003 not started.
 - No PDF mapping or writing.
 
 **Review status:** awaiting owner and independent review, including the 14 ambiguities. The owner microphone tests for TASK-002.2 and TASK-002.3 are still not recorded as done.
+
+## 2026-12-15 — TASK-003B Form engine hardening and schema-driven application UI — implemented, awaiting review
+
+**Commit:** on `main`, after `40be078`. SHA reported in the review handoff. TASK-003C not started.
+
+**Independent review findings**
+| # | Finding | Result |
+|---|---|---|
+| 1 | Household invariants | Finishing the list needs exactly one Person 1 (`requiredTags`). Removing Person 1 reopens the household and asks for a new one first. |
+| 2 | Referential integrity | Confirmed and pending references to removed people are flagged, kept, and not shown or counted as current. Jobs, income and expenses go with their person. Answers relative to Person 1 are flagged when Person 1 is replaced. `removalImpact` previews all of it. |
+| 3 | Confirmation-time validation | Value, references, options, dates, collection mode and applicability are checked again. A refusal changes nothing. |
+| 4 | Collection completeness | One definition used for closing, rules, planner and progress. Pending types no longer cover a chosen option. |
+| 5 | Respondent-aware wording | "You" only when confirmed. Names otherwise; people with the same first name are told apart. |
+| 6 | Branch reactivation | Values kept, flagged for checking, not counted until kept (`reaffirmAnswer`) or changed. |
+| 7 | Trace privacy | Full traces limited to the playground (tested); metadata-only projection designed and tested, not used yet. |
+| 8 | Source ambiguities | All kept open, stored on the fields and shown to the user. See FORM_ANALYSIS.md. |
+
+**Application UI (`/application`)**: guided mode, all sections, household selector, repeatable records, corrections, skip, leave blank, conditional appendices, review and progress. Sensitive, signature, employer and unsupported items are placeholders without inputs. In memory only: reloading clears it. `/form-engine` and the voice page stay separate.
+
+**Files**
+- **Added:** `src/core/form-engine/{answer-review,collections,open-issues,removal-impact,settle,trace-projection,wording}.ts`; `src/core/application/{commands,store,view}.ts`; `src/components/application/*`; `src/components/form-engine/field-renderers.tsx`; `src/app/application/*`; `tests/application/*`; `tests/form-engine/hardening.test.ts`; `scripts/smoke/application-walkthrough.mjs`.
+- **Modified:** other form-engine modules, the Ohio definition (wording, parties, open issues; no field added or removed), playground input, two calls in existing tests, test and TypeScript config, `package.json`, docs. **No voice, harness, Mastra, voice page or existing catalog file changed.**
+
+**Commands and results**
+| Command | Result |
+|---|---|
+| `npm test` | 22 files, **482/482 passed** (421 existing + 61 new) |
+| `npm run typecheck` / `npm run lint` / `npm run build:web` | exit 0 / 0 / 0 |
+| `node scripts/smoke/application-walkthrough.mjs` (dev server, and production build on port 3055) | passed at 1440x900, 820x1180 and 1180x820. Also checks: no sideways scrolling, controls at least 44 px high, no API calls, nothing in browser storage, no console errors |
+| Production build routes | `/application` 200, `/` 200, `/form-engine` 404 |
+| Voice regression: `voice-smoke.mjs --scenario=main` | SMOKE PASSED (real WebRTC, synthetic speech, 1 run) |
+
+**Limitations**
+- iPad sizes were tested in desktop Chrome, not on an iPad or in Safari. No screen reader test and no test with people.
+- Names typed as text (spouse, dependents, tax filer) are not linked to household members, so removing a person does not flag them.
+- Appendices A, B and E are still not collected; for Appendix E only the people can be chosen.
+- A date that became invalid since it was entered is refused on confirmation, but the planner does not flag it earlier because it has no date.
+- English only. Light theme only.
+- `npm audit` reports 6 findings, all through `mastra`, none from the new packages.
+
+**Review status:** awaiting owner and independent review. The owner microphone tests for TASK-002.2 and TASK-002.3 are still not recorded as done.

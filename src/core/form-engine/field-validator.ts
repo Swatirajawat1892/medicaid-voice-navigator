@@ -1,7 +1,7 @@
 import { activeRecords } from "./rule-evaluator";
 import type { FieldDef, FieldValue, FormState, MoneyValue } from "./types";
 
-export type ValidationCode = "TOO_LONG" | "OUT_OF_RANGE" | "DATE_IN_FUTURE" | "DATE_IN_PAST" | "AS_OF_REQUIRED" | "EXCLUSIVE_OPTION" | "UNKNOWN_RECORD";
+export type ValidationCode = "TOO_LONG" | "OUT_OF_RANGE" | "DATE_IN_FUTURE" | "DATE_IN_PAST" | "AS_OF_REQUIRED" | "EXCLUSIVE_OPTION" | "UNKNOWN_OPTION" | "UNKNOWN_RECORD" | "REFERENCE_OUT_OF_SCOPE";
 
 /** Compares at the coarser precision, so "2025" is not "before" 2025-06-01. */
 const compareDates = (a: string, b: string) => {
@@ -25,6 +25,8 @@ export function validateValue(field: FieldDef, value: FieldValue, ctx: { state: 
     if (v.notFuture && c > 0) return "DATE_IN_FUTURE";
     if (v.notPast && c < 0) return "DATE_IN_PAST";
   }
+  // A stored value can outlive its option list.
+  if (field.options && (Array.isArray(value) ? (value as string[]) : [value]).some((x) => !field.options!.some((o) => o.value === x))) return "UNKNOWN_OPTION";
   if (field.dataType === "multi_select") {
     const picked = value as string[];
     if (picked.length > 1 && field.options!.some((o) => o.exclusive && picked.includes(o.value))) return "EXCLUSIVE_OPTION";
