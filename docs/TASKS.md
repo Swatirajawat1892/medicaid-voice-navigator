@@ -46,6 +46,7 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 
 ## TASK-003B — Form UI and engine hardening (P0) — implemented 2026-12-15, awaiting review
 - [x] Independent review findings 1–8 fixed or documented, each with regression tests (`tests/form-engine/hardening.test.ts`).
+- [x] The seven independently reproduced TASK-003A failures are permanent tests, shown failing on `40be078` and passing now (`tests/form-engine/task-003a-regressions.test.ts`).
 - [x] Patient-facing `/application`: guided questions, sections, household members, repeatable records, corrections, review, progress.
 - [x] Shared renderer registry for all 104 implemented fields; manual, employer and unsupported fields are placeholders.
 - [x] Command/store boundary with an in-memory store; no persistence, no API use.

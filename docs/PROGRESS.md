@@ -686,3 +686,30 @@ Implemented and pushed for independent review. TASK-003 not started.
 - `npm audit` reports 6 findings, all through `mastra`, none from the new packages.
 
 **Review status:** awaiting owner and independent review. The owner microphone tests for TASK-002.2 and TASK-002.3 are still not recorded as done.
+
+## 2026-12-15 — TASK-003A independent test failures: baseline reproduction and fix verification
+
+Independent testing of `40be078` reproduced seven failures. They are now permanent tests in `tests/form-engine/task-003a-regressions.test.ts`, separate from the broader TASK-003B tests. **No engine change was needed for this follow-up:** the fixes are the ones in TASK-003B (`8603c0f`).
+
+The same file was run against both versions. It uses only functions that existed in `40be078`, so a baseline failure is the defect, not a missing function. Each test also has control checks that must hold on both versions. On the baseline all 17 required-behavior checks failed and no control check failed.
+
+| # | Scenario | TASK-003A `40be078` | Now | Observed on the baseline |
+|---|---|---|---|---|
+| 1 | Completing a household without an active Person 1 | **FAIL** | PASS | Completion was accepted |
+| 2 | Removing Person 1 from a completed household | **FAIL** | PASS | List stayed complete; no replacement was asked for |
+| 3 | Removing a person named in a confirmed coverage answer | **FAIL** | PASS | "Lucia" still shown and counted as confirmed; no review asked |
+| 4 | Confirming a pending coverage reference after the person was removed | **FAIL** | PASS | Confirmation was accepted |
+| 5 | Pending other-income type and list coverage | **FAIL** | PASS | Pending type counted as covered; list could be completed |
+| 6 | Wording for an authorized representative | **FAIL** | PASS | "Are you pregnant?" instead of "Is Maria pregnant?" |
+| 7 | Dependent answer after its branch applies again | **FAIL** | PASS | Old "No" shown as confirmed; no review asked |
+| | **Total** | **7 failed** | **7 passed** | |
+
+**To reproduce the baseline run** (Node 24, from the repository root):
+```
+git worktree add --detach ../baseline-003a 40be078
+ln -s "$PWD/node_modules" ../baseline-003a/node_modules
+sed 's/removeRecord(reg, state, recordId)/removeRecord(state, recordId)/' tests/form-engine/task-003a-regressions.test.ts > ../baseline-003a/tests/form-engine/task-003a-regressions.test.ts
+cd ../baseline-003a && npm test -- tests/form-engine/task-003a-regressions.test.ts
+```
+The `sed` line is the only difference between the two runs: `removeRecord` did not take the registry in TASK-003A.
+
