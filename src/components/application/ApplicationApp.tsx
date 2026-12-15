@@ -10,6 +10,7 @@ import { ReviewScreen } from "./ReviewScreen";
 import { SectionNav } from "./SectionNav";
 import { SectionScreen } from "./SectionScreen";
 import { createServerStore } from "./server-store";
+import { VoicePanel } from "./VoicePanel";
 import { useApplication } from "./use-application";
 
 /**
@@ -29,13 +30,13 @@ export function ApplicationApp({ initialId }: { initialId: string | null }) {
     setId(next);
   };
   const store = useMemo(() => (id ? createServerStore(id) : null), [id]);
-  return store ? <ApplicationShell key={id} store={store} onLeave={() => go(null)} /> : <ApplicationHome onOpen={go} />;
+  return store ? <ApplicationShell key={id} store={store} voiceFor={id!} onLeave={() => go(null)} /> : <ApplicationHome onOpen={go} />;
 }
 
 type Screen = { name: "guided" } | { name: "section"; id: string; focusKey: string | null } | { name: "review" };
 
 /** The application UI. Knows only the store interface and the projected view. */
-export function ApplicationShell({ store, onLeave }: { store: ApplicationStore; onLeave?: () => void }) {
+export function ApplicationShell({ store, voiceFor, onLeave }: { store: ApplicationStore; /** Saved application that may be filled in by voice. */ voiceFor?: string; onLeave?: () => void }) {
   const { app, failed, reload } = useApplication(store);
   const [screen, setScreen] = useState<Screen>({ name: "guided" });
   const [person, setPerson] = useState<string | null>(null);
@@ -75,6 +76,7 @@ export function ApplicationShell({ store, onLeave }: { store: ApplicationStore; 
       </header>
       {app.notice === "recovered" && <p className="notice" role="alert"><strong>Your earlier change was saved after all.</strong> You now see the latest saved answers. The action you just took was not carried out, so please check whether it is still needed.</p>}
       {app.notice === "conflict" && <p className="notice" role="alert"><strong>This application was changed somewhere else, such as another tab.</strong> You now see the latest saved answers. Your last action was not saved, so please check whether it is still needed.</p>}
+      {voiceFor && <VoicePanel app={app} applicationId={voiceFor} onEdit={edit} />}
       <div className="meter">
         <progress max={progress.required || 1} value={progress.confirmed} aria-label="Known required questions confirmed" />
         <p>

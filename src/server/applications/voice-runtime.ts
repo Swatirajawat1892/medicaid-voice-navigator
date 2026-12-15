@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { loadDatabaseTarget } from "../../config/database";
 import type { ApplicationRepository } from "../../core/application/repository";
 import { ApplicationConversation } from "../../core/voice/conversation";
@@ -7,7 +8,8 @@ import { createPool, type Pool } from "../db/pool";
 import { findRegistry } from "./forms";
 import { createPostgresRepository } from "./postgres-repository";
 import { createVoiceAccess, type VoiceAccess } from "./voice-access";
-import { commandIdFor, createVoicePort } from "./voice-port";
+import { createSessionService } from "./sessions";
+import { commandIdFor, createTypedPort, createVoicePort } from "./voice-port";
 
 /** Saved applications for the voice backend (Mastra process). Same repository and rules as the web API, with its own connections. */
 export function createApplicationAccess(services: () => { repository: ApplicationRepository; voice: VoiceAccess }): ApplicationAccess {
@@ -34,8 +36,21 @@ export function createApplicationAccess(services: () => { repository: Applicatio
 }
 
 let pool: Pool | null = null;
+const connection = () => (pool ??= createPool(loadDatabaseTarget(), { max: 5, application_name: "medicaid-voice-navigator-voice" }));
+
+/**
+ * SYNTHETIC. A saved application of its own for the Mastra Studio text agent,
+ * created on first use. It belongs to a session nobody else has.
+ */
+export async function openSandboxConversation(): Promise<{ conversation: ApplicationConversation; applicationId: string }> {
+  const repository = createPostgresRepository(connection());
+  const { actor } = await createSessionService(connection()).issue();
+  const { applicationId, view } = await repository.create(actor, { requestId: randomUUID(), start: "empty" });
+  const conversation = await ApplicationConversation.open({ registry: findRegistry(view.formId, view.schemaVersion)!, port: createTypedPort(repository, actor, applicationId), phrases: spokenChoices, record: () => undefined, commandId: (action) => commandIdFor(applicationId, action) });
+  return { conversation, applicationId };
+}
+
 /** Connects on first use: the voice server starts, and the first-name test works, without a database. */
 export const applicationAccess: ApplicationAccess = createApplicationAccess(() => {
-  pool ??= createPool(loadDatabaseTarget(), { max: 5, application_name: "medicaid-voice-navigator-voice" });
-  return { repository: createPostgresRepository(pool), voice: createVoiceAccess(pool) };
+  return { repository: createPostgresRepository(connection()), voice: createVoiceAccess(connection()) };
 });

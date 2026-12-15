@@ -1,4 +1,4 @@
-import type { ApiError, ApplicationResponse, ExecuteResponse, ListResponse, ReconcileResponse, RemovalPreviewResponse } from "@/core/application/api-types";
+import type { ApiError, ApplicationResponse, ExecuteResponse, ListResponse, ReconcileResponse, RemovalPreviewResponse, VoiceGrantResponse } from "@/core/application/api-types";
 import type { ApplicationSummary } from "@/core/application/repository";
 import { type ApplicationStore, type StoreCode, StoreError } from "@/core/application/store";
 
@@ -89,4 +89,6 @@ export async function createApplication(start: "empty" | "example", requestId: s
   };
   return typeof navigator !== "undefined" && navigator.locks ? navigator.locks.request("application-session", work) : work();
 }
+/** A single-use permission for one voice session. Use it at once; never store it. */
+export const requestVoiceGrant = async (applicationId: string): Promise<string> => (await once<VoiceGrantResponse>(`/${encodeURIComponent(applicationId)}/voice-grant`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).grant;
 export const archiveApplication = (applicationId: string): Promise<unknown> => request(`/${encodeURIComponent(applicationId)}/archive`, {});

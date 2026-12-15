@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { Actor } from "../../core/application/repository";
+import type { BrowserActor } from "../../core/application/repository";
 import type { Pool } from "../db/pool";
 import { guarded } from "./postgres-repository";
 
@@ -14,9 +14,9 @@ const hash = (token: string) => createHash("sha256").update(token).digest();
 
 export interface SessionService {
   /** The actor for a cookie value this server issued, or null. */
-  verify(token: string | undefined): Promise<Actor | null>;
+  verify(token: string | undefined): Promise<BrowserActor | null>;
   /** A new session. `token` goes into the cookie and is never stored or logged. */
-  issue(): Promise<{ actor: Actor; token: string }>;
+  issue(): Promise<{ actor: BrowserActor; token: string }>;
 }
 
 export function createSessionService(pool: Pool): SessionService {

@@ -108,6 +108,18 @@ export interface SessionSnapshot {
     clientAudio: (ClientAudioReport & { atMs: number }) | null;
   };
   inputTurns: InputTurnView[];
+  /** Saved application: what the conversation is about. No answers. */
+  conversation?: {
+    revision: number;
+    kind: "answer" | "confirm" | "review" | "add" | "more" | "done";
+    key: string | null;
+    listId: string | null;
+    prompt: string | null;
+    personId: string | null;
+    readBack: "needed" | "delivered" | null;
+    saving: "ok" | "unclear";
+    started: boolean;
+  } | null;
   application: { version: number; updatedAt: string; fields: FieldView[] } | null;
   executionEvents: ExecutionEventView[];
   timeline: TimelineView[];

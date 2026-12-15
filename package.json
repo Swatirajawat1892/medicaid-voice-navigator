@@ -26,7 +26,8 @@
     "db:reset": "node --env-file-if-exists=.env --import tsx scripts/db/reset.ts",
     "db:test:up": "docker compose --profile test up --detach --wait db-test",
     "db:test:down": "docker compose --profile test down db-test",
-    "test:walkthrough": "node --env-file-if-exists=.env --import tsx scripts/smoke/application-walkthrough.mjs && node --env-file-if-exists=.env --import tsx scripts/smoke/persistence-walkthrough.mjs"
+    "test:walkthrough": "node --env-file-if-exists=.env --import tsx scripts/smoke/application-walkthrough.mjs && node --env-file-if-exists=.env --import tsx scripts/smoke/persistence-walkthrough.mjs",
+    "eval:voice-application": "node --env-file-if-exists=.env --import tsx scripts/smoke/application-voice-eval.mjs"
   },
   "dependencies": {
     "@mastra/core": "1.89.0",

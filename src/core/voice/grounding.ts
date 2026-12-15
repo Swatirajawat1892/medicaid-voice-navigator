@@ -259,13 +259,37 @@ function saidTogether(said: string, value: string): boolean {
   return v.length > 0 && w.some((_, k) => v.every((x, n) => w[k + n] === x));
 }
 
+/** "I work at Green Garden." answers with "Green Garden": the words around the answer are not part of it. */
+const LEAD_INS = [
+  /^(?:well|so|um|uh|yes|yeah|okay|ok|sure|oh)[,.]?\s+/i,
+  /^(?:i|we|he|she|they)(?:['’]m| am| is| are|['’]s|['’]re)?\s+(?:currently\s+)?(?:work|works|working|employed)(?:\s+(?:at|for|in|by|with|as))?\s+/i,
+  /^(?:i|we|he|she|they)\s+(?:do|does)\s+(?=\S)/i,
+  /^(?:(?:my|his|her|their|our|the)\s+(?:\w+\s+){0,2}(?:name\s+)?(?:is|are)|(?:it|that|this)(?:['’]s|\s+is)|(?:he|she)(?:['’]s|\s+is)|(?:it|that)(?:['’]s| is)\s+called|it(?:['’]s)?\s+called|called|named)\s+/i,
+  /^my\s+(?=(?:husband|wife|spouse|partner|son|daughter|mother|father|mom|dad|brother|sister|step\w+|grand\w+|niece|nephew|child|uncle|aunt|cousin)\b)/i,
+];
+export function answerOnly(value: string): string {
+  let s = value.trim();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const re of LEAD_INS) {
+      const n = s.replace(re, "");
+      if (n !== s && n.trim()) {
+        s = n.trim();
+        changed = true;
+      }
+    }
+  }
+  return s.replace(/[\s.,;!?]+$/, "");
+}
+
 function groundText(i: GroundingInput): Grounding {
-  if (typeof i.value !== "string" || !i.value.trim()) return no("INVALID_VALUE", "Ask the question again.");
+  const value = typeof i.value === "string" ? answerOnly(i.value) : "";
+  if (!value) return no("INVALID_VALUE", "Ask the question again.");
   const turns = i.turns.slice(-2);
-  const t = [...turns].reverse().find((x) => saidTogether(x.transcript!, i.value as string));
+  const t = [...turns].reverse().find((x) => saidTogether(x.transcript!, value));
   if (!t) return no("NOT_WHAT_WAS_SAID", "Say what you heard is not clear and ask the user to repeat it.");
-  if (!confident([t], i.value)) return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that clearly and ask the user to repeat or spell it.");
-  return yes(i.value.trim());
+  if (!confident([t], value)) return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that clearly and ask the user to repeat or spell it.");
+  return yes(value);
 }
 
 function groundPhone(i: GroundingInput): Grounding {

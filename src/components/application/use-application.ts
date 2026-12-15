@@ -21,6 +21,8 @@ export interface Application {
   notice: "conflict" | "recovered" | null;
   /** Runs one command against the revision on screen. Calls are queued, so batches stay in order. */
   run: (c: ApplicationCommand) => Promise<CommandOutcome>;
+  /** Fetches the saved state again, after everything already in progress. An older answer never replaces a newer view. */
+  sync: () => Promise<void>;
   previewRemoval: ApplicationStore["previewRemoval"];
   fields: Map<string, FieldView>;
   records: Map<string, RecordView>;
@@ -112,6 +114,15 @@ export function useApplication(store: ApplicationStore): { app: Application | nu
     return result;
   }, [store, show]);
 
+  const sync = useCallback((): Promise<void> => {
+    const result = queue.current.then(async () => {
+      const v = await store.load();
+      if (v.revision > (latest.current?.revision ?? -1)) show(v);
+    });
+    queue.current = result.catch(() => undefined);
+    return result.catch(() => undefined);
+  }, [store, show]);
+
   const app = useMemo((): Application | null => {
     if (!view) return null;
     const groups = new Map(view.sections.flatMap((s) => s.groups).map((g) => [g.groupId, g]));
@@ -120,7 +131,7 @@ export function useApplication(store: ApplicationStore): { app: Application | nu
     const people = new Map(view.people.map((p) => [p.recordId, p]));
     const personOf = (id: string | null): PersonView | null => (id === null ? null : (people.get(id) ?? personOf(records.get(id)?.parentId ?? null)));
     const save: SaveState | null = !store.durable ? null : pending > 0 ? "saving" : saveFailed || notice === "conflict" ? "failed" : "saved";
-    return { view, busy: pending > 0, save, notice, run, previewRemoval: store.previewRemoval, fields, records, groups, people, personOf };
-  }, [view, pending, saveFailed, notice, run, store]);
+    return { view, busy: pending > 0, save, notice, run, sync, previewRemoval: store.previewRemoval, fields, records, groups, people, personOf };
+  }, [view, pending, saveFailed, notice, run, sync, store]);
   return { app, failed, reload };
 }

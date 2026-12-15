@@ -416,6 +416,26 @@ describe("corrections", () => {
     expect(await t.calls("correct_answer", { question: pay(ids.job1), value: "900" })).toMatchObject({ ok: true });
     expect(app.answer("employment.gross_pay", ids.job1)).toMatchObject({ confirmed: { value: { cents: 85000 } }, candidate: { value: { cents: 90000 } } });
   });
+  it("a correction during another question goes to the right answer and adds nothing", async () => {
+    const { app, ids } = family();
+    const t = await talk(app);
+    for (let i = 0; i < 60 && step(t).listId !== "employment"; i++) {
+      const s = t.c.step;
+      if ("field" in s) app.onScreen({ type: "set_aside", address: s.field.address, as: "deferred" });
+      await t.c.refresh();
+    }
+    await t.c.repeat("");
+    t.speaks({ text: "Does anyone in the household have another job?" });
+    const jobs = () => app.view().sections.flatMap((s) => s.groups).find((g) => g.groupId === "employment")!.records.length;
+    const before = jobs();
+    await t.says("I need to change my pay at Sample Bakery. It's 900 dollars before taxes.");
+    expect(t.reply.toolChoice).toEqual({ type: "function", name: "correct_answer" });
+    expect(t.reply.instructions).toContain(`${ids.job1}/employment.gross_pay`);
+    expect(await t.calls("add_record", { list: "employment", person: "Maria" })).toMatchObject({ ok: false, code: "NOT_WHAT_WAS_SAID" });
+    expect(jobs()).toBe(before);
+    expect(await t.calls("correct_answer", { question: `${ids.job1}/employment.gross_pay`, value: "900" })).toMatchObject({ ok: true });
+    expect(t.now()).toMatch(/\$900 before taxes/);
+  });
   it("without a new value the question is asked, and the old answer can be kept", async () => {
     const { app, ids } = family();
     const t = await talk(app);
@@ -425,7 +445,6 @@ describe("corrections", () => {
     expect(step(t).key).toBe(`${ids.lucia}/person.date_of_birth`);
     t.speaks({ text: "What is Lucia's date of birth?" });
     await t.says("Never mind, skip it.");
-    expect(await t.calls("defer_question", { as: "later" })).toMatchObject({ ok: true });
     expect(app.answer("person.date_of_birth", ids.lucia)).toMatchObject({ status: "confirmed", confirmed: { value: "2016-11-20" } });
     expect(step(t).key).not.toBe(`${ids.lucia}/person.date_of_birth`);
   });
@@ -455,9 +474,28 @@ describe("money", () => {
     const t = await at(await talk(app), key(job, "employment.gross_pay"));
     t.speaks();
     await t.says("I don't know.");
-    expect(await t.calls("propose_answer", { value: "0" })).toMatchObject({ code: "USER_POSTPONED" });
-    expect(await t.calls("defer_question", { as: "later" })).toMatchObject({ ok: true });
     expect(app.answer("employment.gross_pay", job)).toMatchObject({ status: "deferred", confirmed: null });
+  });
+});
+
+describe("skipping and leaving blank", () => {
+  const states = async (k: string, said: string) => {
+    const t = await at(await talk(), k);
+    t.speaks();
+    await t.says(said);
+    return [t.app.answer(k).status, t.reply.toolChoice, step(t).key !== k];
+  };
+  it.each([["applicant.middle_name", "No, I don't have one.", "declined"], ["applicant.middle_name", "Skip that for now, please.", "deferred"], ["applicant.other_phone", "There isn't one.", "declined"], ["applicant.phone", "I don't know.", "deferred"], ["applicant.phone", "I'd rather not say.", "deferred"], ["applicant.is_homeless", "Can we come back to that later?", "deferred"]] as const)("%s: %s", async (k, said, status) => {
+    // A required question can be postponed, but never left blank for good.
+    expect(await states(k, said)).toEqual([status, "none", true]);
+  });
+  it("an answer that happens to contain such a word is still an answer", async () => {
+    const t = await talk();
+    await t.tell("I'm the contact person.", "contact_person");
+    await at(t, "applicant.first_name");
+    t.speaks();
+    await t.says("My name is Skip.");
+    expect(t.reply.toolChoice).toEqual({ type: "function", name: "propose_answer" });
   });
 });
 
@@ -534,6 +572,21 @@ describe("what is not collected", () => {
     }
     expect(step(t).key).toBe("parties.contact_is_person_1");
     expect(t.app.s.state.revision).toBe(0);
+  });
+});
+
+describe("going in circles", () => {
+  it("a read-back that is refused again and again ends on the screen, not in a loop", async () => {
+    const t = await talk();
+    for (let i = 0; i < 4; i++) {
+      t.speaks({ text: "Are you the contact person, an authorized representative, or someone helping?" });
+      await t.says("I'm helping someone.");
+      await t.calls("propose_answer", { value: "helper" });
+      await t.plain("No, that's wrong.");
+      if (i === 1) expect(t.now()).toMatch(/type it on screen/);
+    }
+    expect(step(t).key).toBe("parties.contact_is_person_1");
+    expect(t.app.answer(ROLE)).toMatchObject({ confirmed: null, candidate: null });
   });
 });
 

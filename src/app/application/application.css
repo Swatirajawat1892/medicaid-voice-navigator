@@ -119,3 +119,12 @@ dialog[aria-labelledby] .actions { display: flex; flex-wrap: wrap; gap: 10px; ma
 .app .save { margin: 0; font-size: 15.5px; font-weight: 600; color: var(--muted); } .app .save.saved { color: var(--ok); } .app .save.failed { color: var(--bad); }
 .app > .notice { margin: 16px 0 0; }
 .app .home { margin-top: 20px; } .app .home > .hint:last-child { margin: 20px 0 0; }
+
+/* TASK-003D: voice mode, functional layout only. */
+.app .voice { margin-top: 18px; padding: 18px 22px; }
+.app .voice-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; } .app .voice-head .actions { margin: 0; } .app .voice-head p { margin: 0; }
+.app .voice-revision { margin-left: auto !important; }
+.app .voice > p { margin: 12px 0 0; }
+.app .voice-now { margin: 14px 0 0; display: grid; gap: 6px; } .app .voice-now div { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; } .app .voice-now dt { color: var(--muted); } .app .voice-now dd { margin: 0; overflow-wrap: anywhere; }
+.app .voice-transcript h3 { margin: 16px 0 6px; font-size: 16px; } .app .voice-transcript ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; } .app .voice-transcript .who { font-weight: 600; } .app .voice-transcript .hint { margin: 8px 0 0; }
+@media (max-width: 600px) { .app .voice-now div { grid-template-columns: 1fr; gap: 0; } .app .voice-revision { margin-left: 0 !important; } }

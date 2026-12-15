@@ -57,11 +57,13 @@ export function readPlainYesNo(text: string): Polarity {
 // ---------------------------------------------------------------------------
 // Wanting to postpone or not answer
 
-const LATER = ["skip", "later", "come back", "dont know", "do not know", "not sure", "dont remember", "do not remember", "no idea", "pass", "next question", "unsure", "id have to check", "have to look", "need to check", "cant remember"];
+const LATER = ["skip it", "skip that", "skip this", "skip the", "skip for", "lets skip", "can we skip", "later", "come back", "dont know", "do not know", "not sure", "dont remember", "do not remember", "no idea", "next question", "unsure", "id have to check", "have to look", "need to check", "cant remember"];
 const BLANK = ["prefer not", "rather not", "dont want to say", "do not want to say", "dont want to answer", "do not want to answer", "leave it blank", "leave that blank", "leave blank", "dont have one", "do not have one", "doesnt have one", "does not have one", "dont have a", "doesnt have a", "there isnt one", "there is none", "none"];
 export function readPostpone(text: string): { later: boolean; blank: boolean } {
   const words = normalizeWords(text);
-  return { later: hasAny(words, LATER), blank: hasAny(words, BLANK) };
+  // As names or inside other sentences these mean something else ("My name is Skip").
+  const alone = words.filter((w) => !["please", "um", "uh", "ill", "just"].includes(w)).join(" ");
+  return { later: hasAny(words, LATER) || ["skip", "pass", "i pass"].includes(alone), blank: hasAny(words, BLANK) };
 }
 
 // ---------------------------------------------------------------------------

@@ -34,7 +34,16 @@ export interface LocalMetric {
   at: number;
 }
 
-export function useVoiceSession() {
+/**
+ * `openSession` starts the server session. The default is the isolated
+ * first-name test; a saved application passes its own, which exchanges the
+ * page's permission for a voice session (TASK-003D).
+ */
+const openFirstNameTest = () => fetch(`${API}/sessions`, { method: "POST" });
+/** Starts a voice session with a single-use grant. The grant goes into the request body only. */
+export const openApplicationSession = (grant: string) => fetch(`${API}/application-sessions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ grant }) });
+
+export function useVoiceSession(openSession: () => Promise<Response> = openFirstNameTest) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
@@ -191,7 +200,7 @@ export function useVoiceSession() {
     setPhase("connecting");
     let body: { sessionId?: string; sessionToken?: string; error?: string; mic?: MicConstraints };
     try {
-      const created = await fetch(`${API}/sessions`, { method: "POST" });
+      const created = await openSession();
       body = (await created.json()) as typeof body;
       if (!created.ok || !body.sessionId || !body.sessionToken) return void (await fail(body.error ?? "SESSION_CREATE_FAILED"));
     } catch {
@@ -277,7 +286,7 @@ export function useVoiceSession() {
     } catch {
       if (!stale()) await fail("CONNECT_FAILED");
     }
-  }, [fail, fetchState, onServerEvent, reportClientAudio]);
+  }, [fail, fetchState, onServerEvent, openSession, reportClientAudio]);
 
   /** Deliberate typed input of the first name (becomes a proposal, not a confirmation). */
   const proposeTyped = useCallback(
@@ -332,6 +341,13 @@ export function useVoiceSession() {
     [fetchState],
   );
 
+  /** Tells the voice server that the page saved a change. The server reads the application itself. */
+  const applicationChanged = useCallback(async () => {
+    const { sessionId, token } = active.current;
+    if (!sessionId || !token) return;
+    await fetch(`${API}/sessions/${sessionId}/application-changed`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
+  }, []);
+
   const toggleMute = useCallback(() => {
     const tracks = active.current.mic?.getAudioTracks() ?? [];
     const next = !muted;
@@ -374,5 +390,6 @@ export function useVoiceSession() {
     start,
     stop,
     toggleMute,
+    applicationChanged,
   };
 }

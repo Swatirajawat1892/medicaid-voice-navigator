@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ground, matchChoices, readPeople, soundsLikeAnswer, voiceSupport } from "@/core/voice/grounding";
+import { answerOnly, ground, matchChoices, readPeople, soundsLikeAnswer, voiceSupport } from "@/core/voice/grounding";
 import { spokenChoices } from "@forms/ohio-medicaid/2025-11/voice";
 import { ohioMedicaidForm } from "@forms/ohio-medicaid/2025-11";
 import { fieldOf, household, input, turn, view } from "./fixtures";
@@ -154,6 +154,10 @@ describe("text, phone, email, address", () => {
     expect(g(...employer, "Sample Bakeries", "I work at Sample Bakery.")).toEqual(refused("NOT_WHAT_WAS_SAID"));
     expect(g(...employer, "Bakery Sample", "I work at Sample Bakery.")).toEqual(refused("NOT_WHAT_WAS_SAID"));
     expect(g(...employer, "Sample Bakery", [turn("I work at Sample Bakery.", 1, { Bakery: 0.05 })])).toEqual(refused("TRANSCRIPT_UNCERTAIN"));
+  });
+  it.each([["I work at Green Garden.", "Green Garden"], ["It's called Blue River Cafe", "Blue River Cafe"], ["My employer is Sample Bakery.", "Sample Bakery"], ["He's my husband.", "husband"], ["She is my daughter", "daughter"], ["Lawn care", "Lawn care"], ["I do lawn care.", "lawn care"], ["The Corner Shop", "The Corner Shop"], ["My Little Bakery", "My Little Bakery"], ["Works", "Works"]])("the sentence around an answer is not part of it: %s", (said, answer) => {
+    expect(answerOnly(said)).toBe(answer);
+    expect(g(...employer, said, said)).toEqual(ok(answer));
   });
   it("phone numbers need all ten digits", () => {
     expect(g("applicant.phone", null, "6145550100", "It's 614-555-0100.")).toEqual(ok("6145550100"));

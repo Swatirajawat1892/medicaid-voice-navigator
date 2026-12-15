@@ -3,6 +3,8 @@ import type { ResponseRecord } from "../../core/harness/voice-turn-tracker";
 import { AccessEndedError, type ApplicationConversation, type Reply } from "../../core/voice/conversation";
 import type { BackendCall, BackendResult, ConversationBackend, ResponseKind, ResponsePlan } from "./conversation-backend";
 
+/** Far more than one or two sentences: only stops a reply that does not end. */
+const MAX_SPOKEN_TOKENS = 900;
 const UNCLEAR = "The user's last audio was unclear and was discarded: you did not hear any words from it. Say briefly that you did not catch that, and ask for the answer again. Do not guess what was said.";
 const NOISE = "Background noise, not the user, cut off your last sentence. Briefly repeat your last question. The noise was not an answer.";
 /** Session defaults. Every reply carries its own instructions and tools; without them the assistant must not act. */
@@ -30,7 +32,7 @@ export class ApplicationBackend implements ConversationBackend {
     return this.exclusive(async () => {
       try {
         const r: Reply = await (kind === "greeting" ? c.greeting() : kind === "clarify" ? c.repeat(UNCLEAR) : kind === "resume" ? c.repeat(NOISE) : kind === "continuation" ? c.continue(turns) : c.respond(turns));
-        return { forced: r.forced, forget: r.forget, response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice } };
+        return { forced: r.forced, forget: r.forget, response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice, ...(r.toolChoice === "none" ? { max_output_tokens: MAX_SPOKEN_TOKENS } : {}) } };
       } catch (e) {
         if (e instanceof AccessEndedError) {
           this.deps.onAccessEnded();

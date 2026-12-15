@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { ExecutionContext } from "../../core/application/execution-context";
-import { type ApplicationRepository, RepositoryError, type VoiceActor } from "../../core/application/repository";
+import { type Actor, type ApplicationRepository, type BrowserActor, RepositoryError, type VoiceActor } from "../../core/application/repository";
 import { AccessEndedError, type ApplicationPort } from "../../core/voice/conversation";
 
 /**
@@ -9,6 +9,14 @@ import { AccessEndedError, type ApplicationPort } from "../../core/voice/convers
  * that comes from the browser or the model can change them.
  */
 export function createVoicePort(repository: ApplicationRepository, actor: VoiceActor, applicationId: string): ApplicationPort {
+  return createPort(repository, actor, applicationId, (turnId) => ExecutionContext.voice({ turnId }));
+}
+/** The same for typed text: the Mastra developer agent on its own sandbox application. */
+export function createTypedPort(repository: ApplicationRepository, actor: BrowserActor, applicationId: string): ApplicationPort {
+  return createPort(repository, actor, applicationId, () => ExecutionContext.typed());
+}
+
+function createPort(repository: ApplicationRepository, actor: Actor, applicationId: string, contextFor: (turnId: string) => ExecutionContext): ApplicationPort {
   const guard = async <T>(work: Promise<T>): Promise<T> => {
     try {
       return await work;
@@ -20,7 +28,7 @@ export function createVoicePort(repository: ApplicationRepository, actor: VoiceA
   return {
     load: async () => (await guard(repository.load(actor, applicationId))).view,
     revision: () => guard(repository.revision(actor, applicationId)),
-    execute: (command, o) => guard(repository.execute(actor, applicationId, { commandId: o.commandId, expectedRevision: o.expectedRevision, command }, ExecutionContext.voice({ turnId: o.turnId }))),
+    execute: (command, o) => guard(repository.execute(actor, applicationId, { commandId: o.commandId, expectedRevision: o.expectedRevision, command }, contextFor(o.turnId))),
     reconcile: async (commandId) => {
       const { view, command } = await guard(repository.reconcile(actor, applicationId, commandId));
       return { view, command };

@@ -47,7 +47,7 @@ export function valueSchema(f: FieldView, people: readonly { recordId: string; l
     case "phone": return { type: "string", description: "All ten digits." };
     case "email": return { type: "string", description: "Like name@example.org, lower case." };
     case "address": return { type: "object", properties: Object.fromEntries(["line1", "unit", "city", "state", "zip", "county"].map((k) => [k, { type: "string" }])), additionalProperties: false, description: "Only the parts the user said." };
-    default: return { type: "string", description: "Exactly the words the user said for this." };
+    default: return { type: "string", description: "Only the answer itself, in the user's words, without the sentence around it: for \"I work at Blue River Cafe\" pass \"Blue River Cafe\"." };
   }
 }
 
