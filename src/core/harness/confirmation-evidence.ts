@@ -1,4 +1,5 @@
-import { assessTranscript, LOW_CONFIDENCE_MIN_TOKEN_PROB, valueTokenMinProb, type TokenLogprob, type TranscriptQuality } from "../transcript/quality";
+import { assessTranscript, type TokenLogprob, type TranscriptQuality } from "../transcript/quality";
+import { letterHint, resolveNameEvidence, sameName, type NameResolution, type NameTurn } from "./name-evidence";
 
 /**
  * Server-derived evidence of what the USER said or did. Never built from model
@@ -146,122 +147,81 @@ export function evaluateEvidence(evidence: ConfirmationEvidence | undefined, aft
 }
 
 // ---------------------------------------------------------------------------
-// Proposal support (TASK-002.2): a proposed value must come from the user.
+// Proposal support (TASK-002.2, rewritten in TASK-002.3): the proposed value must
+// be the applicant's first name as the user CURRENTLY states it.
 
 export type SupportVerdict = "supported" | "unsupported" | "uncertain";
 export interface SupportDecision {
   verdict: SupportVerdict;
   reason: string;
+  /** The value to record (the resolved candidate; may differ from the model's
+   *  value when the user's explicit spelling overrides a phonetic transcript). */
+  value?: string;
+  resolution?: NameResolution;
 }
 
 /**
- * Conversational words a model might mistake for a name ("I'm ready" ->
- * "Ready", "Great. Let's start" -> "Great") plus babble. Real names that are
- * also words (Hope, Grace, Will) are deliberately not listed.
+ * Resolves the user's current answer deterministically (name-evidence.ts) and
+ * checks the model's proposed value against it:
+ * - same letters as the resolved candidate -> supported (candidate recorded);
+ * - the model used the misheard spoken form while the user spelled it ->
+ *   supported with the SPELLED candidate (the user's own explicit letters);
+ * - anything else (older name, someone else's name, invented) -> unsupported;
+ * - unclear spelling or an unconfident spoken name -> uncertain, with the
+ *   letter positions to ask about.
+ * Only the latest answer counts: superseded names cannot be proposed.
  */
-const NOT_A_NAME = new Set([
-  "ready", "fine", "good", "great", "okay", "ok", "sure", "yes", "yeah", "no", "nope", "start", "started", "starting", "begin",
-  "here", "there", "sorry", "hello", "hi", "hey", "thanks", "thank", "done", "right", "correct", "well", "going", "now", "just",
-  "this", "that", "name", "first", "applicant", "me", "myself", "um", "uh", "mama", "dada", "papa", "baba", "nothing", "none",
-  "unknown", "test", "testing", "let", "lets",
-]);
-
-/** Words that put the name on someone other than the applicant. */
-const THIRD_PARTY = new Set([
-  "friend", "friends", "mother", "mothers", "mom", "moms", "mum", "mums", "dad", "dads", "father", "fathers", "son", "sons",
-  "daughter", "daughters", "wife", "wifes", "husband", "husbands", "brother", "brothers", "sister", "sisters", "child", "childs",
-  "kid", "kids", "partner", "partners", "boyfriend", "boyfriends", "girlfriend", "girlfriends", "neighbor", "neighbors",
-  "neighbour", "neighbours", "cousin", "cousins", "aunt", "aunts", "uncle", "uncles", "grandma", "grandmas", "grandpa",
-  "grandpas", "grandmother", "grandmothers", "grandfather", "grandfathers", "baby", "babys", "boss", "bosses", "his", "her",
-  "their", "he", "she", "hes", "shes", "dog", "dogs", "cat", "cats",
-]);
-/** Cues that the speaker is naming the applicant (themselves or explicitly the applicant). */
-const SELF_CUES = [["my", "name"], ["my", "first", "name"], ["im"], ["i", "am"], ["call", "me"], ["applicant"], ["applicants"]];
-/** Cues that the utterance is about a name at all (for longer utterances). */
-const NAMING_CUES = [["name"], ["im"], ["i", "am"], ["call", "me"], ["its"], ["it", "is"], ["this", "is"], ["spelled"], ["spell"], ["applicant"], ["applicants"]];
-const MAX_UNCUED_WORDS = 6;
-
-const containsSeq = (words: string[], seq: string[]) =>
-  words.some((_, i) => seq.every((s, k) => words[i + k] === s));
-
-function valuePresent(words: string[], value: string): boolean {
-  const target = normalizeWords(value);
-  if (target.length && containsSeq(words, target)) return true;
-  // Spelled letter by letter: "M-A-R-I-A", "M A R I A".
-  const letters = lettersOnly(value);
-  for (let i = 0; i < words.length; i++) {
-    let j = i;
-    while (j < words.length && words[j]!.length === 1) j++;
-    if (j - i >= 2 && words.slice(i, j).join("") === letters) return true;
-  }
-  return false;
-}
-
-/** Does this single piece of user text support `value` as the applicant's first name? */
-export function textSupportsName(text: string, value: string): SupportDecision {
-  const words = normalizeWords(text);
-  const valueWords = normalizeWords(value);
-  if (valueWords.length === 0) return { verdict: "unsupported", reason: "empty_value" };
-  if (valueWords.every((w) => NOT_A_NAME.has(w))) return { verdict: "unsupported", reason: "not_a_name" };
-  if (!valuePresent(words, value)) return { verdict: "unsupported", reason: "value_not_in_user_words" };
-  const hasSelfCue = SELF_CUES.some((c) => containsSeq(words, c));
-  if (!hasSelfCue && words.some((w) => THIRD_PARTY.has(w))) return { verdict: "unsupported", reason: "third_party" };
-  // A spelled run ("S I O B H A N") counts as one word.
-  const effectiveLength = words.filter((w, i) => w.length > 1 || words[i - 1]?.length !== 1).length;
-  if (effectiveLength > MAX_UNCUED_WORDS && !NAMING_CUES.some((c) => containsSeq(words, c))) {
-    return { verdict: "unsupported", reason: "no_naming_context" };
-  }
-  return { verdict: "supported", reason: "supported" };
-}
-
-/**
- * A flagged transcript can still support a value only when it is merely low
- * confidence somewhere else: the tokens of the value itself must be confident
- * ("Hi there" uncertain, "Maria" certain). Wrong-script or empty never.
- */
-function usableFor(t: UtteranceTurn, value: string): boolean {
-  if (!t.quality?.uncertain) return true;
-  if (t.quality.reasons.some((r) => r !== "low_confidence")) return false;
-  const p = valueTokenMinProb(t.logprobs, value);
-  return p !== null && p >= LOW_CONFIDENCE_MIN_TOKEN_PROB;
-}
-
-/**
- * Evaluates whether a proposed first name is supported by what the user said
- * or typed. For voice, each accepted user turn up to the calling turn is
- * checked alone, and adjacent pairs are checked together (VAD can split
- * "My first name is | uh, Anjali"). Missing or failed transcripts are
- * uncertain; an uncertain transcript never independently authorizes a value.
- */
-export function evaluateProposalSupport(evidence: UserEvidence | undefined, value: string, maxTurns = 4): SupportDecision {
+export function evaluateProposalSupport(evidence: UserEvidence | undefined, value: string): SupportDecision {
   if (!evidence) return { verdict: "uncertain", reason: "no_evidence" };
   if (evidence.kind === "typed") {
-    return evidence.value === value ? { verdict: "supported", reason: "typed" } : { verdict: "unsupported", reason: "typed_value_mismatch" };
+    return sameName(evidence.value, value) ? { verdict: "supported", reason: "typed", value: evidence.value } : { verdict: "unsupported", reason: "typed_value_mismatch" };
   }
   if (evidence.kind === "ui_click") return { verdict: "unsupported", reason: "click_is_not_a_value" };
+  let turns: NameTurn[];
   if (evidence.kind === "text_message") {
     if (!evidence.text) return { verdict: "uncertain", reason: "no_user_text" };
-    return textSupportsName(evidence.text, value);
+    turns = [{ userTurnSeq: 1, transcript: evidence.text }];
+  } else {
+    const last = evidence.turns.at(-1);
+    if (!last) return { verdict: "uncertain", reason: "no_user_turn" };
+    if (last.status !== "completed" || last.transcript === null) return { verdict: "uncertain", reason: "transcript_unavailable" };
+    // Wrong-script or empty transcripts are never evidence; low confidence is
+    // judged per name token / per letter by the resolver.
+    turns = evidence.turns
+      .filter((t) => t.status === "completed" && t.transcript !== null && !t.quality?.unexpectedScripts.length && !t.quality?.empty)
+      // Flagged low confidence without token probabilities cannot be checked per letter.
+      .filter((t) => !(t.quality?.lowConfidence && !t.logprobs?.length))
+      .map((t) => ({ userTurnSeq: t.userTurnSeq, transcript: t.transcript!, logprobs: t.logprobs ?? null }));
+    if (turns.at(-1)?.userTurnSeq !== last.userTurnSeq) return { verdict: "uncertain", reason: "transcript_unreliable" };
   }
-  const recent = evidence.turns.slice(-maxTurns);
-  if (recent.length === 0) return { verdict: "uncertain", reason: "no_user_turn" };
-  const usable = recent.filter((t) => t.status === "completed" && t.transcript !== null && usableFor(t, value));
-  const windows: string[] = [];
-  for (let i = 0; i < usable.length; i++) {
-    windows.push(usable[i]!.transcript!);
-    const next = usable[i + 1];
-    if (next && next.userTurnSeq === usable[i]!.userTurnSeq + 1) windows.push(`${usable[i]!.transcript} ${next.transcript}`);
+  const resolution = resolveNameEvidence(turns);
+  switch (resolution.status) {
+    case "third_party":
+      return { verdict: "unsupported", reason: "third_party", resolution };
+    case "none":
+      return { verdict: "unsupported", reason: "no_name_in_current_answer", resolution };
+    case "ambiguous": {
+      const total = resolution.spelled?.length ?? null;
+      const hint = resolution.reason === "spoken_name_uncertain" ? "the name (ask them to spell it)" : letterHint(resolution.uncertainLetters, total);
+      return { verdict: "uncertain", reason: `${resolution.reason}: ${hint}`, resolution };
+    }
+    case "resolved": {
+      const candidate = resolution.candidate!;
+      if (sameName(value, candidate)) return { verdict: "supported", reason: resolution.reason, value: candidate, resolution };
+      // The model used the misheard spoken form while the user spelled it.
+      if (resolution.source === "spelled" && resolution.spoken && sameName(value, resolution.spoken)) {
+        return { verdict: "supported", reason: "spelling_overrides_spoken", value: candidate, resolution };
+      }
+      // A name the model took from elsewhere in the answer (an earlier, superseded
+      // name or someone else's) is never the applicant's current answer.
+      const words = turns.flatMap((t) => t.transcript.split(/[^\p{L}\p{M}'’-]+/u)).filter(Boolean);
+      if (words.some((w) => sameName(w, value))) return { verdict: "unsupported", reason: "not_the_current_answer", resolution };
+      // The user spelled it completely and reliably: their letters are the answer,
+      // whatever spelling the model chose ("Saurabh" vs spelled S-O-U-R-A-B-H).
+      if (resolution.source === "spelled") return { verdict: "supported", reason: "spelling_authoritative", value: candidate, resolution };
+      // Spoken only and the model heard something the transcript did not: the
+      // two hearings disagree, so ask the user to spell it (no fuzzy matching).
+      return { verdict: "uncertain", reason: "heard_differently: the name (ask them to spell it)", resolution };
+    }
   }
-  let firstRejection: SupportDecision | null = null;
-  for (const w of windows) {
-    const d = textSupportsName(w, value);
-    if (d.verdict === "supported") return d;
-    firstRejection ??= d;
-  }
-  // The latest turn has no usable transcript yet: the value cannot be verified.
-  const last = recent[recent.length - 1]!;
-  if (last.status !== "completed" || last.transcript === null || !usableFor(last, value)) {
-    return { verdict: "uncertain", reason: "transcript_unavailable" };
-  }
-  return firstRejection ?? { verdict: "uncertain", reason: "no_usable_transcript" };
 }

@@ -446,7 +446,13 @@ export class VoiceSessionManager {
               label: getFieldDefinition(a.fieldId)?.label ?? a.fieldId,
               status: a.status,
               proposed: a.proposed
-                ? { proposalId: a.proposed.proposalId, value: a.proposed.value, presentation: a.proposed.presentation, createdVersion: a.proposed.createdVersion }
+                ? {
+                    proposalId: a.proposed.proposalId,
+                    value: a.proposed.value,
+                    presentation: a.proposed.presentation,
+                    createdVersion: a.proposed.createdVersion,
+                    evidence: a.proposed.evidence ?? null,
+                  }
                 : null,
               confirmed: a.confirmed
                 ? { proposalId: a.confirmed.proposalId, value: a.confirmed.value, confirmedVersion: a.confirmed.confirmedVersion }

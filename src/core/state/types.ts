@@ -37,6 +37,19 @@ export interface Proposal {
   presentation: PresentationStatus;
   /** User-turn sequence at which delivery was observed; a confirmation needs a later user turn. */
   deliveredAtUserTurnSeq: number | null;
+  /** How the value was established (TASK-002.3); raw evidence kept apart from the value. Synthetic data only. */
+  evidence?: ProposalEvidence;
+}
+
+export interface ProposalEvidence {
+  source: "spoken" | "spelled" | "typed";
+  /** The spoken name as transcribed (may be misheard). */
+  spoken: string | null;
+  /** Letters as spelled by the user, uppercase. */
+  spelled: string | null;
+  /** The recorded value differs from what the model proposed (spelling won). */
+  overrodeModelValue: boolean;
+  userTurnSeqs: number[];
 }
 
 export interface ConfirmedAnswer {

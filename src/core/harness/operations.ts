@@ -1,6 +1,7 @@
 import { normalizeFieldValue } from "../form-engine/field-catalog";
-import type { ApplicationState, Proposal } from "../state/types";
+import type { ApplicationState, Proposal, ProposalEvidence } from "../state/types";
 import { evaluateEvidence, evaluateProposalSupport, type ConfirmationEvidence, type EvidenceDecision } from "./confirmation-evidence";
+import { spellOut } from "./name-evidence";
 import { ToolRejection } from "./errors";
 import type { ConfirmAnswersArgs, ProposeAnswersArgs } from "./tool-specs";
 
@@ -45,14 +46,28 @@ export function proposeAnswers(state: ApplicationState, args: ProposeAnswersArgs
     if (!answer) throw new ToolRejection("UNKNOWN_FIELD");
     if (answer.status === "confirmed") throw new ToolRejection("ALREADY_CONFIRMED", { fields: [`answers.${i}.fieldId`] });
     const support = evaluateProposalSupport(ctx.evidence, value);
-    ctx.onEvidenceDecision?.({ verdict: support.verdict === "supported" ? "affirmative" : support.verdict === "unsupported" ? "negative" : "uncertain", reason: support.reason });
+    ctx.onEvidenceDecision?.({ verdict: support.verdict === "supported" ? "affirmative" : support.verdict === "unsupported" ? "negative" : "uncertain", reason: support.reason.split(":")[0]! });
     if (support.verdict === "unsupported") throw new ToolRejection("PROPOSAL_NOT_SUPPORTED", { reason: support.reason, fields: [`answers.${i}.value`] });
-    if (support.verdict === "uncertain") throw new ToolRejection("PROPOSAL_EVIDENCE_UNCERTAIN", { reason: support.reason, fields: [`answers.${i}.value`] });
-    return { fieldId: a.fieldId, value };
+    if (support.verdict === "uncertain") {
+      const spelling = support.resolution?.status === "ambiguous" || support.reason.startsWith("heard_differently");
+      throw new ToolRejection(spelling ? "PROPOSAL_SPELLING_UNCERTAIN" : "PROPOSAL_EVIDENCE_UNCERTAIN", { reason: support.reason, fields: [`answers.${i}.value`] });
+    }
+    // Record the resolved candidate (the user's own spelling can override a
+    // misheard spoken form); keep the raw evidence separately.
+    const resolved = normalizeFieldValue(a.fieldId, support.value ?? value) ?? value;
+    const r = support.resolution;
+    const evidence: ProposalEvidence = {
+      source: ctx.evidence?.kind === "typed" ? "typed" : (r?.source ?? "spoken"),
+      spoken: r?.spoken ?? null,
+      spelled: r?.spelled ?? null,
+      overrodeModelValue: resolved !== value,
+      userTurnSeqs: r?.turnSeqs ?? [],
+    };
+    return { fieldId: a.fieldId, value: resolved, evidence };
   });
 
   const newVersion = state.version + 1;
-  const created: Proposal[] = normalized.map(({ fieldId, value }) => {
+  const created: Proposal[] = normalized.map(({ fieldId, value, evidence }) => {
     const answer = state.answers[fieldId]!;
     if (answer.proposed) markHistory(state, answer.proposed.proposalId, "superseded");
     const proposal: Proposal = {
@@ -65,6 +80,7 @@ export function proposeAnswers(state: ApplicationState, args: ProposeAnswersArgs
       createdInTurnId: ctx.turn.turnId,
       presentation: "not_presented",
       deliveredAtUserTurnSeq: null,
+      evidence,
     };
     answer.proposed = proposal;
     answer.status = "proposed";
@@ -74,9 +90,11 @@ export function proposeAnswers(state: ApplicationState, args: ProposeAnswersArgs
 
   state.version = newVersion;
   state.updatedAt = ctx.now.toISOString();
+  const first = created[0]!;
   return {
-    proposals: created.map((p) => ({ proposalId: p.proposalId, fieldId: p.fieldId, value: p.value, status: "proposed" })),
-    nextStep: "Read the value back to the user and ask them to confirm it explicitly.",
+    proposals: created.map((p) => ({ proposalId: p.proposalId, fieldId: p.fieldId, value: p.value, spelled: spellOut(p.value), status: "proposed" })),
+    ...(first.evidence?.overrodeModelValue ? { note: `Recorded the name as the user spelled it: ${first.value}.` } : {}),
+    nextStep: `Say only: "I have ${first.value}, spelled ${spellOut(first.value)}. Is that right?" Then wait for the user's answer.`,
   };
 }
 

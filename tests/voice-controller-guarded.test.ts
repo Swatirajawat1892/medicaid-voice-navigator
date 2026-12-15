@@ -311,7 +311,7 @@ describe("guarded input gate (VoiceSessionController)", () => {
     await h.c.idle();
     expect(h.outputs().at(-1)).toMatchObject({ ok: false, code: "STALE_TURN" });
     expect(h.creates()).toHaveLength(2); // u1, then u2 (no continuation for r1)
-    expect(h.c.timeline.filter((e) => e.kind === "response_requested").map((e) => e.reason)).toEqual(["turn", "turn"]);
+    expect(h.c.timeline.filter((e) => e.kind === "response_requested").map((e) => e.reason)).toEqual(["turn:forced_propose", "turn:forced_propose"]);
   });
 
   it("noise during a tool call does not fence a legitimate proposal", async () => {
@@ -323,21 +323,120 @@ describe("guarded input gate (VoiceSessionController)", () => {
     void h.c.handle({ type: "conversation.item.input_audio_transcription.completed", item_id: "n1", transcript: "", logprobs: null });
     await h.c.idle();
     expect(h.outputs().at(-1)).toMatchObject({ ok: true });
-    expect(h.c.timeline.filter((e) => e.kind === "response_requested").map((e) => e.reason)).toEqual(["turn", "continuation"]);
+    expect(h.c.timeline.filter((e) => e.kind === "response_requested").map((e) => e.reason)).toEqual(["turn:forced_propose", "continuation"]);
   });
 
-  it("text input mode replaces the audio item with the transcript (never both)", async () => {
-    const h = await harness({ inputMode: "text" });
-    await h.userSays("u1", "My first name is Maria.");
-    const kinds = h.sent.map((e) => e.type);
-    const del = kinds.indexOf("conversation.item.delete");
-    const create = kinds.indexOf("conversation.item.create");
-    const resp = kinds.indexOf("response.create");
-    expect(del).toBeGreaterThanOrEqual(0);
-    expect(del).toBeLessThan(create);
-    expect(create).toBeLessThan(resp);
-    expect(h.sent[create]).toMatchObject({ item: { type: "message", role: "user", content: [{ type: "input_text", text: "My first name is Maria." }] } });
-    expect(h.turn("u1").itemState).toBe("replaced_by_text");
+  describe("text input mode (acknowledged sequencing)", () => {
+    const textItem = (h: Awaited<ReturnType<typeof harness>>) =>
+      (h.sent.find((e) => e.type === "conversation.item.create" && (e.item as { type?: string }).type === "message")?.item as { id: string } | undefined)?.id;
+
+    it("delete -> ack -> create -> ack -> exactly one response; never both representations", async () => {
+      const h = await harness({ inputMode: "text" });
+      await h.userSays("u1", "My first name is Maria.");
+      expect(h.sent.map((e) => e.type)).toEqual(["conversation.item.delete"]); // waits for the ack
+      expect(h.turn("u1").textReplace).toBe("deleting");
+      await h.ev({ type: "conversation.item.deleted", item_id: "u1" });
+      expect(h.sent.at(-1)).toMatchObject({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: "My first name is Maria." }] } });
+      expect(h.creates()).toHaveLength(0); // not before the create ack
+      await h.ev({ type: "conversation.item.added", item: { id: textItem(h), type: "message", role: "user" } });
+      expect(h.turn("u1")).toMatchObject({ textReplace: "ready", itemState: "replaced_by_text" });
+      expect(h.creates()).toHaveLength(1);
+      await h.ev({ type: "conversation.item.done", item: { id: textItem(h) } });
+      expect(h.creates()).toHaveLength(1);
+    });
+
+    it("a refused delete never falls back to the audio: the user is asked to repeat", async () => {
+      const h = await harness({ inputMode: "text" });
+      await h.userSays("u1", "My first name is Maria.");
+      await h.ev({ type: "error", error: { type: "invalid_request_error", code: "item_delete_invalid_item_id", event_id: "gate_del_u1" } });
+      expect(h.turn("u1")).toMatchObject({ textReplace: "failed", decision: "clarify", reason: "text_replace_failed:delete_failed" });
+      expect(h.sent.some((e) => e.type === "conversation.item.create")).toBe(false);
+      expect(h.creates()).toHaveLength(1);
+      expect(h.creates()[0]!.response).toMatchObject({ tool_choice: "none" });
+    });
+
+    it("a create that is never acknowledged times out into a clarify; a late item is removed", async () => {
+      const h = await harness({ inputMode: "text" });
+      await h.userSays("u1", "My first name is Maria.");
+      await h.ev({ type: "conversation.item.deleted", item_id: "u1" });
+      const id = textItem(h)!;
+      await sleep(3100);
+      await h.c.idle();
+      expect(h.turn("u1")).toMatchObject({ textReplace: "failed", reason: "text_replace_failed:create_timeout" });
+      expect(h.creates()).toHaveLength(1); // the clarify
+      await h.ev({ type: "conversation.item.added", item: { id, type: "message", role: "user" } });
+      expect(h.sent.at(-1)).toMatchObject({ type: "conversation.item.delete", item_id: id });
+    }, 10_000);
+
+    it("newer speech during the replacement: no response until it is decided, then one for the newest", async () => {
+      const h = await harness({ inputMode: "text" });
+      await h.userSays("u1", "Hello.");
+      await h.commit("u2");
+      await h.ev({ type: "conversation.item.deleted", item_id: "u1" });
+      await h.ev({ type: "conversation.item.added", item: { id: textItem(h), type: "message", role: "user" } });
+      expect(h.creates()).toHaveLength(0); // u2 still pending
+      await h.transcript("u2", "");
+      expect(h.creates()).toHaveLength(1);
+    });
+
+    it("session end during the replacement sends nothing further", async () => {
+      const h = await harness({ inputMode: "text" });
+      await h.userSays("u1", "My first name is Maria.");
+      h.c.close();
+      const n = h.sent.length;
+      await h.ev({ type: "conversation.item.deleted", item_id: "u1" });
+      expect(h.sent.length).toBe(n);
+    });
+  });
+
+  describe("no speech before the proposal (forced tool call)", () => {
+    it("a name statement forces propose_answers for that response", async () => {
+      const h = await harness();
+      await h.userSays("u1", "My first name is Surbhi, S-U-R-B-H-I.");
+      expect(h.creates()[0]!.response).toEqual({ tool_choice: { type: "function", name: "propose_answers" } });
+      expect(h.turn("u1").forcedPropose).toBe(true);
+    });
+
+    it.each(["Hello.", "Great, now let's start.", "Wait.", "Priya."])("%j is not forced (model decides)", async (t) => {
+      const h = await harness();
+      await h.userSays("u1", t);
+      expect(h.creates()[0]!.response).toBeUndefined();
+    });
+
+    it("confirming the pending name ('Yes, it's Maria') is not forced into a new proposal", async () => {
+      const h = await harness();
+      await nameReadBack(h);
+      await h.userSays("u2", "Yes, it's Maria.");
+      expect(h.creates().at(-1)!.response).toBeUndefined();
+    });
+
+    it("a spelled correction while a proposal is pending is forced", async () => {
+      const h = await harness();
+      await nameReadBack(h);
+      await h.userSays("u2", "No, it's Marie, M-A-R-I-E.");
+      expect(h.creates().at(-1)!.response).toEqual({ tool_choice: { type: "function", name: "propose_answers" } });
+    });
+
+    it("the misheard spoken form is recorded as the user's spelling, with raw evidence kept", async () => {
+      const h = await harness();
+      await h.userSays("u1", "My name is Surpi, spelled S-U-R-B-H-I.");
+      await h.respond("r1", [h.fnCall("propose_answers", propose(0, "Surpi"), "call_p")]);
+      expect(h.outputs().at(-1)).toMatchObject({ ok: true, data: { proposals: [{ value: "Surbhi", spelled: "S-U-R-B-H-I" }], note: expect.stringContaining("spelled") } });
+      expect((await h.state()).answers[FIRST_NAME]!.proposed).toMatchObject({ value: "Surbhi", evidence: { source: "spelled", spoken: "Surpi", spelled: "SURBHI", overrodeModelValue: true } });
+    });
+  });
+
+  it("after two failed name attempts the tool result offers typed input", async () => {
+    const h = await harness();
+    await h.userSays("u1", "Great, now let's start.");
+    await h.respond("r1", [h.fnCall("propose_answers", propose(0, "Scott"), "c1")]);
+    expect(h.outputs().at(-1)).toMatchObject({ ok: false, code: "PROPOSAL_NOT_SUPPORTED" });
+    expect(h.outputs().at(-1)!.offerTypedInput).toBeUndefined();
+    await h.respond("r2", [h.say("Sorry, could you repeat your name?")]);
+    await h.userSays("u2", "I'm ready.");
+    await h.respond("r3", [h.fnCall("propose_answers", propose(0, "Brittany"), "c2")]);
+    expect(h.outputs().at(-1)).toMatchObject({ ok: false, offerTypedInput: true });
+    expect(String(h.outputs().at(-1)!.message)).toContain("type the name");
   });
 
   it("session cleanup: after close nothing is sent and timers are cleared", async () => {

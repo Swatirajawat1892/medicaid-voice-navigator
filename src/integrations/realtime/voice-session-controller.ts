@@ -4,6 +4,7 @@ import { applyPresentation } from "../../core/harness/presentation";
 import { buildAssistantInstructions } from "../../core/harness/instructions";
 import type { TokenLogprob, TranscriptQuality } from "../../core/transcript/quality";
 import { evaluateCandidateTurn } from "../../core/transcript/turn-gate";
+import { resolveNameEvidence, sameName } from "../../core/harness/name-evidence";
 import { transcriptMentionsValue } from "../../core/harness/readback";
 import { ERROR_MESSAGES } from "../../core/harness/errors";
 import type { TurnContext } from "../../core/harness/operations";
@@ -49,6 +50,10 @@ export interface InputTurnDiagnostics {
   interruptedAssistant: boolean;
   responseId: string | null;
   itemState: "in_context" | "delete_requested" | "deleted" | "delete_failed" | "replaced_by_text";
+  /** Text input mode: replacement progress (delete ack -> create ack). */
+  textReplace: "none" | "deleting" | "creating" | "ready" | "failed";
+  /** The response forced propose_answers (a name statement was detected). */
+  forcedPropose: boolean;
 }
 
 type ServerEvent = { type: string; [k: string]: unknown };
@@ -74,11 +79,19 @@ interface Candidate {
   responseId: string | null;
   itemState: InputTurnDiagnostics["itemState"];
   timer: ReturnType<typeof setTimeout> | null;
+  textReplace: InputTurnDiagnostics["textReplace"];
+  textItemId: string | null;
+  replaceTimer: ReturnType<typeof setTimeout> | null;
+  forcedPropose: boolean;
 }
 
 const MAX_TIMELINE = 300;
 const MAX_CANDIDATES = 20;
 const MAX_ORPHANS = 10;
+/** Max wait for each provider acknowledgement while replacing audio with text. */
+const REPLACE_ACK_TIMEOUT_MS = 3000;
+/** After this many failed name proposals in a row, offer typed input. */
+export const NAME_ATTEMPTS_BEFORE_TYPED_OFFER = 2;
 
 /** Appended to the session instructions for gate-initiated responses (no tools). */
 export const CLARIFY_NOTE =
@@ -139,6 +152,8 @@ export class VoiceSessionController {
   private responseActive = false;
   private responsePending: { kind: ResponseKind; candidate: Candidate | null; eventId: string } | null = null;
   private pendingContinuation: string | null = null;
+  /** Consecutive propose_answers rejections (evidence or spelling). */
+  private nameFailures = 0;
   /** The user typed a value on screen; the model should read it back. */
   private uiFollowUp = false;
   private eventCounter = 0;
@@ -199,7 +214,10 @@ export class VoiceSessionController {
   /** Session ended: no further sends, no pending timers. */
   close(): void {
     this.closed = true;
-    for (const c of this.candidates.values()) if (c.timer) clearTimeout(c.timer);
+    for (const c of this.candidates.values()) {
+      if (c.timer) clearTimeout(c.timer);
+      if (c.replaceTimer) clearTimeout(c.replaceTimer);
+    }
     this.wakeAll();
   }
 
@@ -218,6 +236,8 @@ export class VoiceSessionController {
       interruptedAssistant: c.interruptedAssistant,
       responseId: c.responseId,
       itemState: c.itemState,
+      textReplace: c.textReplace,
+      forcedPropose: c.forcedPropose,
     }));
   }
 
@@ -276,6 +296,35 @@ export class VoiceSessionController {
         const c = this.candidates.get(str("item_id") ?? "");
         if (c && c.itemState === "delete_requested") c.itemState = "deleted";
         this.record({ kind: "item_deleted", ...(c ? { turnId: `turn_${c.seq}` } : {}) });
+        if (c?.textReplace === "deleting") await this.createTextItem(c);
+        return;
+      }
+      case "conversation.item.added":
+      case "conversation.item.created": {
+        // Acknowledgement of our replacement text item (client-chosen id).
+        const id = (event.item as { id?: string } | undefined)?.id;
+        const c = id ? [...this.candidates.values()].find((x) => x.textItemId === id) : undefined;
+        if (!c) return;
+        if (c.textReplace === "creating") {
+          if (c.replaceTimer) clearTimeout(c.replaceTimer);
+          c.replaceTimer = null;
+          c.textReplace = "ready";
+          c.itemState = "replaced_by_text";
+          this.record({ kind: "item_replaced_by_text", turnId: `turn_${c.seq}` });
+          await this.flush();
+        } else if (c.textReplace === "failed") {
+          // Created after we gave up: remove it so nothing unverified stays in context.
+          this.deps.send({ type: "conversation.item.delete", item_id: id, event_id: `gate_dtx_${c.itemId}` });
+          this.record({ kind: "late_text_item_deleted", turnId: `turn_${c.seq}` });
+        }
+        return;
+      }
+      case "gate.replace_timeout": {
+        const c = this.candidates.get(str("item_id") ?? "");
+        const stage = str("stage");
+        if (c && ((stage === "delete" && c.textReplace === "deleting") || (stage === "create" && c.textReplace === "creating"))) {
+          await this.failReplace(c, `${stage}_timeout`);
+        }
         return;
       }
       case "response.created": {
@@ -324,6 +373,9 @@ export class VoiceSessionController {
         if (eventId && this.responsePending?.eventId === eventId) this.responsePending = null;
         const failedDelete = eventId.startsWith("gate_del_") ? [...this.candidates.values()].find((c) => eventId === `gate_del_${c.itemId}`) : undefined;
         if (failedDelete) failedDelete.itemState = "delete_failed";
+        const failedCreate = eventId.startsWith("gate_txt_") ? [...this.candidates.values()].find((c) => eventId === `gate_txt_${c.itemId}`) : undefined;
+        if (failedDelete?.textReplace === "deleting") await this.failReplace(failedDelete, "delete_failed");
+        if (failedCreate?.textReplace === "creating") await this.failReplace(failedCreate, "create_failed");
         // No immediate retry (a refused response.create could loop); the next
         // response.done or gate decision flushes again.
         this.record({ kind: "provider_error", code, ...(eventId ? { reason: eventId.replace(/_[A-Za-z0-9-]+$/, "") } : {}) });
@@ -369,6 +421,10 @@ export class VoiceSessionController {
       responseId: null,
       itemState: "in_context",
       timer: null,
+      textReplace: "none",
+      textItemId: null,
+      replaceTimer: null,
+      forcedPropose: false,
     };
     this.assistantInterrupted = false;
     this.speechActive = false;
@@ -448,25 +504,72 @@ export class VoiceSessionController {
     await this.flush();
   }
 
-  private deleteItem(c: Candidate) {
-    if (c.itemState !== "in_context" || this.closed) return;
+  private deleteItem(c: Candidate, retry = false) {
+    if ((c.itemState !== "in_context" && !(retry && c.itemState === "delete_failed")) || this.closed) return;
     const ok = this.deps.send({ type: "conversation.item.delete", item_id: c.itemId, event_id: `gate_del_${c.itemId}` });
     c.itemState = ok === false ? "delete_failed" : "delete_requested";
     this.record({ kind: "item_delete_requested", turnId: `turn_${c.seq}`, ...(ok === false ? { code: "SEND_FAILED" } : {}) });
   }
 
-  /** Text input mode: the validated transcript replaces the audio item (never both). */
+  /**
+   * Text input mode: the validated transcript replaces the audio item, never
+   * both. Strictly sequenced on provider acknowledgements:
+   * delete audio -> conversation.item.deleted -> create text item (our id) ->
+   * conversation.item.added -> the turn may get its one response (flush).
+   * Any failure or timeout never falls back to the audio: the turn becomes a
+   * clarify (the assistant asks the user to repeat).
+   */
   private replaceWithText(c: Candidate) {
-    if (c.itemState !== "in_context" || this.closed || !c.transcript) return;
-    const deleted = this.deps.send({ type: "conversation.item.delete", item_id: c.itemId, event_id: `gate_del_${c.itemId}` });
-    if (deleted === false) return; // keep the audio item rather than lose the turn
-    this.deps.send({
+    if (this.closed || !c.transcript) return;
+    if (c.itemState !== "in_context") {
+      void this.failReplace(c, "audio_item_unavailable");
+      return;
+    }
+    const ok = this.deps.send({ type: "conversation.item.delete", item_id: c.itemId, event_id: `gate_del_${c.itemId}` });
+    if (ok === false) {
+      c.textReplace = "failed";
+      c.decision = "clarify";
+      c.reason = "text_replace_failed:send_failed";
+      return;
+    }
+    c.itemState = "delete_requested";
+    c.textReplace = "deleting";
+    this.armReplaceTimer(c, "delete");
+    this.record({ kind: "item_delete_requested", turnId: `turn_${c.seq}`, reason: "text_mode" });
+  }
+
+  private async createTextItem(c: Candidate) {
+    if (c.replaceTimer) clearTimeout(c.replaceTimer);
+    c.replaceTimer = null;
+    if (this.closed) return;
+    c.textItemId = `gtx_${c.seq}_${randomUUID().slice(0, 8)}`;
+    const ok = this.deps.send({
       type: "conversation.item.create",
       event_id: `gate_txt_${c.itemId}`,
-      item: { type: "message", role: "user", content: [{ type: "input_text", text: c.transcript }] },
+      item: { id: c.textItemId, type: "message", role: "user", content: [{ type: "input_text", text: c.transcript }] },
     });
-    c.itemState = "replaced_by_text";
-    this.record({ kind: "item_replaced_by_text", turnId: `turn_${c.seq}` });
+    if (ok === false) return this.failReplace(c, "send_failed");
+    c.textReplace = "creating";
+    this.armReplaceTimer(c, "create");
+  }
+
+  private armReplaceTimer(c: Candidate, stage: "delete" | "create") {
+    if (c.replaceTimer) clearTimeout(c.replaceTimer);
+    c.replaceTimer = setTimeout(() => void this.handle({ type: "gate.replace_timeout", item_id: c.itemId, stage }), REPLACE_ACK_TIMEOUT_MS);
+    c.replaceTimer.unref?.();
+  }
+
+  private async failReplace(c: Candidate, why: string) {
+    if (c.replaceTimer) clearTimeout(c.replaceTimer);
+    c.replaceTimer = null;
+    c.textReplace = "failed";
+    c.decision = "clarify";
+    c.reason = `text_replace_failed:${why}`;
+    c.handled = false;
+    // Never leave the unverified audio in context.
+    if (c.itemState === "in_context" || c.itemState === "delete_failed") this.deleteItem(c, true);
+    this.record({ kind: "text_replace_failed", turnId: `turn_${c.seq}`, reason: why });
+    await this.flush();
   }
 
   /**
@@ -479,7 +582,7 @@ export class VoiceSessionController {
     if (!this.guarded || this.closed) return;
     if (this.speechActive || this.responseActive || this.responsePending) return;
     const all = [...this.candidates.values()];
-    if (all.some((c) => c.decision === "pending")) return;
+    if (all.some((c) => c.decision === "pending" || c.textReplace === "deleting" || c.textReplace === "creating")) return;
     const latest = [...all].reverse().find((c) => c.decision !== "rejected");
     if (latest && !latest.handled) {
       for (const c of all) if (c.seq <= latest.seq) c.handled = true;
@@ -526,6 +629,11 @@ export class VoiceSessionController {
         instructions: `${buildAssistantInstructions("voice", state)}\n\n${kind === "clarify" ? CLARIFY_NOTE : RESUME_NOTE}`,
         tool_choice: "none",
       };
+    } else if (kind === "turn" && candidate && (await this.shouldForcePropose(candidate))) {
+      // The user stated or spelled a name: the response must be the tool call
+      // itself, so nothing is spoken before the result (no "I'll record that…").
+      candidate.forcedPropose = true;
+      response = { tool_choice: { type: "function", name: "propose_answers" } };
     }
     const ok = this.deps.send({ type: "response.create", event_id: eventId, ...(response ? { response } : {}) });
     if (ok === false) {
@@ -535,10 +643,29 @@ export class VoiceSessionController {
     if (this.guarded) this.responsePending = { kind, candidate, eventId };
     this.record({
       kind: "response_requested",
-      reason: kind,
+      reason: candidate?.forcedPropose && kind === "turn" ? "turn:forced_propose" : kind,
       ...(candidate ? { turnId: `turn_${candidate.seq}` } : {}),
       ...(forResponseId ? { responseId: forResponseId } : {}),
     });
+  }
+
+  /**
+   * True when the accepted answer contains an explicit name statement or
+   * spelling for the (unconfirmed) first name, and it is not simply repeating
+   * the pending proposal (e.g. "Yes, Maria" while confirming).
+   */
+  private async shouldForcePropose(c: Candidate): Promise<boolean> {
+    const state = await this.deps.repo.getState(this.deps.scope.sessionId);
+    const answer = state?.answers["applicant.first_name"];
+    if (!answer || answer.status === "confirmed") return false;
+    const turns = [...this.candidates.values()]
+      .filter((x) => x.seq <= c.seq && x.decision === "accepted" && x.transcriptStatus === "completed" && x.transcript)
+      .map((x) => ({ userTurnSeq: x.seq, transcript: x.transcript!, logprobs: x.logprobs }));
+    const r = resolveNameEvidence(turns);
+    if (r.status !== "resolved" && r.status !== "ambiguous") return false;
+    if (r.statement === "bare") return false;
+    if (r.status === "resolved" && answer.proposed && sameName(answer.proposed.value, r.candidate!)) return false;
+    return true;
   }
 
   /** Guarded staleness: a newer user turn that was not rejected (or still pending). */
@@ -549,7 +676,8 @@ export class VoiceSessionController {
   }
 
   private waitForDecisions(timeoutMs: number): Promise<void> {
-    const pending = () => this.speechActive || [...this.candidates.values()].some((c) => c.decision === "pending");
+    const pending = () =>
+      this.speechActive || [...this.candidates.values()].some((c) => c.decision === "pending" || c.textReplace === "deleting" || c.textReplace === "creating");
     if (!pending() || this.closed) return Promise.resolve();
     return new Promise((resolve) => {
       const end = Date.now() + timeoutMs;
@@ -698,7 +826,21 @@ export class VoiceSessionController {
         turn: this.turnContextFor(response.id), // computed after the wait: newer speech => stale
         ...(evidence ? { evidence } : {}),
       });
-      this.sendOutput(callId, result);
+      let output: unknown = result;
+      if (call.name === "propose_answers") {
+        if (result.ok) this.nameFailures = 0;
+        else if (result.code.startsWith("PROPOSAL_")) {
+          this.nameFailures += 1;
+          if (this.nameFailures >= NAME_ATTEMPTS_BEFORE_TYPED_OFFER) {
+            output = {
+              ...result,
+              offerTypedInput: true,
+              message: `${result.message} This was attempt ${this.nameFailures}. Do not just ask again: offer to let the user type the name in the box on screen, or spell it slowly.`,
+            };
+          }
+        }
+      }
+      this.sendOutput(callId, output);
       this.record({
         kind: "tool_executed",
         responseId: response.id,

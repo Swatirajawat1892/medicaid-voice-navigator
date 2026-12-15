@@ -27,6 +27,15 @@ Remaining development window is Saturday evening + Sunday + Monday (14 Dec). Tim
 - [x] Regression tests (deterministic) and real-WebRTC smoke scenarios incl. silence and noise-only fixtures.
 - [ ] **Owner human microphone test (docs/HUMAN_TESTING.md, P1–P12 + A/B).** Not complete until done.
 
+## TASK-002.3 — Answer grounding, spelling, conversational quality (P0) — implemented 2026-12-15, awaiting owner microphone test and review
+- [x] Diagnose the reported "Surbhi, S-U-R-B-H-I" failure (synthetic reproduction; cause: evidence validation ignored the confident spelling).
+- [x] Audio vs text input mode compared over real WebRTC; text mode sequenced on delete/create acknowledgements.
+- [x] Deterministic spelling resolution (formats, split turns, corrections, hyphen/space/apostrophe names); ambiguous letters asked specifically; raw evidence kept.
+- [x] Proposals bound to the current answer (superseded and third-party names rejected).
+- [x] No pre-tool speech (forced tool call for name statements); short read-back from the tool result; typed-input offer after 2 failures.
+- [x] Regression evaluation (deterministic + real WebRTC, synthetic).
+- [ ] **Owner human microphone test** (docs/HUMAN_TESTING.md, TASK-002.3 rows).
+
 ## TASK-003 — Domain + persistence (P0)
 - [ ] PostgreSQL state, schema and transactional executor; members and 25–35 selected logical fields; confirmation, correction, deferred answers, branching for non-applicant, A/E; scoped live UI. Tests E03–E12. Resume from canonical DB after reconnect.
 

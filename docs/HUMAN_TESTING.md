@@ -1,4 +1,4 @@
-# Human voice testing (TASK-002.1, TASK-002.2)
+# Human voice testing (TASK-002.1, TASK-002.2, TASK-002.3)
 
 Synthetic, fictional data only. Never say a real name, date of birth, SSN or address.
 
@@ -69,3 +69,22 @@ TASK-002.2 is **not complete** until the owner runs this section with a real mic
 6. For reference only: `VOICE_INPUT_GATE=off VOICE_TRANSCRIPTION_PROMPT=domain VOICE_NOISE_REDUCTION=off` reproduces the TASK-002.1 input behavior (proposal evidence still applies).
 
 Report per run: setting, microphone, headphones yes/no, room noise, pass/fail per P-row, and counts of accepted / rejected / clarify turns. Do not record or commit audio.
+
+## TASK-002.3: names and spelling (owner microphone test, required)
+
+Use your own synthetic test names (or the examples). For each row note: what the **First name** card shows (value, "from spelled · heard …"), the **Input turns** table (decision, `forced propose`), and how many times you had to repeat.
+
+| # | Say | Expected |
+|---|---|---|
+| N1 | "My first name is Surbhi, S-U-R-B-H-I." | Proposal **Surbhi** (from spelled). The assistant says nothing before the tool runs, then "I have Surbhi, spelled S-U-R-B-H-I. Is that right?" |
+| N2 | "My name is Surpi, spelled S-U-R-B-H-I." | **Surbhi** (spelling wins; card may show heard "Surpi"). |
+| N3 | Spell only: "S, U, R, B, H, I." | **Surbhi**. |
+| N4 | "My name is Sara, actually S-A-R-A-H." | **Sarah**. |
+| N5 | "My name is Maria." then "Actually, it's Marie." | **Marie**; Maria never comes back. |
+| N6 | "I'm Maria and this is my friend Emily." | **Maria**, never Emily. |
+| N7 | Mumble the last letters of a spelling | The assistant asks only for the unclear part ("Could you repeat the last two letters?"). |
+| N8 | Fail twice (e.g. say only "I'm ready." twice when asked for the name) | On the second failure the assistant offers the type-in box instead of asking the same way again. |
+| N9 | During "I have Surbhi, spelled …", talk over it | Audio stops, read-back marked interrupted, no confirmation. |
+| N10 | "Yes, that's correct." after a full read-back | Confirmed. |
+
+**A/B:** repeat N1–N6 with `VOICE_INPUT_MODE=text` (restart `dev:mastra`). In text mode the Input turns table should show `text ready` for accepted turns; any `text failed` turn must produce "please repeat", never a reply to the audio.

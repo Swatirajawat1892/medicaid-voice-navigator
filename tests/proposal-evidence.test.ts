@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { classifyAcknowledgement, evaluateProposalSupport, textSupportsName } from "@/core/harness/confirmation-evidence";
+import { classifyAcknowledgement, evaluateProposalSupport } from "@/core/harness/confirmation-evidence";
 import { valueTokenMinProb } from "@/core/transcript/quality";
 import { FIRST_NAME, proposeArgs, setup, utterance } from "./helpers";
 
 const turns = (...texts: (string | null)[]) => ({ kind: "utterances" as const, turns: texts.map((t, i) => utterance(i + 1, t, t === null ? "missing" : "completed")) });
 
-describe("proposal support (textSupportsName)", () => {
+const said = (text: string) => ({ kind: "text_message" as const, text });
+const support = (text: string, value: string) => evaluateProposalSupport(said(text), value);
+
+describe("proposal support: current answer only", () => {
   it.each([
     ["My first name is Maria.", "Maria"],
     ["Maria.", "Maria"],
@@ -17,19 +20,25 @@ describe("proposal support (textSupportsName)", () => {
     ["The applicant is my son, his name is Ravi.", "Ravi"],
     ["Mary Ann", "Mary Ann"],
     ["José", "Jose"],
-  ])("supported: %j -> %s", (text, value) => expect(textSupportsName(text, value)).toMatchObject({ verdict: "supported" }));
+  ])("supported: %j -> %s", (text, value) => expect(support(text, value)).toMatchObject({ verdict: "supported" }));
 
   it.each([
-    ["Great. Now let's start.", "Scott", "value_not_in_user_words"],
-    ["I'm ready.", "Brittany", "value_not_in_user_words"],
-    ["I'm ready.", "Ready", "not_a_name"],
-    ["Great. Now let's start.", "Great", "not_a_name"],
-    ["Okay, go ahead.", "Molly", "value_not_in_user_words"],
-    ["My friend's name is Emily.", "Emily", "third_party"],
-    ["Her name is Emily.", "Emily", "third_party"],
-    ["My daughter Lily is here.", "Lily", "third_party"],
-    ["We drove past Columbus and then stopped near the Maria Stein shrine for lunch.", "Maria", "no_naming_context"],
-  ])("unsupported: %j -> %s (%s)", (text, value, reason) => expect(textSupportsName(text, value)).toEqual({ verdict: "unsupported", reason }));
+    ["Great. Now let's start.", "Scott"],
+    ["I'm ready.", "Brittany"],
+    ["I'm ready.", "Ready"],
+    ["Great. Now let's start.", "Great"],
+    ["Okay, go ahead.", "Molly"],
+    ["My friend's name is Emily.", "Emily"],
+    ["Her name is Emily.", "Emily"],
+    ["My daughter Lily is here.", "Lily"],
+    ["We drove past Columbus and then stopped near the Maria Stein shrine for lunch.", "Maria"],
+    ["I'm Maria and this is my friend Emily.", "Emily"],
+    ["My name is Maria. Actually, it's Marie.", "Maria"],
+  ])("unsupported: %j -> %s", (text, value) => expect(support(text, value).verdict).toBe("unsupported"));
+
+  it("third-party statements are reported as such", () => {
+    expect(support("My friend's name is Emily.", "Emily")).toMatchObject({ verdict: "unsupported", reason: "third_party" });
+  });
 });
 
 describe("proposal support (evaluateProposalSupport)", () => {
@@ -53,8 +62,10 @@ describe("proposal support (evaluateProposalSupport)", () => {
     expect(evaluateProposalSupport({ kind: "ui_click" }, "Maria")).toMatchObject({ verdict: "unsupported" });
   });
 
-  it("only looks at recent turns", () => {
+  it("only the current answer counts: an older name is superseded", () => {
     expect(evaluateProposalSupport(turns("My name is Maria.", "ok", "ok", "ok", "Let's go."), "Maria")).toMatchObject({ verdict: "unsupported" });
+    expect(evaluateProposalSupport(turns("My name is Maria.", "Actually, my name is Marie."), "Maria")).toMatchObject({ verdict: "unsupported", reason: "not_the_current_answer" });
+    expect(evaluateProposalSupport(turns("My name is Maria.", "Actually, my name is Marie."), "Marie")).toMatchObject({ verdict: "supported", value: "Marie" });
   });
 });
 

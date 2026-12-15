@@ -24,8 +24,9 @@ export const ERROR_MESSAGES = {
   CONFIRMATION_REQUIRES_USER_REPLY: "Confirmation requires the user's explicit reply after the read-back.",
   CONFIRMATION_NOT_AFFIRMATIVE: "The user's reply was not a confirmation. Do not confirm; ask what the correct value is.",
   CONFIRMATION_EVIDENCE_UNCERTAIN: "The user's reply could not be verified as a clear yes. Ask them to answer yes or no, or to press Confirm on screen.",
-  PROPOSAL_NOT_SUPPORTED: "Nothing recorded: the user did not state this value as the applicant's first name. Never guess a name. Ask the user for the applicant's first name.",
-  PROPOSAL_EVIDENCE_UNCERTAIN: "Nothing recorded: the user's words could not be verified. Ask the user to repeat or spell the first name, or to type it on screen.",
+  PROPOSAL_NOT_SUPPORTED: "Nothing recorded: that is not the applicant's first name as the user last stated it. Never guess. Say briefly: \"I'm sorry, I didn't catch your name clearly. Could you repeat it?\"",
+  PROPOSAL_EVIDENCE_UNCERTAIN: "Nothing recorded: the user's words could not be verified. Say briefly: \"I'm sorry, I didn't catch your name clearly. Could you say it again and spell it?\"",
+  PROPOSAL_SPELLING_UNCERTAIN: "Nothing recorded: part of the name was unclear (the reason says which part). Ask only for that part, for example: \"I caught most of that. Could you repeat the last two letters?\"",
   INTERNAL_ERROR: "The operation failed and was not applied.",
 } as const;
 

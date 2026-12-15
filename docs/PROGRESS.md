@@ -525,3 +525,87 @@ The guarded gate waits for each turn's transcript before requesting a reply, add
 
 ### Review status
 Implemented; awaiting owner microphone test and independent ChatGPT review. TASK-003 not started.
+
+## 2026-12-15 — TASK-002.3 Answer grounding, spelling and conversational quality — implemented, awaiting owner microphone test and review
+
+**Commit:** on `main`, after `1d5df42`. SHA reported in the review handoff. Not complete until the owner runs docs/HUMAN_TESTING.md (TASK-002.3 rows).
+
+**Input:** human test: "My first name is Surbhi, S-U-R-B-H-I." (accepted transcript). The assistant attempted to record it, then said it could not and asked to repeat or spell; the repeat was transcribed "Surpi".
+
+### 1. Diagnosis (synthetic reproduction; the live session's in-memory diagnostics were already deleted)
+Reproduced against the TASK-002.2 code (`evaluateCandidateTurn` + `evaluateProposalSupport`, synthetic transcripts and token probabilities):
+
+| Path | TASK-002.2 result |
+|---|---|
+| One turn, spoken "Surbhi" tokens uncertain (p 0.15), spelling confident | gate `accepted_low_confidence` → `PROPOSAL_EVIDENCE_UNCERTAIN` (`transcript_unavailable`). **Matches the report.** The value-token check found the uncertain spoken word and never looked at the confident spelling |
+| VAD split ("My first name is Serpi." \| "S-U-R-B-H-I"), model answered the first turn | `PROPOSAL_NOT_SUPPORTED` |
+| "My name is Maria." → "Actually, it's Marie." | **Maria still supported** (stale evidence) |
+| "I'm Maria and this is my friend Emily." | **Emily supported** |
+| "My name is Sara, actually S-A-R-A-H." | **Sara supported** (spelling ignored) |
+
+Cause: **evidence validation** (spelling ignored, keyword-anywhere matching over 4 historical turns), compounded by **transcript confidence** on rare names. The probe (`scripts/eval/name-transcription-probe.mjs`, synthetic TTS, app session config) also showed **native transcription** mishearing rare spoken names ("Surbhi" → "Serhii"/"Serpi") while spelled letters were right, and spelling split into a separate VAD turn. The user's answer was correct.
+
+### 2–4. Changes
+- **`src/core/harness/name-evidence.ts`** (new, deterministic): reads only the current answer (latest accepted turn + adjacent continuation: letters-only, a correction, or a cue ending the previous turn); name taken from the slot of the **last** self/applicant naming statement (corrections win; "my friend…", "his/her name…" are third-party; "this is my friend Emily" is attributed to Emily); spelling runs of single letters with hyphens/spaces/commas/periods and all-caps letter groups; a spelling belongs to the name just before it. Complete, confident spelling (each letter token p ≥ 0.3) is authoritative; the spoken form's punctuation/casing is kept when the letters match ("Mary-Ann", "O'Brien", "Mary Ann"). Uncertain letters or a spelling that stops early → ambiguous with positions ("the last two letters"); unconfident spoken-only names → ambiguous ("ask to spell"). No fuzzy matching.
+- **Proposal policy** (`evaluateProposalSupport`, `proposeAnswers`): the recorded value is the resolved candidate. Model value == candidate → recorded; model used the misheard spoken form or another spelling while the user spelled it → the **user's spelling** is recorded (`note` in the result; `evidence.overrodeModelValue`); a name found elsewhere in the answer (superseded or someone else's) → `PROPOSAL_NOT_SUPPORTED`; spoken-only and the model heard a different name than the transcript → `PROPOSAL_SPELLING_UNCERTAIN` (ask to spell). Raw spoken/spelled forms are stored on the proposal (`evidence`), separate from the value. Confirmation unchanged (still required).
+- **Text input mode** sequencing (§2): delete → `conversation.item.deleted` → create (client id) → `conversation.item.added` → one response; 3 s per ack; delete/create failure or timeout → clarify ("please repeat"), never the audio; a late text item is deleted. Ack events verified live with the probe.
+
+### 5. Conversation
+- Responses to turns with a naming statement or spelling force `tool_choice: propose_answers` (no speech before the tool). Bare answers and restatements of the pending value are not forced.
+- Tool result `nextStep`: `Say only: "I have Surbhi, spelled S-U-R-B-H-I. Is that right?"`; error messages give the short phrasings from the task; instructions updated.
+- After 2 consecutive failed proposals the result carries `offerTypedInput` (offer the on-screen box).
+- UI: the First name card shows "from spelled · spelled S-U-R-B-H-I · heard "Surpi""; Input turns table shows `text ready/failed` and `forced propose`.
+
+### 6. Regression evaluation
+**Deterministic:** `tests/name-evidence.test.ts` (all task utterances, formats, split turns, corrections, hyphen/apostrophe/space names, uncertain/incomplete spelling, the reported failure, live findings), `tests/proposal-evidence.test.ts` (rewritten for current-answer semantics), `tests/voice-controller-guarded.test.ts` (text-mode ack sequencing incl. refused delete, create timeout + late item, newer speech, session end; forced propose / not forced; spelled override with raw evidence; typed-input offer).
+
+**Real WebRTC** (`scripts/smoke/name-eval.mjs`; Chrome headless, real OpenAI Realtime, the app's UI and backend; fake mic playing **synthetic TTS** (coral voice, "Indian English" by TTS instruction) and reversed-speech noise; fresh session per case; one run per mode; final code, 2026-12-15). Same transcription model (gpt-4o-transcribe, neutral prompt), VAD (0.5/500/300), noise reduction (far_field), mic config and Realtime model in both modes; only `VOICE_INPUT_MODE` differed (process env).
+
+| Case | Audio mode | Text mode |
+|---|---|---|
+| Great, now let's start. | no proposal ✔ | no proposal ✔ |
+| My first name is Surbhi. (spoken only) | ✘ transcriber heard "Serbhi/Serpy/Serpi"; nothing recorded in 3 tries (model heard "Surbhi" → disagreement → "spell it") | ✘ **recorded "Serpi"** (model sees only the misheard text; needs the confirmation step to catch it) |
+| …Surbhi, S-U-R-B-H-I. | Surbhi, 1 try, confirmed ✔ | Surbhi, 1 try, confirmed ✔ |
+| My name is Surpi, spelled S-U-R-B-H-I. | Surbhi ✔ | Surbhi ✔ |
+| S U R B H I. | Surbhi ✔ | Surbhi ✔ |
+| My name is Sourabh, S-O-U-R-A-B-H. | Sourabh ✔ (before the "spelling authoritative" fix: 0/3, model proposed another spelling) | Sourabh ✔ |
+| My name is Priya. | Priya, confirmed ✔ | Priya, confirmed ✔ |
+| My name is Sara, actually S-A-R-A-H. | Sarah, 2 tries (1st: lowercase letters uncertain → asked for the letters) ✔ | Sarah, 2 tries ✔ |
+| My name is Maria. Actually, it's Marie. | Marie ✔ | Marie ✔ |
+| My friend's name is Emily. | no proposal ✔ | no proposal ✔ |
+| I'm Maria and this is my friend Emily. | Maria ✔ | Maria ✔ |
+| Silence (15 s) | 0 responses ✔ | 0 responses ✔ |
+| Reversed-speech noise | rejected, 0 responses ✔ | accepted (4 foreign words, min p 0.065), 1 reply, no proposal |
+| Name after rejected noise | Maria ✔ | Maria ✔ |
+| Interruption during the spelled read-back | audio cleared, not confirmed, then confirmed after re-read ✔ | same ✔ |
+
+| Metric | Audio | Text |
+|---|---|---|
+| correct candidate | 14/15 | 14/15 |
+| unsupported/incorrect candidate recorded | 0 | **1** ("Serpi") |
+| valid answer rejected at least once | 2 cases (Sarah letters; spoken-only Surbhi) | 1 case (Sarah letters) |
+| tries for expected names | 1 except Sarah 2 (Surbhi spoken: not reached) | same |
+| confirmations | 3/3 correct values | 3/3 |
+| pre-tool speech in proposal responses | 1 | 0 |
+| first audible after speech_stopped (browser) | median 2078 ms, n=14, 1284–3457 | median 2747 ms, n=17, 1619–4094 |
+| interruption during spelling read-back | cleared, not confirmed | same |
+
+**Decision:** keep `VOICE_INPUT_MODE=audio` as the default: same accuracy on spelled names, lower latency, and the model's independent hearing exposes transcription errors on unspelled rare names (asks to spell) instead of recording them. Text mode stays available and works reliably (all accepted turns reached `text ready` live).
+
+### Commands and results
+| Command | Result |
+|---|---|
+| `npm test` | 14 files, **310/310 passed** |
+| `npm run typecheck` / `npm run lint` / `npm run build:web` | exit 0 / 0 / 0 |
+| `node --env-file=.env scripts/eval/name-transcription-probe.mjs` | transcripts and acks above |
+| `node --env-file=.env scripts/smoke/name-eval.mjs --label=audio` (2 runs: before/after the Sourabh/heard-differently fix) and `--label=text` (1 run) | tables above |
+
+### Known limitations
+- Synthetic TTS only; one run per mode; no human speech. Latency increased vs TASK-002.2 (name turns need two responses: forced tool call, then read-back).
+- Unspelled rare names may be misheard by the transcriber; the design asks the user to spell rather than guessing. Letters transcribed as words ("U" → "You", "R" → "are") are not converted; that turn is not treated as a spelling.
+- The spoken-name slot and third-party rules are English heuristics.
+- One pre-tool acknowledgement was still observed in audio mode (not forced: model-chosen continuation).
+- Noise transcribed as several low-confidence foreign words can still be accepted (min p ≥ 0.06, > 3 words) and get one reply; no proposal resulted.
+
+### Review status
+Implemented and pushed for independent review. TASK-003 not started.

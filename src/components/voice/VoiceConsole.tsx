@@ -188,6 +188,15 @@ function FieldCard({
               <span className="note">
                 ({presentation === "delivered" ? "read back to user" : presentation === "interrupted" ? "read-back interrupted" : "not yet read back"})
               </span>
+              {field.proposed.evidence && (
+                <span className="note" style={{ display: "block", marginTop: 2 }}>
+                  from {field.proposed.evidence.source}
+                  {field.proposed.evidence.spelled ? ` · spelled ${field.proposed.evidence.spelled.split("").join("-")}` : ""}
+                  {field.proposed.evidence.spoken && field.proposed.evidence.source === "spelled" && field.proposed.evidence.spoken !== field.proposed.value
+                    ? ` · heard "${field.proposed.evidence.spoken}"`
+                    : ""}
+                </span>
+              )}
             </>
           ) : (
             "—"
@@ -353,7 +362,11 @@ function TechPanel({ snapshot, micInfo }: { snapshot: SessionSnapshot | null; mi
                     <td>{t.decision}</td>
                     <td>{[t.reason, t.interruptedAssistant ? "interrupted assistant" : ""].filter(Boolean).join(" · ") || "—"}</td>
                     <td>{short(t.responseId)}</td>
-                    <td>{t.itemState}</td>
+                    <td>
+                      {t.itemState}
+                      {t.textReplace && t.textReplace !== "none" ? ` · text ${t.textReplace}` : ""}
+                      {t.forcedPropose ? " · forced propose" : ""}
+                    </td>
                   </tr>
                 ))}
             </tbody>

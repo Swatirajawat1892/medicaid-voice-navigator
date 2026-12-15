@@ -3,7 +3,13 @@ export interface FieldView {
   fieldId: string;
   label: string;
   status: "unanswered" | "proposed" | "confirmed";
-  proposed: { proposalId: string; value: string; presentation: "not_presented" | "delivered" | "interrupted"; createdVersion: number } | null;
+  proposed: {
+    proposalId: string;
+    value: string;
+    presentation: "not_presented" | "delivered" | "interrupted";
+    createdVersion: number;
+    evidence?: { source: "spoken" | "spelled" | "typed"; spoken: string | null; spelled: string | null; overrodeModelValue: boolean } | null;
+  } | null;
   confirmed: { proposalId: string; value: string; confirmedVersion: number } | null;
 }
 
@@ -52,6 +58,8 @@ export interface InputTurnView {
   interruptedAssistant: boolean;
   responseId: string | null;
   itemState: string;
+  textReplace?: string;
+  forcedPropose?: boolean;
 }
 
 export interface AudioConfigView {
