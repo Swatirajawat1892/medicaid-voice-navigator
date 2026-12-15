@@ -1,0 +1,169 @@
+{
+  "formId": "ohio_odm_07216",
+  "schemaVersion": "2025-11.1",
+  "revision": "Rev. 11/2025",
+  "widgetRangeFormat": "p05-w001..w004 means widgets w001 to w004 on page 5, inclusive",
+  "statuses": {
+    "implemented": "defined, validated, planned as a question and counted in progress",
+    "defined_only": "defined with rules and stable records, but not asked or counted as collected",
+    "manual_only": "completed by a person on the form; the engine stores no value",
+    "external_party": "completed by someone else, such as the employer",
+    "informational": "nothing to answer",
+    "requires_review": "not implemented until the source is clarified",
+    "deferred": "left for a later release"
+  },
+  "pdfIssues": [
+    {
+      "widgets": [
+        "p07-w015..w016",
+        "p24-w007..w010"
+      ],
+      "issue": "Person 1 'naturalized or derived citizen' Yes/No buttons belong to the radio group named for Appendix D Q22 (benefits in another state). Setting one can change the other."
+    },
+    {
+      "widgets": [
+        "p24-w007..w010"
+      ],
+      "issue": "Four overlapping buttons for one Yes/No question."
+    },
+    {
+      "widgets": [
+        "p07-w014"
+      ],
+      "issue": "The 'No' state of the citizenship question is named after the follow-up text."
+    },
+    {
+      "widgets": [
+        "p19-w019..w020"
+      ],
+      "issue": "Dollar amount boxes are named 'How Often'; the frequency boxes are p19-w021..w022."
+    },
+    {
+      "widgets": [
+        "p26-w144"
+      ],
+      "issue": "The 'N' box for Building has the tooltip 'Y'."
+    },
+    {
+      "widgets": [
+        "p05-w020..w021",
+        "p06-w021..w022",
+        "p07-w045..w048",
+        "p08-w009..w010",
+        "p10-w020..w021",
+        "p25-w005..w008"
+      ],
+      "issue": "Examples of Yes/No pairs built as independent, unnamed checkboxes ('undefined_…'): the PDF does not stop both from being checked."
+    },
+    {
+      "widgets": [
+        "p10-w039..w040",
+        "p11-w010..w011",
+        "p25-w027..w028",
+        "p26-w001..w002",
+        "p27-w001..w002"
+      ],
+      "issue": "Examples of Y/N table columns that are free-text boxes, not checkboxes."
+    },
+    {
+      "widgets": [
+        "p06-w001..w004"
+      ],
+      "issue": "Person 1 relationship is preprinted SELF and has no widget."
+    }
+  ],
+  "entries": [
+    {"id": "front.instructions", "section": "front_matter", "pages": [1], "question": "—", "title": "Who can apply, what is needed, what happens next, help contacts", "status": "informational"},
+    {"id": "front.estate_recovery_civil_rights", "section": "front_matter", "pages": [2], "question": "—", "title": "Estate recovery and civil rights notices", "status": "informational"},
+    {"id": "front.voter_notice", "section": "front_matter", "pages": [3], "question": "—", "title": "Voter registration notice", "status": "informational"},
+    {"id": "front.program_descriptions", "section": "front_matter", "pages": [4], "question": "—", "title": "Program descriptions (help text for Step 1 Q19-20)", "status": "informational"},
+    {"id": "step_1.name", "section": "step_1", "pages": [5], "question": "Q1", "title": "Contact name", "status": "implemented", "fieldIds": ["applicant.first_name", "applicant.middle_name", "applicant.last_name", "applicant.suffix"], "widgets": ["p05-w001..w004"], "needsReview": true, "notes": ["Step 1 says \"for you or for the person for whom you are applying\" and also asks for one adult contact. Contact, respondent and Person 1 are kept separate."]},
+    {"id": "step_1.home_address", "section": "step_1", "pages": [5], "question": "Q2-7", "title": "Home address", "status": "implemented", "fieldIds": ["applicant.home_address"], "widgets": ["p05-w005", "p05-w007..w011"]},
+    {"id": "step_1.homeless", "section": "step_1", "pages": [5], "question": "Q2", "title": "Homeless checkbox", "status": "implemented", "fieldIds": ["applicant.is_homeless"], "widgets": ["p05-w006"], "needsReview": true, "notes": ["No printed rule on whether an address is still needed."]},
+    {"id": "step_1.mailing_address", "section": "step_1", "pages": [5], "question": "Q8-13", "title": "Mailing address", "status": "implemented", "fieldIds": ["applicant.mailing_address_differs", "applicant.mailing_address"], "widgets": ["p05-w012..w017"]},
+    {"id": "step_1.phones", "section": "step_1", "pages": [5], "question": "Q14-15", "title": "Phone numbers", "status": "implemented", "fieldIds": ["applicant.phone", "applicant.other_phone"], "widgets": ["p05-w018..w019"]},
+    {"id": "step_1.email", "section": "step_1", "pages": [5], "question": "Q16", "title": "Email preference and address", "status": "implemented", "fieldIds": ["applicant.wants_email", "applicant.email"], "widgets": ["p05-w020..w022"]},
+    {"id": "step_1.language", "section": "step_1", "pages": [5], "question": "Q17", "title": "Preferred language", "status": "implemented", "fieldIds": ["applicant.preferred_language"], "widgets": ["p05-w023"]},
+    {"id": "step_1.voter_choice", "section": "step_1", "pages": [5], "question": "Q18", "title": "Voter registration choice", "status": "manual_only", "fieldIds": ["application.voter_registration_choice"], "widgets": ["p05-w024..w025"], "notes": ["Never defaulted."]},
+    {"id": "step_1.programs", "section": "step_1", "pages": [5], "question": "Q19", "title": "Health coverage programs", "status": "implemented", "fieldIds": ["application.health_programs"], "widgets": ["p05-w026..w029"]},
+    {"id": "step_1.additional_programs", "section": "step_1", "pages": [5], "question": "Q20", "title": "Help Me Grow and WIC", "status": "implemented", "fieldIds": ["application.additional_programs"], "widgets": ["p05-w030..w031"]},
+    {"id": "step_2.who_to_include", "section": "step_2", "pages": [6], "question": "—", "title": "Who to include on the application", "status": "informational", "notes": ["Guidance only. The engine does not decide who must be included."]},
+    {"id": "step_2.name", "section": "step_2", "pages": [6, 8, 23], "question": "Q1", "title": "Name", "status": "implemented", "fieldIds": ["person.first_name", "person.middle_name", "person.last_name", "person.suffix"], "widgets": ["p06-w001..w004", "p08-w001..w003", "p23-w001..w003"], "notes": ["Suffix is printed for Person 1 only."]},
+    {"id": "step_2.relationship", "section": "step_2", "pages": [8, 23], "question": "Q2", "title": "Relationship to Person 1", "status": "implemented", "fieldIds": ["person.relationship_to_person_1"], "widgets": ["p08-w004", "p23-w004"], "notes": ["Person 1 is preprinted SELF."]},
+    {"id": "step_2.date_of_birth", "section": "step_2", "pages": [6, 8, 23], "question": "Q3", "title": "Date of birth", "status": "implemented", "fieldIds": ["person.date_of_birth"], "widgets": ["p06-w005", "p08-w005", "p23-w005"]},
+    {"id": "step_2.sex", "section": "step_2", "pages": [6, 8, 23], "question": "Q4", "title": "Sex", "status": "implemented", "fieldIds": ["person.sex"], "widgets": ["p06-w006..w007", "p08-w006..w007", "p23-w006..w007"]},
+    {"id": "step_2.ssn", "section": "step_2", "pages": [6, 8, 23], "question": "Q5", "title": "Social Security number", "status": "manual_only", "fieldIds": ["person.ssn"], "widgets": ["p06-w008", "p08-w008", "p23-w008"]},
+    {"id": "step_2.address", "section": "step_2", "pages": [8, 23], "question": "P2/D Q6", "title": "Same address, or other address", "status": "implemented", "fieldIds": ["person.lives_with_person_1", "person.other_address"], "widgets": ["p08-w009..w011", "p23-w009..w011"]},
+    {"id": "step_2.tax_filing", "section": "step_2", "pages": [6, 8, 23], "question": "P1 Q6; P2/D Q7", "title": "Plans to file taxes", "status": "implemented", "fieldIds": ["person.plans_to_file_taxes"], "widgets": ["p06-w009..w010", "p08-w012..w013", "p23-w012..w013"]},
+    {"id": "step_2.tax_joint", "section": "step_2", "pages": [6, 8, 23], "question": "P1 Q6a; P2/D Q7a", "title": "Joint filing and spouse name", "status": "implemented", "fieldIds": ["person.files_jointly", "person.joint_spouse_name"], "widgets": ["p06-w011..w013", "p08-w014..w016", "p23-w014..w016"]},
+    {"id": "step_2.tax_dependents", "section": "step_2", "pages": [6, 8, 23], "question": "P1 Q6b; P2/D Q7b", "title": "Dependents", "status": "implemented", "fieldIds": ["person.claims_dependents", "person.dependent_names"], "widgets": ["p06-w014..w016", "p08-w017..w019", "p23-w017..w019"]},
+    {"id": "step_2.tax_claimed", "section": "step_2", "pages": [6, 8, 23], "question": "P1 Q6c; P2/D Q7c", "title": "Claimed as a dependent", "status": "implemented", "fieldIds": ["person.claimed_as_dependent", "person.tax_filer_name", "person.tax_filer_relationship"], "widgets": ["p06-w017..w020", "p08-w020..w023", "p23-w020..w023"]},
+    {"id": "step_2.married", "section": "step_2", "pages": [6, 8, 23], "question": "P1 Q7; P2/D Q8", "title": "Married", "status": "implemented", "fieldIds": ["person.is_married"], "widgets": ["p06-w021..w022", "p08-w024..w025", "p23-w024..w025"]},
+    {"id": "step_2.wants_coverage", "section": "step_2", "pages": [6, 8, 23], "question": "P1 Q8; P2/D Q9", "title": "Wants health coverage", "status": "implemented", "fieldIds": ["person.wants_health_coverage"], "widgets": ["p06-w023..w024", "p08-w026..w027", "p23-w026..w027"]},
+    {"id": "step_2.past_bills", "section": "step_2", "pages": [6, 8, 23], "question": "P1 Q9; P2/D Q10", "title": "Help with past medical bills", "status": "implemented", "fieldIds": ["person.wants_past_bill_help"], "widgets": ["p06-w025..w026", "p08-w028..w029", "p23-w028..w029"]},
+    {"id": "step_2.daily_activities", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q10; P2/D Q11", "title": "Daily activity limitation", "status": "implemented", "fieldIds": ["person.daily_activity_limitation"], "widgets": ["p07-w001..w002", "p08-w030..w031", "p23-w030..w031"]},
+    {"id": "step_2.care_request", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q11; P2/D Q12", "title": "In-home or nursing care", "status": "implemented", "fieldIds": ["person.requests_in_home_or_nursing_care"], "widgets": ["p07-w003..w004", "p08-w032..w033", "p23-w032..w033"]},
+    {"id": "step_2.pregnancy", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q12; P2/D Q13", "title": "Current pregnancy", "status": "implemented", "fieldIds": ["person.is_pregnant", "person.babies_expected", "person.expected_due_date"], "widgets": ["p07-w005..w008", "p08-w034..w037", "p23-w034..w037"], "needsReview": true, "notes": ["Person 2 prints \"Pregnancy end date\" for a current pregnancy; Person 1 and Appendix D print \"Expected due date (optional)\"."]},
+    {"id": "step_2.recent_pregnancy", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q13; P2/D Q14", "title": "Recent pregnancy", "status": "implemented", "fieldIds": ["person.recently_pregnant", "person.recent_pregnancy_babies", "person.recent_pregnancy_end_date"], "widgets": ["p07-w009..w012", "p08-w038..w041", "p23-w038..w041"], "needsReview": true, "notes": ["\"Recently\" is not defined."]},
+    {"id": "step_2.citizenship", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q14; P2/D Q15", "title": "Citizenship and naturalization", "status": "implemented", "fieldIds": ["person.is_us_citizen_or_national", "person.is_naturalized_citizen"], "widgets": ["p07-w013..w016", "p08-w042..w045", "p23-w042..w045"]},
+    {"id": "step_2.immigration_status", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q15; P2/D Q16", "title": "Eligible immigration status", "status": "implemented", "fieldIds": ["person.has_eligible_immigration_status"], "widgets": ["p07-w017..w018", "p08-w046..w047", "p23-w046..w047"]},
+    {"id": "step_2.immigration_document", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q15; P2/D Q16", "title": "Immigration document type and ID", "status": "manual_only", "fieldIds": ["person.immigration_document_type", "person.immigration_document_id"], "widgets": ["p07-w019..w020", "p08-w048..w049", "p23-w048..w049"]},
+    {"id": "step_2.immigration_history", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q15; P2/D Q16", "title": "In the U.S. since 1996; military family", "status": "implemented", "fieldIds": ["person.in_us_since_1996", "person.military_family"], "widgets": ["p07-w021..w024", "p08-w050..w053", "p23-w050..w053"], "needsReview": true, "notes": ["Printed inside the immigration question without its own condition. Asked for every non-citizen who wants coverage."]},
+    {"id": "step_2.caregiver", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q16; P2/D Q17", "title": "Main caregiver of a child under 19", "status": "implemented", "fieldIds": ["person.main_caregiver_of_child"], "widgets": ["p07-w025..w026", "p08-w054..w055", "p23-w054..w055"], "needsReview": true, "notes": ["The precondition (living with a child under 19) is never asked separately; a person can say it does not apply."]},
+    {"id": "step_2.school", "section": "step_2", "pages": [7, 8, 23], "question": "P1 Q17; P2/D Q18", "title": "School or training", "status": "implemented", "fieldIds": ["person.in_school", "person.school_type", "person.school_enrollment"], "widgets": ["p07-w027..w035", "p08-w056..w064", "p23-w056..w064"], "needsReview": true, "notes": ["No printed choice for elementary or high school."]},
+    {"id": "step_2.foster_care", "section": "step_2", "pages": [7, 9, 23], "question": "P1 Q18; P2/D Q19", "title": "Foster care at 18 or older", "status": "implemented", "fieldIds": ["person.foster_care_at_18", "person.foster_care_entered", "person.foster_care_left", "person.foster_care_state"], "widgets": ["p07-w036..w040", "p09-w001..w005", "p23-w065..w069"]},
+    {"id": "step_2.incarceration", "section": "step_2", "pages": [7, 9, 24], "question": "P1 Q19; P2/D Q20", "title": "Incarceration", "status": "implemented", "fieldIds": ["person.is_incarcerated", "person.incarceration_date", "person.expected_release_date"], "widgets": ["p07-w041..w044", "p09-w006..w009", "p24-w001..w004"]},
+    {"id": "step_2.military", "section": "step_2", "pages": [7, 9, 24], "question": "P1 Q20; P2/D Q21", "title": "Military service", "status": "implemented", "fieldIds": ["person.served_in_military"], "widgets": ["p07-w045..w046", "p09-w010..w011", "p24-w005..w006"]},
+    {"id": "step_2.other_state_benefits", "section": "step_2", "pages": [7, 9, 24], "question": "P1 Q21; P2/D Q22", "title": "Benefits in another state", "status": "implemented", "fieldIds": ["person.benefits_in_other_state", "person.benefits_other_state_where"], "widgets": ["p07-w047..w049", "p09-w012..w014", "p24-w007..w011"], "needsReview": true, "notes": ["The form does not say which benefits."]},
+    {"id": "step_2.ethnicity", "section": "step_2", "pages": [7, 9, 24], "question": "P1 Q22; P2/D Q23", "title": "Hispanic or Latino (optional)", "status": "implemented", "fieldIds": ["person.hispanic_or_latino", "person.hispanic_other"], "widgets": ["p07-w050..w056", "p09-w015..w021", "p24-w012..w018"], "notes": ["No printed \"No\" choice."]},
+    {"id": "step_2.race", "section": "step_2", "pages": [7, 9, 24], "question": "P1 Q23; P2/D Q24", "title": "Race (optional)", "status": "implemented", "fieldIds": ["person.race", "person.race_other"], "widgets": ["p07-w057..w072", "p09-w022..w037", "p24-w019..w034"]},
+    {"id": "step_3.employment_status", "section": "step_3", "pages": [10], "question": "Step 3", "title": "Employed / self-employed / not employed", "status": "implemented", "fieldIds": ["income.employment_statuses"], "widgets": ["p10-w001..w003"], "needsReview": true, "notes": ["Household-level checkboxes; combining them is not explained."]},
+    {"id": "step_3.employment", "section": "step_3", "pages": [10], "question": "Q1", "title": "Current employment", "status": "implemented", "fieldIds": ["employment.employer_name", "employment.employer_address", "employment.gross_pay", "employment.pay_frequency", "employment.pay_frequency_other"], "widgets": ["p10-w004..w019"]},
+    {"id": "step_3.left_job", "section": "step_3", "pages": [10], "question": "Q2", "title": "Left a job in the past 90 days", "status": "implemented", "fieldIds": ["income.anyone_left_job", "income.people_who_left_job"], "widgets": ["p10-w020..w022"], "needsReview": true, "notes": ["The printed skips for self-employed and not employed also skip this question."]},
+    {"id": "step_3.self_employment", "section": "step_3", "pages": [10], "question": "Q3", "title": "Self-employment", "status": "implemented", "fieldIds": ["self_employment.work_type", "self_employment.gross_income", "self_employment.pay_frequency", "self_employment.pay_frequency_other"], "widgets": ["p10-w023..w038"]},
+    {"id": "step_3.other_income", "section": "step_3", "pages": [10], "question": "Q4", "title": "Other income this month", "status": "implemented", "fieldIds": ["income.other_types", "other_income.type", "other_income.other_type", "other_income.monthly_amount"], "widgets": ["p10-w039..w106"], "notes": ["Explicit N marks per row are not stored."]},
+    {"id": "step_3.yearly_income", "section": "step_3", "pages": [11], "question": "Q5", "title": "Yearly income", "status": "implemented", "fieldIds": ["income.varies_month_to_month", "yearly_income.this_year", "yearly_income.next_year"], "widgets": ["p11-w001..w009"]},
+    {"id": "step_3.expenses", "section": "step_3", "pages": [11], "question": "Q6", "title": "Expenses", "status": "implemented", "fieldIds": ["expenses.types", "expense.type", "expense.other_type", "expense.amount", "expense.frequency", "expense.frequency_other"], "widgets": ["p11-w010..w037"], "needsReview": true, "notes": ["Self-employment expenses have no printed row."]},
+    {"id": "step_4.ai_an", "section": "step_4", "pages": [11], "question": "Step 4 Q1", "title": "American Indian or Alaska Native household member", "status": "implemented", "fieldIds": ["household.has_ai_an_member"], "widgets": ["p11-w038..w039"]},
+    {"id": "step_5.current_coverage", "section": "step_5", "pages": [11], "question": "Step 5 Q1", "title": "Current health coverage", "status": "implemented", "fieldIds": ["coverage.anyone_enrolled", "current_coverage.type", "current_coverage.other_type", "current_coverage.covered_people", "current_coverage.insurance_name", "current_coverage.is_cobra", "current_coverage.is_retiree_plan", "current_coverage.is_limited_benefit"], "widgets": ["p11-w040..w052", "p11-w054..w060", "p11-w062..w063"], "needsReview": true, "notes": ["\"For anyone who needs health coverage\" prints no skip, so it is always asked."]},
+    {"id": "step_5.policy_numbers", "section": "step_5", "pages": [11], "question": "Step 5 Q1", "title": "Policy numbers", "status": "manual_only", "fieldIds": ["current_coverage.policy_number"], "widgets": ["p11-w053", "p11-w061"]},
+    {"id": "step_5.job_coverage", "section": "step_5", "pages": [11], "question": "Step 5 Q2", "title": "Coverage offered from a job", "status": "implemented", "fieldIds": ["coverage.job_coverage_offered"], "widgets": ["p11-w064..w065"]},
+    {"id": "step_6.statements", "section": "step_6", "pages": [12, 13], "question": "—", "title": "Rights, responsibilities and appeal statements", "status": "informational", "notes": ["Legal text the signer agrees to. Must be read by the signer, not summarized as consent."]},
+    {"id": "step_6.signature", "section": "step_6", "pages": [13], "question": "Step 6", "title": "Signature, date and representative checkbox", "status": "manual_only", "fieldIds": ["step_6.signed_by_representative", "step_6.signature", "step_6.signature_date"], "widgets": ["p13-w001..w003"]},
+    {"id": "step_7.return", "section": "step_7", "pages": [13], "question": "—", "title": "Where to return the application", "status": "informational"},
+    {"id": "languages", "section": "back_matter", "pages": [14, 15, 16], "question": "—", "title": "Language assistance notices", "status": "informational"},
+    {"id": "blank_pages", "section": "back_matter", "pages": [18, 20], "question": "—", "title": "Pages intentionally left blank", "status": "informational"},
+    {"id": "appendix_a.employee", "section": "appendix_a", "pages": [17], "question": "A Q1", "title": "Employee name", "status": "defined_only", "fieldIds": ["employer_coverage.employee_name"], "widgets": ["p17-w001"]},
+    {"id": "appendix_a.employee_ssn", "section": "appendix_a", "pages": [17], "question": "A Q2", "title": "Employee SSN", "status": "manual_only", "fieldIds": ["employer_coverage.employee_ssn"], "widgets": ["p17-w002"]},
+    {"id": "appendix_a.household", "section": "appendix_a", "pages": [17], "question": "A Q3", "title": "Household members eligible through the employer", "status": "defined_only", "fieldIds": ["employer_coverage_person.name", "employer_coverage_person.is_eligible", "employer_coverage_person.enrollment_date"], "widgets": ["p17-w003..w018"]},
+    {"id": "appendix_a.employer", "section": "appendix_a", "pages": [17], "question": "A Q4-12", "title": "Employer contact details", "status": "external_party", "fieldIds": ["employer_coverage.employer_name", "employer_coverage.contact", "employer_coverage.employer_address", "employer_coverage.employer_phone", "employer_coverage.ein", "employer_coverage.employer_email"], "widgets": ["p17-w019..w027"]},
+    {"id": "appendix_a.minimum_value", "section": "appendix_a", "pages": [17], "question": "A Q13", "title": "Minimum value standard", "status": "external_party", "fieldIds": ["employer_coverage.meets_minimum_value"], "widgets": ["p17-w028..w029"]},
+    {"id": "appendix_a.premium", "section": "appendix_a", "pages": [17], "question": "A Q14", "title": "Lowest-cost premium and frequency", "status": "external_party", "fieldIds": ["employer_coverage.lowest_premium", "employer_coverage.premium_frequency"], "widgets": ["p17-w030..w036"]},
+    {"id": "appendix_b.name", "section": "appendix_b", "pages": [19], "question": "B Q1", "title": "Name", "status": "defined_only", "fieldIds": ["person.first_name", "person.middle_name", "person.last_name"], "widgets": ["p19-w001..w004"], "notes": ["Taken from the linked household member."]},
+    {"id": "appendix_b.tribe", "section": "appendix_b", "pages": [19], "question": "B Q2", "title": "Tribe membership", "status": "defined_only", "fieldIds": ["ai_an_person.is_tribe_member", "ai_an_person.tribe_name"], "widgets": ["p19-w005..w010"]},
+    {"id": "appendix_b.services", "section": "appendix_b", "pages": [19], "question": "B Q3", "title": "Indian Health Service and tribal services", "status": "defined_only", "fieldIds": ["ai_an_person.received_ihs_service", "ai_an_person.eligible_for_ihs_service"], "widgets": ["p19-w011..w018"]},
+    {"id": "appendix_b.income", "section": "appendix_b", "pages": [19], "question": "B Q4", "title": "Income that may not be counted", "status": "defined_only", "fieldIds": ["ai_an_person.excluded_income_amount", "ai_an_person.excluded_income_frequency"], "widgets": ["p19-w019..w022"], "needsReview": true, "notes": ["One amount box for three kinds of source."]},
+    {"id": "appendix_c.applicant", "section": "appendix_c", "pages": [21], "question": "C1 Q1-2", "title": "Applicant name and SSN", "status": "manual_only", "fieldIds": ["representative.applicant_name", "representative.applicant_ssn"], "widgets": ["p21-w001..w002"]},
+    {"id": "appendix_c.representative", "section": "appendix_c", "pages": [21], "question": "C1 Q3-13", "title": "Authorized representative details", "status": "manual_only", "fieldIds": ["representative.name", "representative.title", "representative.organization", "representative.mailing_address", "representative.home_phone", "representative.work_phone", "representative.email"], "widgets": ["p21-w003..w013"]},
+    {"id": "appendix_c.authority", "section": "appendix_c", "pages": [21], "question": "C1 Q14-15", "title": "What the representative may do, and until when", "status": "manual_only", "fieldIds": ["representative.authorized_actions", "representative.other_actions", "representative.authority_until"], "widgets": ["p21-w014..w022"]},
+    {"id": "appendix_c.signatures", "section": "appendix_c", "pages": [21], "question": "C1 Q16-20", "title": "Signatures", "status": "manual_only", "fieldIds": ["representative.grantor_signature", "representative.grantor_signature_date", "representative.representative_signature", "representative.signature_title", "representative.representative_signature_date"], "widgets": ["p21-w023..w027"]},
+    {"id": "appendix_c.phi", "section": "appendix_c", "pages": [22], "question": "C2 Q1-6", "title": "Authorization to disclose protected health information", "status": "manual_only", "fieldIds": ["representative.applicant_name", "representative.applicant_ssn", "phi_authorization.information", "phi_authorization.purpose", "phi_authorization.expires", "phi_authorization.signature", "phi_authorization.signature_date", "phi_authorization.signer_authority"], "widgets": ["p22-w001..w007"], "notes": ["Needed only if the authorization covers PHI. The signer-authority answer has no widget."]},
+    {"id": "appendix_e.name", "section": "appendix_e", "pages": [25], "question": "E Q1", "title": "Name", "status": "defined_only", "fieldIds": ["person.first_name", "person.middle_name", "person.last_name"], "widgets": ["p25-w001..w004"], "needsReview": true, "notes": ["Taken from the linked household member. The form does not say how to choose who is listed when only a program in Step 1 Q19 was selected."]},
+    {"id": "appendix_e.medicare", "section": "appendix_e", "pages": [25], "question": "E Q2", "title": "Medicare entitlement", "status": "defined_only", "fieldIds": ["abd_person.has_medicare"], "widgets": ["p25-w005..w008"]},
+    {"id": "appendix_e.medicare_number", "section": "appendix_e", "pages": [25], "question": "E Q2", "title": "Medicare number", "status": "manual_only", "fieldIds": ["abd_person.medicare_number"], "widgets": ["p25-w009..w010"]},
+    {"id": "appendix_e.blind", "section": "appendix_e", "pages": [25], "question": "E Q3", "title": "Blindness", "status": "defined_only", "fieldIds": ["abd_person.is_blind"], "widgets": ["p25-w011..w014"]},
+    {"id": "appendix_e.care", "section": "appendix_e", "pages": [25], "question": "E Q4", "title": "In-home or nursing facility care", "status": "defined_only", "fieldIds": ["abd_person.requests_care", "abd_person.care_type"], "widgets": ["p25-w015..w022"]},
+    {"id": "appendix_e.rss", "section": "appendix_e", "pages": [25], "question": "E Q5", "title": "Residential State Supplement", "status": "defined_only", "fieldIds": ["abd_person.wants_rss"], "widgets": ["p25-w023..w026"]},
+    {"id": "appendix_e.income", "section": "appendix_e", "pages": [25], "question": "E Q6", "title": "Additional income this month", "status": "defined_only", "fieldIds": ["abd_income.type", "abd_income.other_type", "abd_income.monthly_amount"], "widgets": ["p25-w027..w053"]},
+    {"id": "appendix_e.resources", "section": "appendix_e", "pages": [26], "question": "E Q7-8", "title": "Resources, accounts and policies", "status": "defined_only", "fieldIds": ["resource.type", "resource.other_type", "resource.value"], "widgets": ["p26-w001..w003", "p26-w005..w008", "p26-w010..w013", "p26-w015..w018", "p26-w020..w023", "p26-w025..w028", "p26-w030..w033", "p26-w035..w038", "p26-w040..w043", "p26-w045..w048", "p26-w050..w053", "p26-w055..w058", "p26-w060..w063", "p26-w065..w068", "p26-w070..w073", "p26-w075..w078", "p26-w080..w083", "p26-w085..w088", "p26-w090..w093", "p26-w095..w098", "p26-w100..w103", "p26-w105..w108", "p26-w110..w113", "p26-w115..w118", "p26-w120..w124", "p26-w126..w128", "p26-w130..w132", "p26-w134..w136", "p26-w138..w140", "p26-w142"], "notes": ["Q8 is overflow for Q7; both are one group."]},
+    {"id": "appendix_e.account_numbers", "section": "appendix_e", "pages": [26], "question": "E Q7-8", "title": "Account and policy numbers", "status": "manual_only", "fieldIds": ["resource.account_number"], "widgets": ["p26-w004", "p26-w009", "p26-w014", "p26-w019", "p26-w024", "p26-w029", "p26-w034", "p26-w039", "p26-w044", "p26-w049", "p26-w054", "p26-w059", "p26-w064", "p26-w069", "p26-w074", "p26-w079", "p26-w084", "p26-w089", "p26-w094", "p26-w099", "p26-w104", "p26-w109", "p26-w114", "p26-w119", "p26-w125", "p26-w129", "p26-w133", "p26-w137", "p26-w141"]},
+    {"id": "appendix_e.real_property", "section": "appendix_e", "pages": [26], "question": "E Q9", "title": "Real property", "status": "defined_only", "fieldIds": ["real_property.type", "real_property.address", "real_property.fair_market_value", "real_property.date_purchased", "real_property.date_listed_for_sale"], "widgets": ["p26-w143..w198"]},
+    {"id": "appendix_e.personal_property", "section": "appendix_e", "pages": [27], "question": "E Q10", "title": "Personal property", "status": "defined_only", "fieldIds": ["personal_property.type", "personal_property.other_type", "personal_property.date_obtained", "personal_property.fair_market_value"], "widgets": ["p27-w001..w026"]},
+    {"id": "appendix_e.vehicles", "section": "appendix_e", "pages": [27], "question": "E Q11", "title": "Motor vehicles", "status": "defined_only", "fieldIds": ["vehicle.type", "vehicle.year", "vehicle.make", "vehicle.model", "vehicle.fair_market_value"], "widgets": ["p27-w027..w056"]},
+    {"id": "appendix_e.transfers", "section": "appendix_e", "pages": [27], "question": "E Q12", "title": "Resources sold, traded or given away", "status": "defined_only", "fieldIds": ["resource_transfer.description", "resource_transfer.fair_market_value", "resource_transfer.date", "resource_transfer.amount_received"], "widgets": ["p27-w057..w086"]},
+    {"id": "appendix_e.expenses", "section": "appendix_e", "pages": [27], "question": "E Q13", "title": "Additional monthly expenses", "status": "defined_only", "fieldIds": ["abd_expense.type", "abd_expense.other_type", "abd_expense.monthly_amount"], "widgets": ["p27-w087..w117"]},
+    {"id": "voter_form.questions", "section": "voter_registration", "pages": [28], "question": "V1-14", "title": "Voter registration form: registration type, citizenship, age, name, addresses, birthdate, ID number, phone, previous address or name, signature, assister attestation", "status": "manual_only", "notes": ["A separate Secretary of State form (SEC4010). No fillable widgets and no logical fields: completed and mailed by the person."]},
+    {"id": "voter_form.board_use", "section": "voter_registration", "pages": [28], "question": "—", "title": "\"For board use only\" column", "status": "external_party", "notes": ["Completed by the board of elections."]},
+    {"id": "voter_form.instructions", "section": "voter_registration", "pages": [28, 29], "question": "—", "title": "Voter form eligibility, ID, absentee and mailing instructions", "status": "informational"}
+  ]
+}

@@ -48,3 +48,17 @@ details summary { cursor:pointer; color:var(--muted); font-size:13px; }
 .msg.user.candidate { background: #fff; border: 1px dashed var(--warn); opacity: 0.8; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
 tr.decision-rejected td, tr.decision-clarify td { color: var(--warn); }
+/* TASK-003A: /form-engine developer playground. */
+.ask { font-size: 18px; margin: 0 0 8px; }
+.note.inline { margin: 0; }
+.trace { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.9; list-style: none; }
+.card > .trace { padding-left: 0; }
+.scroll.tall { max-height: 340px; }
+button.link { border: 0; background: none; padding: 0 2px; color: var(--accent); font: inherit; text-align: left; }
+button.chip { cursor: pointer; padding: 3px 9px; border-radius: 999px; }
+tr.current td { background: var(--info-bg); }
+.pick { font-size: 14px; }
+.records { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-top: 10px; }
+.records .controls { margin-top: 8px; }
+.records button:not(.link) { padding: 4px 10px; font-size: 13px; }
+.fe input:not([type="checkbox"]), .fe select { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; max-width: 100%; }

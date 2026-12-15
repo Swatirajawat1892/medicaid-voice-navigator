@@ -609,3 +609,39 @@ Cause: **evidence validation** (spelling ignored, keyword-anywhere matching over
 
 ### Review status
 Implemented and pushed for independent review. TASK-003 not started.
+
+## 2026-12-15 — TASK-003A Reusable form engine and Ohio Medicaid form definition — implemented, awaiting review
+
+**Commit:** on `main`, after `e4b64d1`. SHA reported in the review handoff. TASK-003B not started.
+
+**Completed**
+- Read the whole official form (all 29 pages as text; all fillable pages and page 28 as images) and the 967-widget inventory. Analysis, rule inventory, 14 open ambiguities and PDF widget defects: `docs/FORM_ANALYSIS.md`.
+- Coverage manifest with every widget assigned exactly once: 46 implemented, 18 defined_only, 14 manual_only, 4 external_party and 10 informational entries.
+- Generic engine (`src/core/form-engine`): schema and registry validation, three-valued rules with traces, dependency graph, normalization and validation, repeatable records, answer lifecycle, planner, progress, review projection.
+- Ohio catalog: 189 fields, 18 groups, 13 sections. 104 fields implemented (Steps 1–5 and people), 42 defined_only (Appendices A, B, E), 34 manual_only, 9 external_party.
+- Developer playground at `/form-engine` (development only), synthetic three-person household.
+
+**Changed files**
+- **Added:** `src/core/form-engine/{types,schema,rule-types,rule-evaluator,dependency-graph,field-registry,section-registry,value-normalizer,field-validator,repeatable-groups,answer-lifecycle,question-planner,progress-calculator,review-projector,index}.ts`; `forms/ohio-medicaid/2025-11/` (`manifest.json`, `coverage-manifest.json`, `coverage.ts`, `define.ts`, `rules.ts`, `sections.ts`, `groups.ts`, `fields/*`, `index.ts`, `synthetic-application.ts`, and the owner's two source files); `src/app/form-engine/page.tsx`; `src/components/form-engine/*`; `tests/form-engine/*`; `docs/FORM_ANALYSIS.md`; `.gitattributes`
+- **Modified:** `tsconfig.json`, `vitest.config.ts` (`@forms` alias), `src/app/globals.css` (playground styles, scoped), docs. **No voice, harness, Mastra or existing catalog file changed.**
+
+**Commands and results**
+| Command | Result |
+|---|---|
+| `npm test` | 19 files, **421/421 passed** (310 existing + 111 new) |
+| `npm run typecheck` / `npm run lint` / `npm run build:web` | exit 0 / 0 / 0 |
+| `next start`, GET `/form-engine` | 404 in production, `/` 200 |
+| Playground driven in Chrome (scripted) | proposing a daily-activity limitation left Appendix E inactive, confirming it activated Appendix E; invalid date and net pay refused; empty start asks the first question; 0 API calls |
+| Voice regression: `voice-smoke.mjs --scenario=main` | SMOKE PASSED (real WebRTC, synthetic speech, 1 run) |
+| Voice regression: `name-eval.mjs --cases=surbhi_spelled,maria_emily,silence` | 3/3 passed |
+
+**Limitations**
+- The engine is not connected to voice, tools or storage; the voice app still uses its own one-field path.
+- Appendices A, B, C and E are not collected. They activate and are reported as unsupported; completion is never claimed.
+- The planner does not ask about defined_only, manual or employer fields.
+- Conversational wording is a first draft and has not been tried with people. English only.
+- For multi-row Y/N tables, unchosen types are not stored as explicit "No".
+- Each official label was checked automatically against the PDF text; the meaning of rules was checked by reading and needs an independent reviewer.
+- No PDF mapping or writing.
+
+**Review status:** awaiting owner and independent review, including the 14 ambiguities. The owner microphone tests for TASK-002.2 and TASK-002.3 are still not recorded as done.

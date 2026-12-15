@@ -5,7 +5,10 @@ import { defineConfig } from "vitest/config";
 // drive-letter casing of the cwd before Vitest starts.
 export default defineConfig({
   resolve: {
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: {
+      "@forms": fileURLToPath(new URL("./forms", import.meta.url)),
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+    },
   },
   test: {
     environment: "node",

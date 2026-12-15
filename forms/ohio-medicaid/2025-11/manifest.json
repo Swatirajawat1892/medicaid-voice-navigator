@@ -1,0 +1,18 @@
+{
+  "formId": "ohio_odm_07216",
+  "title": "Application for Health Coverage & Help Paying Costs (ODM 07216)",
+  "agency": "Ohio Department of Medicaid",
+  "revision": "Rev. 11/2025",
+  "schemaVersion": "2025-11.1",
+  "source": {
+    "pdf": "ODM07216fillx.pdf",
+    "sha256": "34584845cfcf34842c91caeeb8ff3d813c046c9b9febaac65182314e856609e9",
+    "pageCount": 29,
+    "widgetInventory": "ODM07216-widget-inventory.json",
+    "widgetInventorySha256": "f18650b5318ed1dcca2c2d9285d0c8b2ca7e7cc7631b4da6e2a541988e450bdb",
+    "widgetCount": 967,
+    "note": "Pages 1-27 are ODM 07216. Pages 28-29 are the Secretary of State voter registration form (SEC4010, revised 03/2025). Source files are never modified."
+  },
+  "coverageManifest": "coverage-manifest.json",
+  "pdfMapping": "none: logical IDs are not mapped to widgets in this version"
+}

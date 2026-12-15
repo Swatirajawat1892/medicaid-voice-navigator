@@ -36,8 +36,16 @@ Remaining development window is Saturday evening + Sunday + Monday (14 Dec). Tim
 - [x] Regression evaluation (deterministic + real WebRTC, synthetic).
 - [ ] **Owner human microphone test** (docs/HUMAN_TESTING.md, TASK-002.3 rows).
 
-## TASK-003 — Domain + persistence (P0)
-- [ ] PostgreSQL state, schema and transactional executor; members and 25–35 selected logical fields; confirmation, correction, deferred answers, branching for non-applicant, A/E; scoped live UI. Tests E03–E12. Resume from canonical DB after reconnect.
+## TASK-003A — Reusable form engine and Ohio form definition (P0) — implemented 2026-12-15, awaiting review
+Owner split the former TASK-003; the voice runtime is frozen for this task.
+- [x] Full source analysis (docs/FORM_ANALYSIS.md) and machine-readable coverage manifest (all 967 widgets, 29 pages).
+- [x] Generic engine `src/core/form-engine`: typed schema, registry validation, three-valued declarative rules, dependency graph, planner, repeatable records, answer lifecycle, progress, review.
+- [x] Versioned ODM 07216 catalog: Steps 1–5 and repeatable people implemented; Appendices A, B, E defined_only; C, signatures and voter form manual.
+- [x] Deterministic tests, synthetic three-person household, `/form-engine` developer playground.
+- [ ] Owner/reviewer decisions on the 14 ambiguities listed in FORM_ANALYSIS.md.
+
+## TASK-003B — Persistence and integration (P0) — not started, scope to be confirmed
+- [ ] From the former TASK-003: PostgreSQL state, transactional executor using the form engine, scoped live UI, resume from canonical DB after reconnect. Tests E03–E12.
 
 ## TASK-004 — Context and EMR (P0)
 - [ ] Dynamic ContextBuilder, typed synthetic EmrPrefillAdapter, source provenance, approved explanations, scoped tool registry. Show context inspector, rejected stale call, timeout fallback. Test E01/E02/E15. No live EMR.
