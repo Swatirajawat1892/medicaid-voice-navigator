@@ -71,8 +71,10 @@ export function describeAudioConfig(config: VoiceConfig) {
  * RealtimeSessionCreateRequest). Tools are generated from the same Zod specs
  * the executor validates against.
  */
-export function buildRealtimeSession(config: VoiceConfig, state: ApplicationState): RealtimeSessionCreateRequest {
-  const tools = (Object.keys(TOOL_SPECS) as ToolName[]).map((name) => ({
+export function buildRealtimeSession(config: VoiceConfig, state: ApplicationState | { instructions: string }): RealtimeSessionCreateRequest {
+  // A saved application sends its instructions and tools with every reply (TASK-003D).
+  const own = "instructions" in state ? state : null;
+  const tools = own ? [] : (Object.keys(TOOL_SPECS) as ToolName[]).map((name) => ({
     type: "function" as const,
     name,
     description: TOOL_SPECS[name].description,
@@ -88,7 +90,7 @@ export function buildRealtimeSession(config: VoiceConfig, state: ApplicationStat
   return {
     type: "realtime",
     model: config.model,
-    instructions: buildAssistantInstructions("voice", state),
+    instructions: "instructions" in state ? state.instructions : buildAssistantInstructions("voice", state),
     output_modalities: ["audio"],
     // Token logprobs let the server and UI flag low-confidence user transcripts.
     ...(config.transcriptionModel !== "off" ? { include: ["item.input_audio_transcription.logprobs" as const] } : {}),

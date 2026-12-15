@@ -1,4 +1,4 @@
-import type { Provenance } from "@/core/form-engine";
+import type { Provenance } from "../form-engine";
 
 /**
  * Where a command came from, as established by server code. It decides the

@@ -1,0 +1,334 @@
+import type { FieldView, PersonView } from "../application/view";
+import { US_STATES } from "../form-engine/value-normalizer";
+import { evaluateProposalSupport, normalizeWords, type UtteranceTurn } from "../harness/confirmation-evidence";
+import { resolveNameEvidence, sameName } from "../harness/name-evidence";
+import { valueTokenMinProb } from "../transcript/quality";
+import { hasPhrase, readAmounts, readDates, readDigits, readEmails, readFrequencies, readPayBasis, readPlainYesNo, readPostpone, readsAsZero, readYesNo } from "./speech";
+
+/**
+ * Grounding: is the value the model wants to record what the user actually
+ * said? One policy per answer type. The model only suggests a reading; every
+ * policy derives its own reading from the accepted transcript and refuses
+ * anything the two do not agree on. A grounded value is still only a proposal.
+ */
+export type GroundingCode =
+  | "NO_REPLY" | "TRANSCRIPT_UNCERTAIN" | "NOT_WHAT_WAS_SAID" | "WRONG_PERSON" | "SPELLING_UNCERTAIN" | "ANSWER_YES_OR_NO" | "NOT_ASKED_YET" | "CHOICE_UNCLEAR" | "SEVERAL_READINGS"
+  | "DATE_INCOMPLETE" | "DATE_IMPOSSIBLE" | "BASIS_MISSING" | "NET_PAY" | "FREQUENCY_AMBIGUOUS" | "PERSON_UNCLEAR" | "PART_MISSING" | "USER_POSTPONED" | "NEEDS_SCREEN" | "INVALID_VALUE";
+
+export type Grounding =
+  /** `raw` goes to the form engine, which normalizes and validates it. */
+  | { ok: true; raw: unknown }
+  /** `ask`: what to ask the user. Fixed text, plus names or options already on the form. */
+  | { ok: false; code: GroundingCode; ask: string; /** An amount that was clear while something else was not. */ amount?: number };
+
+export interface GroundingInput {
+  field: FieldView;
+  /** What the model proposes, as received from the tool call. */
+  value: unknown;
+  /** Accepted user turns that can answer this question, oldest first. */
+  turns: readonly UtteranceTurn[];
+  /** All accepted turns, for names (a spelling can continue in the next turn). */
+  allTurns: readonly UtteranceTurn[];
+  /** The assistant asked exactly this question before the last turn. */
+  asked: boolean;
+  /** An amount from an earlier turn that only lacked its basis, and whether the basis was just asked. */
+  amount: number | null;
+  basisAsked: boolean;
+  people: readonly PersonView[];
+  speakerIsPrimary: boolean;
+  /** Spoken alternatives for choices: option value -> phrases. */
+  phrases: Readonly<Record<string, readonly string[]>>;
+}
+
+const MIN_VALUE_TOKEN_PROB = 0.2;
+const no = (code: GroundingCode, ask: string, extra: { amount?: number } = {}): Grounding => ({ ok: false, code, ask, ...extra });
+const yes = (raw: unknown): Grounding => ({ ok: true, raw });
+const text = (t: readonly UtteranceTurn[]) => t.map((x) => x.transcript ?? "").join(" ").trim();
+const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
+
+/** Data types with a tested policy. Anything else is completed on screen. */
+export const VOICE_TYPES: ReadonlySet<FieldView["dataType"]> = new Set(["person_name", "boolean", "enum", "multi_select", "date", "integer", "money", "record_refs", "text", "phone", "email", "address"]);
+
+export type VoiceSupport = "voice" | "screen";
+export const voiceSupport = (f: FieldView): VoiceSupport => (VOICE_TYPES.has(f.dataType) && !["manual", "external", "unsupported"].includes(f.state) ? "voice" : "screen");
+
+export function ground(i: GroundingInput): Grounding {
+  if (voiceSupport(i.field) !== "voice") return no("NEEDS_SCREEN", "This one can't be answered by voice. Say that it is filled in on screen or by hand.");
+  const last = i.turns.at(-1);
+  if (!last) return no("NO_REPLY", "Ask the question and wait for the answer.");
+  if (i.turns.some((t) => t.status !== "completed" || t.transcript === null)) return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that and ask again.");
+  if (last.quality?.unexpectedScripts.length || last.quality?.empty) return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that and ask again.");
+  const latest = last.transcript!;
+  const postponed = readPostpone(latest);
+  if ((postponed.later || (postponed.blank && i.field.dataType !== "multi_select")) && i.field.dataType !== "money") return no("USER_POSTPONED", "The user does not know or does not want to answer. Use defer_question.");
+
+  switch (i.field.dataType) {
+    case "person_name": return groundName(i);
+    case "boolean": return groundBoolean(i, latest);
+    case "enum": return i.field.choices.some((c) => c.value === "twice_monthly") ? groundFrequency(i, latest) : groundChoices(i, latest, false);
+    case "multi_select": return groundChoices(i, latest, true);
+    case "date": return groundDate(i, latest);
+    case "integer": return groundInteger(i, latest);
+    case "money": return groundMoney(i, latest);
+    case "record_refs": return groundPeople(i, latest);
+    case "text": return groundText(i);
+    case "phone": return groundPhone(i);
+    case "email": return groundEmail(i);
+    case "address": return groundAddress(i);
+    default: return no("NEEDS_SCREEN", "This one can't be answered by voice. Say that it is filled in on screen.");
+  }
+}
+
+/** The words that spell `value` were transcribed with confidence. Unknown confidence passes: the read-back still follows. */
+const confident = (turns: readonly UtteranceTurn[], value: string) => turns.every((t) => (valueTokenMinProb(t.logprobs, value) ?? 1) >= MIN_VALUE_TOKEN_PROB);
+
+function groundName(i: GroundingInput): Grounding {
+  if (typeof i.value !== "string") return no("INVALID_VALUE", "Ask for the name again.");
+  const about = i.field.aboutSpeaker ? "speaker" : "other";
+  const support = evaluateProposalSupport({ kind: "utterances", turns: [...i.allTurns] }, i.value, { about });
+  const r = support.resolution;
+  const words = (r?.status === "resolved" && r.source === "spoken" ? r.candidate! : "").split(/\s+/).filter(Boolean);
+  if (words.length > 1) {
+    // "Daniel Example" answers a first-name question with its first word and a last-name question with its last.
+    const part = i.field.address.fieldId.endsWith("last_name") ? words.at(-1)! : words[0]!;
+    if (sameName(part, i.value)) return yes(part);
+    if (!sameName(words.join(" "), i.value)) return no("NOT_WHAT_WAS_SAID", "Say you did not catch the name clearly and ask for it again.");
+  }
+  if (support.verdict === "supported") return yes(support.value ?? i.value);
+  if (support.verdict === "uncertain") {
+    if (support.reason === "transcript_unavailable" || support.reason === "transcript_unreliable") return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that and ask for the name again.");
+    const hint = support.reason.includes(": ") ? support.reason.split(": ").slice(1).join(": ") : "the spelling";
+    return no("SPELLING_UNCERTAIN", `Ask only about ${hint.replace(/ \(ask them to spell it\)/, "")}; ask the user to spell it slowly.`);
+  }
+  if (r?.status === "third_party") return no("WRONG_PERSON", about === "speaker" ? "The user named somebody else. Ask for their own name." : "The user gave their own name. Ask for the name of the person this question is about.");
+  return no("NOT_WHAT_WAS_SAID", "Say you did not catch the name clearly and ask for it again.");
+}
+
+function groundBoolean(i: GroundingInput, latest: string): Grounding {
+  const want = i.value === true || i.value === "yes" ? "yes" : i.value === false || i.value === "no" ? "no" : null;
+  // "Yes" only means something as the reply to this question.
+  if (!i.asked) return no("NOT_ASKED_YET", "Ask exactly this question first, then wait for the answer.");
+  const said = readYesNo(latest);
+  if (said === "unclear" || want === null) return no("ANSWER_YES_OR_NO", "Ask the question again and ask for a clear yes or no.");
+  return said === want ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask the question again and ask for a clear yes or no.");
+}
+
+/** Options named in the text. Longer phrases win, so "self-employed" is not also "employed". */
+export function matchChoices(said: string, choices: FieldView["choices"], phrases: GroundingInput["phrases"]): string[] {
+  let words = ` ${normalizeWords(said).join(" ")} `;
+  const candidates = choices
+    .flatMap((c) => [c.label, c.label.replace(/\([^)]*\)/g, ""), ...(phrases[c.value] ?? [])].map((p) => ({ value: c.value, phrase: normalizeWords(p.replace(/[-–—/]/g, " ")).join(" ") })))
+    .filter((c) => c.phrase)
+    .sort((a, b) => b.phrase.length - a.phrase.length);
+  const found = new Set<string>();
+  for (const c of candidates) {
+    if (words.includes(` ${c.phrase} `)) {
+      found.add(c.value);
+      words = words.replaceAll(` ${c.phrase} `, " | ");
+    }
+  }
+  return choices.map((c) => c.value).filter((v) => found.has(v));
+}
+
+const listChoices = (f: FieldView) => f.choices.slice(0, 5).map((c) => c.label).join("; ");
+
+function groundChoices(i: GroundingInput, latest: string, several: boolean): Grounding {
+  const wanted = (Array.isArray(i.value) ? i.value : [i.value]).map(String);
+  if (wanted.length === 0 || wanted.some((v) => !i.field.choices.some((c) => c.value === v))) return no("INVALID_VALUE", `Ask the user to choose: ${listChoices(i.field)}.`);
+  const said = latest.replace(/[-–—/]/g, " ");
+  let heard = matchChoices(said, i.field.choices, i.phrases);
+  const none = i.field.choices.find((c) => i.field.input.exclusive.includes(c.value));
+  const w = normalizeWords(latest);
+  if (heard.length === 0 && none && i.asked && (readPlainYesNo(latest) === "no" || hasPhrase(w, "none") || hasPhrase(w, "no one") || hasPhrase(w, "nobody") || hasPhrase(w, "nothing"))) heard = [none.value];
+  if (heard.length === 0) return no("CHOICE_UNCLEAR", `It was not clear which choice the user meant. Offer the choices: ${listChoices(i.field)}.`);
+  // Two choices in one sentence for a single answer, or options the model left out or added.
+  if (!several && heard.length > 1) return no("SEVERAL_READINGS", "The user named more than one choice. Ask which one it is.");
+  if (!same(heard, wanted)) return no("NOT_WHAT_WAS_SAID", several ? "Say which choices you heard and ask the user to name all that apply." : `Ask the user to choose: ${listChoices(i.field)}.`);
+  return yes(several ? heard : heard[0]);
+}
+
+function groundFrequency(i: GroundingInput, latest: string): Grounding {
+  const heard = readFrequencies(latest);
+  if (heard.length > 1) return no("FREQUENCY_AMBIGUOUS", "That can mean two different things. Ask: is that twice a month, every two weeks, or once a month?");
+  if (heard.length === 1) return heard[0] === i.value ? yes(i.value) : no("NOT_WHAT_WAS_SAID", "Ask how often, and offer: every week, every two weeks, twice a month, or once a month.");
+  const other = matchChoices(latest, i.field.choices, i.phrases);
+  if (other.length === 1 && other[0] === i.value) return yes(i.value);
+  return no("CHOICE_UNCLEAR", "Ask how often, and offer: every week, every two weeks, twice a month, or once a month.");
+}
+
+function groundDate(i: GroundingInput, latest: string): Grounding {
+  const partial = i.field.input.partialDate;
+  const usable = (t: string) => readDates(t).filter((d) => d.iso !== null && (d.problem === null || partial));
+  // A complete date in the latest turn wins (a correction); otherwise the parts given since the question.
+  let dates = usable(latest);
+  if (dates.length === 0) dates = usable(text(i.turns));
+  if (dates.length > 1) {
+    const corrected = /\b(no|sorry|actually|i mean|wait)\b/i.test(latest);
+    return corrected && dates.at(-1)!.iso === i.value ? yes(i.value) : no("SEVERAL_READINGS", "The user gave more than one date. Ask which one is right.");
+  }
+  if (dates.length === 1) return dates[0]!.iso === i.value ? yes(i.value) : no("NOT_WHAT_WAS_SAID", "Ask for the date again: month, day and year.");
+  const seen = readDates(text(i.turns));
+  if (seen.some((d) => d.problem === "IMPOSSIBLE")) return no("DATE_IMPOSSIBLE", "That date does not exist. Ask for the month, day and year again.");
+  if (seen.some((d) => d.problem === "NO_YEAR" || d.problem === "SHORT_YEAR")) return no("DATE_INCOMPLETE", "Ask for the year with all four digits. Do not fill it in yourself.");
+  if (seen.some((d) => d.problem === "NO_DAY")) return no("DATE_INCOMPLETE", "Ask for the missing month or day. Do not fill it in yourself.");
+  return no("NOT_WHAT_WAS_SAID", "Ask for the date: month, day and year.");
+}
+
+function groundInteger(i: GroundingInput, latest: string): Grounding {
+  const n = Number(i.value);
+  const w = normalizeWords(latest);
+  const heard = readAmounts(latest);
+  if (heard.length === 0 && w.includes("one")) heard.push(1);
+  if (heard.length === 0 && w.some((x) => x === "twins")) heard.push(2);
+  if (heard.length > 1) return no("SEVERAL_READINGS", "The user gave more than one number. Ask which one is right.");
+  if (heard.length === 0) return no("NOT_WHAT_WAS_SAID", "Ask for the number again.");
+  return heard[0] === n ? yes(n) : no("NOT_WHAT_WAS_SAID", "Ask for the number again.");
+}
+
+function groundMoney(i: GroundingInput, latest: string): Grounding {
+  const v = (i.value !== null && typeof i.value === "object" && !Array.isArray(i.value) ? i.value : { amount: i.value }) as { amount?: unknown };
+  const proposed = Number(String(v.amount ?? "").replace(/[$,\s]/g, ""));
+  if (String(v.amount ?? "").trim() === "" || !Number.isFinite(proposed)) return no("INVALID_VALUE", "Ask for the amount again.");
+  const heard = readAmounts(latest);
+  if (heard.length === 0 && readsAsZero(latest)) heard.push(0);
+  // Not knowing an amount is never zero.
+  if (heard.length === 0 && readPostpone(latest).later) return no("USER_POSTPONED", "The user does not know the amount. Use defer_question. Never record zero for an unknown amount.");
+  if (heard.length > 1) return no("SEVERAL_READINGS", "The user gave more than one amount. Ask which one is right.");
+  const amount = heard[0] ?? i.amount;
+  if (amount === null || amount === undefined) return no("NOT_WHAT_WAS_SAID", "Ask for the amount again.");
+  if (Math.abs(amount - proposed) > 0.004) return no("NOT_WHAT_WAS_SAID", "Ask for the amount again.", {});
+  if (!i.field.input.grossOnly) return yes(String(amount));
+  const basis = readPayBasis(text(i.turns)) ?? (i.basisAsked && readYesNo(latest) === "yes" ? "gross" : i.basisAsked && readYesNo(latest) === "no" ? "net" : null);
+  if (basis === "net") return no("NET_PAY", "The form needs the amount before taxes. Ask for the pay before taxes, or offer to skip it for now.");
+  if (basis !== "gross") return no("BASIS_MISSING", "Ask only: is that amount before taxes?", { amount });
+  return yes({ amount: String(amount), basis: "gross" });
+}
+
+export interface PeopleHeard {
+  ids: string[];
+  /** A name that fits more than one person. */
+  ambiguous: boolean;
+}
+
+const RELATION_WORDS = ["husband", "wife", "spouse", "partner", "son", "daughter", "mother", "father", "mom", "dad", "brother", "sister", "grandmother", "grandfather", "child", "stepson", "stepdaughter", "nephew", "niece"];
+const SAME_RELATION: Record<string, string> = { mom: "mother", dad: "father" };
+
+/** Finds known household members by first name, relationship or "me". Never creates or guesses one. */
+export function readPeople(said: string, people: readonly PersonView[], speakerIsPrimary: boolean): PeopleHeard {
+  const w = normalizeWords(said.replace(/['’]s\b/g, ""));
+  const ids = new Set<string>();
+  let ambiguous = false;
+  const bare = (p: PersonView) => normalizeWords((p.name ?? "").replace(/\(person \d+\)/i, "")).join(" ");
+  for (const name of new Set(people.map(bare).filter(Boolean))) {
+    if (!hasPhrase(w, name)) continue;
+    const hits = people.filter((p) => bare(p) === name);
+    const numbered = hits.filter((p) => hasPhrase(w, `person ${p.number}`));
+    if (numbered.length === 1) ids.add(numbered[0]!.recordId);
+    else if (hits.length > 1) ambiguous = true;
+    else ids.add(hits[0]!.recordId);
+  }
+  for (const r of RELATION_WORDS) {
+    if (!w.includes(r)) continue;
+    const hits = people.filter((p) => p.relationship && normalizeWords(p.relationship).some((x) => (SAME_RELATION[x] ?? x) === (SAME_RELATION[r] ?? r)));
+    // "my daughter Lucia" is already settled by the name.
+    if (hits.some((p) => ids.has(p.recordId))) continue;
+    if (hits.length === 1 && speakerIsPrimary) ids.add(hits[0]!.recordId);
+    else if (hits.length > 1) ambiguous = true;
+  }
+  const primary = people.find((p) => p.isPrimary);
+  if (speakerIsPrimary && primary && (w.some((x) => ["me", "mine", "myself"].includes(x)) || (ids.size === 0 && w.some((x) => ["i", "im", "ive"].includes(x))))) ids.add(primary.recordId);
+  if (["everyone", "everybody", "all of us", "all of them", "the whole family"].some((p) => hasPhrase(w, p)) || (people.length === 2 && (hasPhrase(w, "both of us") || hasPhrase(w, "both")))) people.forEach((p) => ids.add(p.recordId));
+  return { ids: people.map((p) => p.recordId).filter((id) => ids.has(id)), ambiguous };
+}
+
+function groundPeople(i: GroundingInput, latest: string): Grounding {
+  const allowed = i.people.filter((p) => i.field.choices.some((c) => c.value === p.recordId));
+  const names = allowed.map((p) => p.label).join(", ");
+  const wanted = (Array.isArray(i.value) ? i.value : [i.value]).map(String);
+  if (wanted.some((v) => !allowed.some((p) => p.recordId === v))) return no("INVALID_VALUE", `Ask which of these people it is: ${names}.`);
+  const heard = readPeople(latest, i.people, i.speakerIsPrimary);
+  if (heard.ambiguous) return no("PERSON_UNCLEAR", "That could be more than one person. Ask which one, using the person number.");
+  if (heard.ids.length === 0) return no("PERSON_UNCLEAR", `Ask which of these people it is: ${names}.`);
+  return same(heard.ids, wanted) ? yes(heard.ids) : no("NOT_WHAT_WAS_SAID", `Ask who exactly, out of: ${names}.`);
+}
+
+/** Every word of the value was said, in order and together. */
+function saidTogether(said: string, value: string): boolean {
+  const w = normalizeWords(said);
+  const v = normalizeWords(value);
+  return v.length > 0 && w.some((_, k) => v.every((x, n) => w[k + n] === x));
+}
+
+function groundText(i: GroundingInput): Grounding {
+  if (typeof i.value !== "string" || !i.value.trim()) return no("INVALID_VALUE", "Ask the question again.");
+  const turns = i.turns.slice(-2);
+  const t = [...turns].reverse().find((x) => saidTogether(x.transcript!, i.value as string));
+  if (!t) return no("NOT_WHAT_WAS_SAID", "Say what you heard is not clear and ask the user to repeat it.");
+  if (!confident([t], i.value)) return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that clearly and ask the user to repeat or spell it.");
+  return yes(i.value.trim());
+}
+
+function groundPhone(i: GroundingInput): Grounding {
+  const want = String(i.value).replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  const clean = (t: string) => readDigits(t).replace(/^1(?=\d{10}$)/, "");
+  const latest = clean(i.turns.at(-1)!.transcript!);
+  const heard = latest.length === 10 ? latest : clean(text(i.turns));
+  if (heard.length !== 10) return no("PART_MISSING", "The number needs ten digits. Ask for the whole number, digit by digit.");
+  return heard === want ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask for the whole number again, digit by digit.");
+}
+
+function groundEmail(i: GroundingInput): Grounding {
+  const heard = readEmails(i.turns.at(-1)!.transcript!);
+  if (heard.length !== 1) return no("NOT_WHAT_WAS_SAID", "Ask for the email address again, slowly, or suggest typing it on screen.");
+  return heard[0] === String(i.value).toLowerCase() ? yes(heard[0]) : no("NOT_WHAT_WAS_SAID", "Ask the user to repeat the email address slowly, or suggest typing it on screen.");
+}
+
+const STREET: Record<string, string> = { st: "street", ave: "avenue", av: "avenue", rd: "road", dr: "drive", ln: "lane", blvd: "boulevard", ct: "court", pl: "place", hwy: "highway", pkwy: "parkway", cir: "circle", ter: "terrace", n: "north", s: "south", e: "east", w: "west", apt: "apartment", ste: "suite" };
+const expand = (s: string) => normalizeWords(s).map((w) => STREET[w] ?? w);
+
+function groundAddress(i: GroundingInput): Grounding {
+  if (i.value === null || typeof i.value !== "object" || Array.isArray(i.value)) return no("INVALID_VALUE", "Ask for the address again.");
+  const v = i.value as Record<string, unknown>;
+  const said = text(i.turns);
+  const words = expand(said);
+  const digits = readDigits(said);
+  const heard = (part: unknown) => {
+    const p = expand(String(part));
+    return p.length > 0 && p.every((x) => words.includes(x) || (/^\d+$/.test(x) && digits.includes(x)));
+  };
+  const parts: [key: string, name: string][] = [["line1", "street address"], ["city", "city"], ["state", "state"], ["zip", "zip code"]];
+  for (const [key, name] of parts) {
+    const value = v[key];
+    if (typeof value !== "string" || !value.trim()) return no("PART_MISSING", `Ask for the ${name}.`);
+    // "OH" and "Ohio" are the same state.
+    const ok = heard(value) || (key === "state" && Object.entries(US_STATES).some(([code, name]) => [code, name].some((x) => x.toLowerCase() === value.trim().toLowerCase()) && (heard(code) || heard(name))));
+    if (!ok) return no(words.length && key !== "line1" ? "PART_MISSING" : "NOT_WHAT_WAS_SAID", `The ${name} was not clear. Ask for the ${name}.`);
+  }
+  const raw: Record<string, string> = Object.fromEntries(parts.map(([k]) => [k, String(v[k]).trim()]));
+  for (const key of ["unit", "county"]) if (typeof v[key] === "string" && (v[key] as string).trim()) {
+    if (!heard(String(v[key]).replace(/county/i, ""))) return no("NOT_WHAT_WAS_SAID", `The ${key} was not clear. Ask for the ${key}.`);
+    raw[key] = (v[key] as string).trim();
+  }
+  return yes(raw);
+}
+
+/** Whether the latest turn clearly contains an answer of this type, so that the reply must start with the tool call. */
+export function soundsLikeAnswer(i: Omit<GroundingInput, "value">): boolean {
+  const latest = i.turns.at(-1)?.transcript;
+  if (!latest || voiceSupport(i.field) !== "voice") return false;
+  switch (i.field.dataType) {
+    case "person_name": {
+      const r = resolveNameEvidence(i.allTurns.filter((t) => t.status === "completed" && t.transcript !== null).map((t) => ({ userTurnSeq: t.userTurnSeq, transcript: t.transcript!, logprobs: t.logprobs ?? null })), { about: i.field.aboutSpeaker ? "speaker" : "other" });
+      return r.status === "resolved" || r.status === "ambiguous";
+    }
+    case "boolean": return i.asked && readYesNo(latest) !== "unclear";
+    case "enum": return readFrequencies(latest).length > 0 || matchChoices(latest, i.field.choices, i.phrases).length > 0;
+    case "multi_select": return matchChoices(latest, i.field.choices, i.phrases).length > 0;
+    case "date": return readDates(latest).length > 0;
+    case "integer": case "money": return readAmounts(latest).length > 0 || readsAsZero(latest) || i.basisAsked;
+    case "record_refs": return readPeople(latest, i.people, i.speakerIsPrimary).ids.length > 0;
+    case "phone": return readDigits(latest).length >= 7;
+    case "email": return readEmails(latest).length > 0;
+    default: return false;
+  }
+}

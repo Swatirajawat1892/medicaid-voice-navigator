@@ -31,6 +31,28 @@ export const voiceRoutes = [
     method: "POST",
     handler: async (c) => guarded(c as unknown as Ctx, async () => c.json(await voiceSessions.create(), 201)),
   }),
+  // A saved application. The single-use grant comes in the body, never in the address.
+  registerApiRoute("/voice/application-sessions", {
+    method: "POST",
+    handler: async (c) =>
+      guarded(c as unknown as Ctx, async () => {
+        let body: unknown;
+        try {
+          body = await c.req.json();
+        } catch {
+          return c.json({ error: "VOICE_ACCESS_DENIED" }, 403);
+        }
+        return c.json(await voiceSessions.createForApplication(body), 201);
+      }),
+  }),
+  registerApiRoute("/voice/sessions/:id/application-changed", {
+    method: "POST",
+    handler: async (c) =>
+      guarded(c as unknown as Ctx, async () => {
+        voiceSessions.applicationChanged(sessionOf(c as unknown as Ctx));
+        return c.json({ ok: true });
+      }),
+  }),
   registerApiRoute("/voice/sessions/:id/call", {
     method: "POST",
     handler: async (c) =>

@@ -1,6 +1,6 @@
-import { createFormState, type FormRegistry, type FormState } from "@/core/form-engine";
-import { ohioMedicaidRegistry } from "@forms/ohio-medicaid/2025-11";
-import { syntheticHousehold } from "@forms/ohio-medicaid/2025-11/synthetic-application";
+import { createFormState, type FormRegistry, type FormState } from "../../core/form-engine";
+import { ohioMedicaidRegistry } from "../../../forms/ohio-medicaid/2025-11";
+import { syntheticHousehold } from "../../../forms/ohio-medicaid/2025-11/synthetic-application";
 
 /**
  * Every form version this release can open, by form ID and schema version.

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { type Actor, RepositoryError, type VoiceActor } from "@/core/application/repository";
+import { type Actor, RepositoryError, type VoiceActor } from "../../core/application/repository";
 import { type Pool, transaction } from "../db/pool";
-import { actorReference, guarded } from "./postgres-repository";
+import { actorReference, authorizeLocked, guarded } from "./postgres-repository";
 
 /**
  * Lets a voice session work on one application without ever seeing the
@@ -27,7 +27,10 @@ export interface VoiceAccess {
    * A new binding ends the previous one of the same application.
    */
   redeem(grant: string): Promise<{ actor: VoiceActor; applicationId: string } | null>;
-  /** Call when the voice session ends. Harmless if it already has. */
+  /**
+   * Call when the voice session ends. Harmless if it already has. When it
+   * returns, no command of this binding can be applied any more.
+   */
   end(actor: VoiceActor): Promise<void>;
 }
 
@@ -61,6 +64,9 @@ export function createVoiceAccess(pool: Pool): VoiceAccess {
             [hash(grant)],
           )).rows[0];
           if (!found) return null;
+          // Waiting for the lock takes time: check everything that can expire once more.
+          const valid = await c.query("SELECT 1 FROM voice_bindings WHERE id = $1 AND grant_expires_at > clock_timestamp()", [found.id]);
+          if (!valid.rowCount || !(await authorizeLocked(c, { sessionId: found.session_id }, found.application_id))) return null;
           await c.query("UPDATE voice_bindings SET ended_at = now() WHERE application_id = $1 AND redeemed_at IS NOT NULL AND ended_at IS NULL", [found.application_id]);
           await c.query("UPDATE voice_bindings SET redeemed_at = now(), expires_at = now() + make_interval(mins => $2) WHERE id = $1", [found.id, BINDING_MINUTES]);
           const actor: VoiceActor = { sessionId: found.session_id, voiceBindingId: found.id };
@@ -71,7 +77,13 @@ export function createVoiceAccess(pool: Pool): VoiceAccess {
 
     end: (actor) =>
       guarded(async () => {
-        await pool.query("UPDATE voice_bindings SET ended_at = now() WHERE id = $1 AND session_id = $2 AND redeemed_at IS NOT NULL AND ended_at IS NULL", [actor.voiceBindingId, actor.sessionId]);
+        await transaction(pool, async (c) => {
+          // Application lock first: waits for a command that is being applied, and blocks every later one.
+          const b = (await c.query<{ application_id: string; revision: number }>("SELECT b.application_id, a.revision FROM voice_bindings b JOIN applications a ON a.id = b.application_id WHERE b.id = $1 AND b.session_id = $2 FOR UPDATE OF a", [actor.voiceBindingId, actor.sessionId])).rows[0];
+          if (!b) return;
+          const r = await c.query("UPDATE voice_bindings SET ended_at = clock_timestamp() WHERE id = $1 AND redeemed_at IS NOT NULL AND ended_at IS NULL", [actor.voiceBindingId]);
+          if (r.rowCount) await c.query("INSERT INTO application_events (application_id, event_type, previous_revision, resulting_revision, actor_reference) VALUES ($1, 'voice.ended', $2, $2, $3)", [b.application_id, b.revision, actorReference(actor)]);
+        });
       }),
   };
 }

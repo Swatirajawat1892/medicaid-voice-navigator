@@ -1,8 +1,8 @@
 import { z } from "zod";
-import type { ApiErrorCode, ApplicationResponse, ExecuteResponse, ListResponse, ReconcileResponse, RemovalPreviewResponse, VoiceGrantResponse } from "@/core/application/api-types";
-import { CreateRequestSchema, EmptyRequestSchema, ExecuteRequestSchema, RemovalPreviewRequestSchema } from "@/core/application/command-schema";
-import { ExecutionContext } from "@/core/application/execution-context";
-import { type Actor, type ApplicationRepository, RepositoryError } from "@/core/application/repository";
+import type { ApiErrorCode, ApplicationResponse, ExecuteResponse, ListResponse, ReconcileResponse, RemovalPreviewResponse, VoiceGrantResponse } from "../../core/application/api-types";
+import { CreateRequestSchema, EmptyRequestSchema, ExecuteRequestSchema, RemovalPreviewRequestSchema } from "../../core/application/command-schema";
+import { ExecutionContext } from "../../core/application/execution-context";
+import { type Actor, type ApplicationRepository, RepositoryError } from "../../core/application/repository";
 import { SESSION_COOKIE, SESSION_DAYS, type SessionService } from "./sessions";
 import type { VoiceAccess } from "./voice-access";
 

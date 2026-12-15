@@ -1,4 +1,4 @@
-import type { RemovalImpact } from "@/core/form-engine";
+import type { RemovalImpact } from "../form-engine";
 import type { ApplicationSummary, CommandStatus, ExecuteResult, LoadedApplication, RepositoryErrorCode } from "./repository";
 
 /** Wire format shared by the API and the browser store. Types only: nothing from the server reaches the browser bundle. */

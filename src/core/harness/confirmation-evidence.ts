@@ -171,7 +171,7 @@ export interface SupportDecision {
  *   letter positions to ask about.
  * Only the latest answer counts: superseded names cannot be proposed.
  */
-export function evaluateProposalSupport(evidence: UserEvidence | undefined, value: string): SupportDecision {
+export function evaluateProposalSupport(evidence: UserEvidence | undefined, value: string, opts: { about?: "speaker" | "other" } = {}): SupportDecision {
   if (!evidence) return { verdict: "uncertain", reason: "no_evidence" };
   if (evidence.kind === "typed") {
     return sameName(evidence.value, value) ? { verdict: "supported", reason: "typed", value: evidence.value } : { verdict: "unsupported", reason: "typed_value_mismatch" };
@@ -194,7 +194,7 @@ export function evaluateProposalSupport(evidence: UserEvidence | undefined, valu
       .map((t) => ({ userTurnSeq: t.userTurnSeq, transcript: t.transcript!, logprobs: t.logprobs ?? null }));
     if (turns.at(-1)?.userTurnSeq !== last.userTurnSeq) return { verdict: "uncertain", reason: "transcript_unreliable" };
   }
-  const resolution = resolveNameEvidence(turns);
+  const resolution = resolveNameEvidence(turns, opts);
   switch (resolution.status) {
     case "third_party":
       return { verdict: "unsupported", reason: "third_party", resolution };

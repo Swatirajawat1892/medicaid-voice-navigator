@@ -1,7 +1,7 @@
 import {
   activeRecords, allAddresses, answerKey, type Applicability, calculateProgress, createEvaluator, displayValue, type FieldAddress, type FieldDef, fieldState, type FieldState, type FieldValue, type FormRegistry,
   type FormState, getAnswer, type ImplementationStatus, isRequired, openIssuesFor, planQuestions, projectReview, questionText, recordLabel, recordNumber, referenceChoices, reviewFlags, sourceFor,
-} from "@/core/form-engine";
+} from "../form-engine";
 
 /**
  * Everything the application UI shows, as plain serializable data. All rules,
@@ -14,6 +14,8 @@ export interface FieldView {
   sectionId: string;
   dataType: FieldDef["dataType"];
   question: string;
+  /** The question says "you": it is about the person who is answering. */
+  aboutSpeaker: boolean;
   help: string | null;
   choices: { value: string; label: string }[];
   /** Input rules the renderer needs; the engine still checks everything. */
@@ -105,6 +107,8 @@ export type StepView =
   | { kind: "add_record" | "more_records"; sectionId: string; groupId: string; text: string; tag: string | null; missingOptions: string[] };
 
 export interface ApplicationView {
+  formId: string;
+  schemaVersion: string;
   formTitle: string;
   formRevision: string;
   revision: number;
@@ -112,6 +116,10 @@ export interface ApplicationView {
   applicantName: string | null;
   sections: SectionView[];
   people: PersonView[];
+  /** The person answering is confirmed to be the primary person. */
+  speakerIsPrimary: boolean;
+  /** Question that holds a person's relationship to the primary person. */
+  relationshipFieldId: string | null;
   /** The current question, then everything else still to ask. */
   steps: StepView[];
   progress: { required: number; confirmed: number; percent: number | null };
@@ -141,6 +149,7 @@ export function projectApplication(registry: FormRegistry, state: FormState): Ap
       sectionId: f.section,
       dataType: f.dataType,
       question: questionText(registry, state, address, evaluator),
+      aboutSpeaker: f.question.self !== undefined && questionText(registry, state, address, evaluator) === f.question.self,
       help: f.help ?? null,
       choices:
         f.dataType === "record_refs"
@@ -213,6 +222,7 @@ export function projectApplication(registry: FormRegistry, state: FormState): Ap
   const applicantName = firstName(person1 && nameField ? { fieldId: nameField.id, recordId: person1.recordId } : null) ?? firstName(contactField ? { fieldId: contactField, recordId: null } : null);
   const inactiveLabel = (at: FieldAddress) => `${at.recordId ? `${recordLabel(registry, state, at.recordId)}: ` : ""}${sourceFor(registry, state, at)?.label ?? registry.field(at.fieldId)!.question.default}`;
   return {
+    formId: registry.form.formId, schemaVersion: registry.form.schemaVersion,
     formTitle: registry.form.title,
     formRevision: registry.form.revision,
     revision: state.revision,
@@ -236,6 +246,8 @@ export function projectApplication(registry: FormRegistry, state: FormState): Ap
       const named = registry.groupFields(r.groupId).some((f) => f.dataType === "person_name" && (getAnswer(state, { fieldId: f.id, recordId: r.recordId }).confirmed ?? getAnswer(state, { fieldId: f.id, recordId: r.recordId }).candidate));
       return { recordId: r.recordId, number, isPrimary: r.tag === people!.primaryTag, name: named ? label : null, label: named ? label : `Person ${number}`, relationship: rel?.confirmed ?? null, open: open.get(r.recordId) ?? 0 };
     }),
+    speakerIsPrimary: !!people && evaluator.rule(people.selfWhen, null).result === "true",
+    relationshipFieldId: people?.relationshipField ?? null,
     steps,
     progress: { required: progress.required, confirmed: progress.confirmed, percent: progress.percentOfKnownRequired },
     inactive: projectReview(registry, state).inactive.map((x) => ({ label: inactiveLabel(x.address), value: x.value, reason: x.reason })),

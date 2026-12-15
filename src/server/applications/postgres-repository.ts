@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { type ApplicationCommand, applyCommand, type CommandResult } from "@/core/application/commands";
-import { ExecuteRequestSchema } from "@/core/application/command-schema";
-import { type Channel, ExecutionContext } from "@/core/application/execution-context";
-import { type Actor, type ApplicationRepository, type ApplicationStatus, type ApplicationSummary, type ExecuteResult, type LoadedApplication, RepositoryError } from "@/core/application/repository";
-import { type ApplicationView, projectApplication } from "@/core/application/view";
-import { type FormRegistry, type FormState, removalImpact, restoreFormState } from "@/core/form-engine";
+import { type ApplicationCommand, applyCommand, type CommandResult } from "../../core/application/commands";
+import { ExecuteRequestSchema } from "../../core/application/command-schema";
+import { type Channel, ExecutionContext } from "../../core/application/execution-context";
+import { type Actor, type ApplicationRepository, type ApplicationStatus, type ApplicationSummary, type ExecuteResult, type LoadedApplication, RepositoryError } from "../../core/application/repository";
+import { type ApplicationView, projectApplication } from "../../core/application/view";
+import { type FormRegistry, type FormState, removalImpact, restoreFormState } from "../../core/form-engine";
 import { type Client, type Pool, transaction } from "../db/pool";
 import { auditEntry, fingerprint } from "./audit";
 import { findRegistry, startingState } from "./forms";
@@ -29,6 +29,35 @@ const COLUMNS = "a.id, a.form_id, a.schema_version, a.revision, a.state, a.statu
 const AUTHORIZED = `FROM applications a JOIN application_access x ON x.application_id = a.id JOIN demo_sessions s ON s.id = x.session_id
   WHERE x.session_id = $1 AND s.expires_at > now()
     AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM voice_bindings b WHERE b.id = $2 AND b.application_id = a.id AND b.session_id = x.session_id AND b.redeemed_at IS NOT NULL AND b.ended_at IS NULL AND b.expires_at > now()))`;
+/**
+ * AUTHORIZATION LINEARIZATION POINT for everything that changes an application.
+ *
+ * Call it directly after locking the application row. A command may have
+ * waited for that lock, and PostgreSQL then re-reads only the locked row; what
+ * the first query saw of the permission tables can be outdated. This second
+ * statement takes a new snapshot, compares with the real current time
+ * (now() would be the start of the transaction) and share-locks the permission
+ * rows until commit.
+ *
+ * Lock order everywhere: application, then access, session and binding.
+ * Ending or replacing a voice binding takes the application lock first too, so
+ * it waits for a command that passed this point, and every later command fails
+ * here. Expiry needs no lock: a command that passes just before the expiry
+ * time may commit shortly after it.
+ */
+export async function authorizeLocked(c: Client, actor: Actor, applicationId: string): Promise<boolean> {
+  const voice = actor.voiceBindingId !== undefined;
+  const r = await c.query(
+    `SELECT 1 FROM application_access x JOIN demo_sessions s ON s.id = x.session_id
+       ${voice ? "JOIN voice_bindings b ON b.application_id = x.application_id AND b.session_id = x.session_id" : ""}
+     WHERE x.application_id = $1 AND x.session_id = $2 AND s.expires_at > clock_timestamp()
+       ${voice ? "AND b.id = $3 AND b.redeemed_at IS NOT NULL AND b.ended_at IS NULL AND b.expires_at > clock_timestamp()" : ""}
+     FOR SHARE OF x, s${voice ? ", b" : ""}`,
+    [applicationId, actor.sessionId, ...(voice ? [actor.voiceBindingId] : [])],
+  );
+  return r.rowCount === 1;
+}
+
 const scope = (a: Actor) => [a.sessionId, a.voiceBindingId ?? null];
 
 /** What each channel may ask for. The form engine still decides whether it is valid. */
@@ -89,7 +118,7 @@ export function createPostgresRepository(pool: Pool, options: { today?: () => st
 
   const find = async (q: Pool | Client, actor: Actor, applicationId: string, lock: boolean): Promise<Row> => {
     const r = await q.query<Row>(`SELECT ${COLUMNS} ${AUTHORIZED} AND a.id = $3${lock ? " FOR UPDATE OF a" : ""}`, [...scope(actor), applicationId]);
-    if (!r.rows[0]) throw new RepositoryError("NOT_FOUND");
+    if (!r.rows[0] || (lock && !(await authorizeLocked(q as Client, actor, applicationId)))) throw new RepositoryError("NOT_FOUND");
     return r.rows[0];
   };
   const loaded = (row: Row): LoadedApplication => {
@@ -138,6 +167,13 @@ export function createPostgresRepository(pool: Pool, options: { today?: () => st
 
     load: (actor, applicationId) => guarded(async () => loaded(await find(pool, actor, applicationId, false))),
 
+    revision: (actor, applicationId) =>
+      guarded(async () => {
+        const r = await pool.query<{ revision: number }>(`SELECT a.revision ${AUTHORIZED} AND a.status <> 'archived' AND a.id = $3`, [...scope(actor), applicationId]);
+        if (!r.rows[0]) throw new RepositoryError("NOT_FOUND");
+        return r.rows[0].revision;
+      }),
+
     execute: (actor, applicationId, request, requestedContext) =>
       guarded(async () => {
         // Checked here and not only in the HTTP layer, so every channel passes the same gate.
@@ -146,7 +182,7 @@ export function createPostgresRepository(pool: Pool, options: { today?: () => st
         const { commandId, expectedRevision, command } = parsed.data as typeof request;
         const context = trustedContext(actor, requestedContext, command);
         return transaction(pool, async (c): Promise<ExecuteResult> => {
-          // The row lock makes everything below one at a time per application.
+          // The row lock makes everything below one at a time per application; `find` then checks the permission again.
           const row = await find(c, actor, applicationId, true);
           const { registry, state } = open(row);
           const view = (s: FormState): ApplicationView => projectApplication(registry, s);

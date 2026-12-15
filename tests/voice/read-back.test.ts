@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { buildReadBack, saysBack, speakable, statement } from "@/core/voice/read-back";
+import { fieldOf, household } from "./fixtures";
+
+const { ids } = household;
+const names = ["Maria", "Daniel", "Lucia"];
+const back = (fieldId: string, recordId: string | null, display: string, who: string | null = null) => buildReadBack(fieldOf(fieldId, recordId), display, names, who);
+
+describe("read-back sentences", () => {
+  it.each([["Do you want health coverage?", true, "you do want health coverage"], ["Do you want health coverage?", false, "you do not want health coverage"], ["Is Lucia pregnant?", false, "Lucia is not pregnant"], ["Will you file jointly with a spouse?", true, "you will file jointly with a spouse"],
+    ["Is anyone in the household American Indian or Alaska Native?", false, "no one in the household is American Indian or Alaska Native"], ["Did anyone in the household leave a job in the past 90 days?", true, "someone in the household did leave a job in the past 90 days"], ["If you live with at least one child under 19, are you the main person taking care of the child?", true, null]] as const)("%s %s", (q, a, s) => expect(statement(q, a, names)).toBe(s));
+  it("names are spelled; dates and money are spoken naturally", () => {
+    expect(back("person.first_name", ids.lucia, "Lucia").sentence).toBe("I have Lucia, spelled L-U-C-I-A. Is that right?");
+    expect(back("person.date_of_birth", ids.lucia, "11/20/2016", "Lucia").sentence).toBe("I have for Lucia: November 20, 2016. Is that right?");
+    expect(speakable(fieldOf("employment.gross_pay", ids.job1), "$1,200.00 gross")).toBe("$1,200 before taxes");
+  });
+});
+
+describe("whether the reply really said it", () => {
+  it.each([
+    ["person.first_name", "lucia", "Lucia", "I have Lucia, L, U, C, I, A. Is that right?", true], ["person.first_name", "lucia", "Lucia", "Is that right?", false], ["person.first_name", "lucia", "Lucia", "I have Luca. Is that right?", false],
+    ["person.date_of_birth", "lucia", "11/20/2016", "So that's November twentieth, twenty sixteen. Correct?", true], ["person.date_of_birth", "lucia", "11/20/2016", "November 2, 2016, right?", false],
+    ["person.wants_health_coverage", "lucia", "No", "I have: Lucia does not want health coverage. Is that right?", true], ["person.wants_health_coverage", "lucia", "No", "I have: Lucia does want health coverage. Is that right?", false], ["person.wants_health_coverage", "lucia", "Yes", "Okay, is that right?", false],
+    ["employment.gross_pay", "job1", "$850.00 gross", "I have eight hundred fifty dollars before taxes. Is that right?", true], ["employment.gross_pay", "job1", "$850.00 gross", "I have $815 before taxes.", false],
+    ["employment.pay_frequency", "job1", "Biweekly", "So you're paid biweekly. Is that right?", true], ["applicant.phone", null, "(614) 555-0100", "I have 614-555-0100. Right?", true],
+    ["income.employment_statuses", null, "Employed; Self-Employed", "I have employed, and self-employed. Is that right?", true], ["income.employment_statuses", null, "Employed; Self-Employed", "I have employed. Is that right?", false],
+    ["applicant.home_address", null, "100 Sample Street, 2B, Columbus, OH 43004, Franklin County", "I have 100 Sample Street, 2B, Columbus, Ohio 43004, Franklin County. Is that right?", true],
+  ] as [string, "lucia" | "job1" | null, string, string, boolean][])("%s %s %s: %s", (f, r, display, said, yes) => expect(saysBack(said, back(f, r && ids[r], display))).toBe(yes));
+});

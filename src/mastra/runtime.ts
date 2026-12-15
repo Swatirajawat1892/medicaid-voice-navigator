@@ -6,6 +6,7 @@ import { InMemoryApplicationStateRepository } from "../core/state/in-memory-repo
 import type { TrustedScope } from "../core/state/types";
 import { createRealtimeCallsApi } from "../integrations/realtime/openai-calls";
 import { VoiceSessionManager } from "../integrations/realtime/voice-session-manager";
+import { applicationAccess } from "../server/applications/voice-runtime";
 
 /**
  * Process-wide singletons for the persistent Mastra server. One repository
@@ -31,5 +32,6 @@ export const voiceSessions = new VoiceSessionManager({
   execute,
   api: env.OPENAI_API_KEY ? createRealtimeCallsApi(env.OPENAI_API_KEY) : null,
   config: voiceConfigFromEnv(env),
+  applications: applicationAccess,
 });
 voiceSessions.startSweeper();

@@ -1,7 +1,7 @@
 import {
   addRecord, confirmAnswer, type FieldAddress, type FormRegistry, type FormState, getAnswer, markNotApplicable, type Provenance, proposeAnswer, reaffirmAnswer, rejectCandidate, removeRecord, requestClarification,
   setAside, setCollection, type AnswerCode, type RecordCode,
-} from "@/core/form-engine";
+} from "../form-engine";
 import type { ClarificationReason } from "./clarification";
 
 /**

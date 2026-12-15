@@ -1,4 +1,4 @@
-import { createFormState, type FormRegistry, type FormState, removalImpact, type RemovalImpact } from "@/core/form-engine";
+import { createFormState, type FormRegistry, type FormState, removalImpact, type RemovalImpact } from "../form-engine";
 import { applyCommand, type ApplicationCommand, type CommandCode } from "./commands";
 import { type ApplicationView, projectApplication } from "./view";
 

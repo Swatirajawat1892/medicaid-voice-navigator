@@ -1,0 +1,54 @@
+import type { UtteranceTurn } from "../../core/harness/confirmation-evidence";
+import type { TurnContext } from "../../core/harness/operations";
+import type { ResponseRecord } from "../../core/harness/voice-turn-tracker";
+import type { TimelineEntry } from "./voice-session-controller";
+
+/** Why a reply is requested. "clarify": the last audio was unclear; "resume": noise cut the assistant off. */
+export type ResponseKind = "greeting" | "turn" | "clarify" | "resume" | "continuation";
+
+/** Options for response.create; undefined means the session's defaults. */
+export interface ResponsePlan {
+  response?: Record<string, unknown>;
+  /** The reply must start with a tool call, because the user gave an answer. */
+  forced: boolean;
+  /** Remove the user's last audio from the model's memory. */
+  forget?: boolean;
+}
+
+export interface BackendCall {
+  name: string;
+  arguments: string;
+  callId: string;
+  responseId: string;
+  turn: TurnContext;
+  /** Accepted user turns up to the one the reply answers. */
+  turns: UtteranceTurn[];
+}
+export interface BackendResult {
+  output: unknown;
+  /** For the timeline: metadata only. */
+  entry: Partial<TimelineEntry>;
+  /** False if the call was ignored because the user said something newer. */
+  applied: boolean;
+}
+
+/**
+ * What a voice session talks about. VoiceSessionController owns turn taking,
+ * the input gate, interruption and playback; everything about questions,
+ * answers and saving is behind this interface. Implementations: the isolated
+ * first-name test (first-name-backend.ts) and a saved application
+ * (application-backend.ts).
+ */
+export interface ConversationBackend {
+  /** State version when a reply starts. */
+  version(): Promise<number>;
+  planResponse(kind: ResponseKind, turns: UtteranceTurn[]): ResponsePlan | Promise<ResponsePlan>;
+  onResponseStarted?(responseId: string, basisTurn: number): void;
+  /** IDs of pending values this reply reads back. */
+  readBackIds(responseId: string, transcript: string, hasAudio: boolean): Promise<string[]>;
+  /** A reply finished playing or was cut off. Returns whether a read-back was affected. */
+  onPlayback(record: ResponseRecord, outcome: "delivered" | "interrupted", currentTurn: number): Promise<boolean>;
+  execute(call: BackendCall): Promise<BackendResult>;
+  /** A call whose reply was cancelled. Nothing is executed. */
+  onCancelledCall(call: Omit<BackendCall, "turns">): Promise<void>;
+}

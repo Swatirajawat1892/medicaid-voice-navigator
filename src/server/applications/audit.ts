@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import type { ApplicationCommand } from "@/core/application/commands";
-import type { ExecutionContext } from "@/core/application/execution-context";
+import type { ApplicationCommand } from "../../core/application/commands";
+import type { ExecutionContext } from "../../core/application/execution-context";
 
 /** Stable JSON: the same command always gives the same text, whatever the key order. */
 const canonical = (v: unknown): string =>

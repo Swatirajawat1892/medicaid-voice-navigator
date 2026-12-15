@@ -1,5 +1,5 @@
 import pg from "pg";
-import type { DatabaseTarget } from "@/config/database";
+import type { DatabaseTarget } from "../../config/database";
 
 export type Pool = pg.Pool;
 export type Client = pg.PoolClient;

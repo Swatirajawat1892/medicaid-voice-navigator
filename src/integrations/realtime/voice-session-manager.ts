@@ -6,6 +6,8 @@ import type { Executor } from "../../core/harness/executor";
 import type { ApplicationStateRepository } from "../../core/state/repository";
 import type { TrustedScope } from "../../core/state/types";
 import { type RealtimeCallsApi, type SidebandSocket, UpstreamError } from "./openai-calls";
+import type { ApplicationConversation, ConversationEvent } from "../../core/voice/conversation";
+import { APPLICATION_SESSION_INSTRUCTIONS, ApplicationBackend } from "./application-backend";
 import { buildRealtimeSession, describeAudioConfig, micConstraints, type VoiceConfig } from "./session-config";
 import { VoiceSessionController } from "./voice-session-controller";
 
@@ -23,7 +25,13 @@ export type VoiceErrorCode =
   | "INVALID_TYPED_VALUE"
   | "INVALID_CLIENT_AUDIO"
   | "UPSTREAM_CALL_FAILED"
-  | "UPSTREAM_NO_CALL_ID";
+  | "UPSTREAM_NO_CALL_ID"
+  /** Saved applications: the grant was refused. Deliberately does not say why. */
+  | "VOICE_ACCESS_DENIED"
+  | "APPLICATIONS_UNAVAILABLE"
+  | "NOT_AVAILABLE_HERE";
+
+const ApplicationSessionSchema = z.object({ grant: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
 
 export class VoiceError extends Error {
   constructor(public readonly code: VoiceErrorCode, public readonly httpStatus: number) {
@@ -73,8 +81,21 @@ export const ClientAudioSchema = z
   .strict();
 export type ClientAudio = z.infer<typeof ClientAudioSchema> & { atMs: number };
 
+/** Opens a saved application from a single-use grant. Implemented by the server runtime. */
+export interface ApplicationAccess {
+  /** Null for any grant that cannot be used. Throws if saved applications can't be reached. */
+  open(grant: string, record: (e: ConversationEvent) => void): Promise<{ conversation: ApplicationConversation; applicationId: string; bindingId: string; end(): Promise<void> } | null>;
+}
+type OpenApplication = NonNullable<Awaited<ReturnType<ApplicationAccess["open"]>>>;
+
+/** A browser that received a session but never connected gives its permission back after this time. */
+const UNUSED_APPLICATION_SESSION_MS = 90_000;
+const APPLICATION_SESSION_MS = 60 * 60_000;
+
 interface VoiceSession {
   scope: TrustedScope;
+  /** Set for a saved application; null for the isolated first-name test. */
+  saved: OpenApplication | null;
   tokenHash: Buffer;
   createdAt: number;
   expiresAt: number;
@@ -95,6 +116,7 @@ export interface VoiceSessionManagerOptions {
   execute: Executor;
   api: RealtimeCallsApi | null;
   config: VoiceConfig;
+  applications?: ApplicationAccess;
   now?: () => number;
   maxActiveSessions?: number;
   ttlMs?: number;
@@ -127,13 +149,57 @@ export class VoiceSessionManager {
     this.sweeper.unref();
   }
 
-  async create() {
+  private assertCapacity() {
     const active = [...this.sessions.values()].filter((s) => s.status !== "ended" && s.status !== "failed").length;
     if (active >= this.maxActive) throw new VoiceError("TOO_MANY_SESSIONS", 429);
+  }
 
+  /** The isolated first-name test (TASK-002). Not connected to any saved application. */
+  async create() {
+    this.assertCapacity();
     const sessionId = `vs_${randomUUID()}`;
     const scope: TrustedScope = { sessionId, applicationId: `app_${sessionId}`, actorId: DEMO_ACTOR_ID, channel: "voice" };
     await this.opts.repo.createSession(scope, listWritableFields().map((f) => f.fieldId));
+    return this.register(scope, null);
+  }
+
+  /**
+   * A voice session for a saved application. The grant from the request body
+   * is redeemed here, once; application and actor come from that, never from
+   * the request. An earlier voice session for the same application is stopped.
+   */
+  async createForApplication(raw: unknown) {
+    const parsed = ApplicationSessionSchema.safeParse(raw);
+    if (!parsed.success) throw new VoiceError("VOICE_ACCESS_DENIED", 403);
+    if (!this.opts.applications) throw new VoiceError("APPLICATIONS_UNAVAILABLE", 503);
+    const pending: ConversationEvent[] = [];
+    let session: VoiceSession | null = null;
+    const record = (e: ConversationEvent) => (session ? session.controller.record(e) : pending.push(e));
+    let saved: OpenApplication | null;
+    try {
+      saved = await this.opts.applications.open(parsed.data.grant, record);
+    } catch {
+      throw new VoiceError("APPLICATIONS_UNAVAILABLE", 503);
+    }
+    if (!saved) throw new VoiceError("VOICE_ACCESS_DENIED", 403);
+    // Redeeming already ended the older permission; this also stops its audio and tools.
+    for (const s of this.sessions.values()) if (s.saved?.applicationId === saved.applicationId) await this.end(s, "replaced");
+    try {
+      this.assertCapacity();
+    } catch (e) {
+      await this.release(saved);
+      throw e;
+    }
+    const sessionId = `vs_${randomUUID()}`;
+    const created = this.register({ sessionId, applicationId: saved.applicationId, actorId: `voice:${saved.bindingId}`, channel: "voice" }, saved);
+    session = this.sessions.get(sessionId)!;
+    for (const e of pending) session.controller.record(e);
+    session.controller.record({ kind: "session_bound", version: saved.conversation.revision });
+    return created;
+  }
+
+  private register(scope: TrustedScope, saved: OpenApplication | null) {
+    const sessionId = scope.sessionId;
 
     const token = randomBytes(32).toString("base64url");
     const createdAt = this.now();
@@ -141,7 +207,8 @@ export class VoiceSessionManager {
       scope,
       tokenHash: hashToken(token),
       createdAt,
-      expiresAt: createdAt + this.ttlMs,
+      saved,
+      expiresAt: createdAt + (saved ? APPLICATION_SESSION_MS : this.ttlMs),
       endedAt: null,
       status: "created",
       endReason: null,
@@ -154,9 +221,9 @@ export class VoiceSessionManager {
       controller: undefined as unknown as VoiceSessionController,
     };
     session.controller = new VoiceSessionController({
-      scope,
-      repo: this.opts.repo,
-      execute: this.opts.execute,
+      ...(saved
+        ? { backend: new ApplicationBackend({ conversation: saved.conversation, onAccessEnded: () => void this.end(session, "access_ended"), record: (code) => session.controller.record({ kind: "application_error", code }) }) }
+        : { scope, repo: this.opts.repo, execute: this.opts.execute }),
       clock: () => this.now() - createdAt,
       send: (event) => this.send(session, event),
       gate: this.opts.config.inputGate ?? "guarded",
@@ -194,16 +261,23 @@ export class VoiceSessionManager {
       throw new VoiceError("INVALID_SDP", 400);
     }
     session.status = "connecting";
-    const state = await this.opts.repo.getState(session.scope.sessionId);
+    const state = session.saved ? { instructions: APPLICATION_SESSION_INSTRUCTIONS } : await this.opts.repo.getState(session.scope.sessionId);
     if (!state) throw new VoiceError("SESSION_NOT_FOUND", 404);
     try {
       const { answerSdp, callId } = await this.opts.api.createCall(offerSdp, buildRealtimeSession(this.opts.config, state));
       session.callId = callId;
+      // Ended (or replaced) while the provider was connecting: do not bring it back to life.
+      if ((session.status as SessionStatus) === "ended") {
+        await this.opts.api.hangup(callId).catch(() => undefined);
+        throw new VoiceError("SESSION_ENDED", 409);
+      }
       session.status = "connected";
       session.controller.record({ kind: "call_created" });
       this.openSideband(session);
       return answerSdp;
     } catch (err) {
+      if (err instanceof VoiceError) throw err;
+      if (session.saved) await this.release(session.saved);
       session.status = "failed";
       session.endedAt = this.now();
       const code = err instanceof UpstreamError ? err.code : "UPSTREAM_CALL_FAILED";
@@ -285,6 +359,7 @@ export class VoiceSessionManager {
    * value is still only a proposal; the model is asked to read it back.
    */
   async proposeTyped(session: VoiceSession, raw: unknown) {
+    if (session.saved) throw new VoiceError("NOT_AVAILABLE_HERE", 409); // Saved applications are edited through their own API.
     if (session.status === "ended" || session.status === "failed") throw new VoiceError("SESSION_ENDED", 409);
     const parsed = TypedProposalSchema.safeParse(raw);
     if (!parsed.success) throw new VoiceError("INVALID_TYPED_VALUE", 400);
@@ -332,6 +407,7 @@ export class VoiceSessionManager {
    * server-generated call ID; the model is informed afterwards.
    */
   async confirmOnScreen(session: VoiceSession, raw: unknown) {
+    if (session.saved) throw new VoiceError("NOT_AVAILABLE_HERE", 409);
     if (session.status === "ended" || session.status === "failed") throw new VoiceError("SESSION_ENDED", 409);
     const parsed = ScreenConfirmationSchema.safeParse(raw);
     if (!parsed.success) throw new VoiceError("INVALID_CONFIRMATION", 400);
@@ -371,6 +447,29 @@ export class VoiceSessionManager {
     return result;
   }
 
+  /**
+   * The page saved a change on screen. Only a hint: the server reads the
+   * application itself. Stops what is being said, because it may be outdated,
+   * and lets the assistant go on from the current state.
+   */
+  applicationChanged(session: VoiceSession): void {
+    if (!session.saved) throw new VoiceError("NOT_AVAILABLE_HERE", 409);
+    if (session.status === "connected") session.controller.requestUiFollowUp({ interrupt: true });
+  }
+
+  /** Ends the database permission. Retried, because a command may hold the application for a moment. */
+  private async release(saved: OpenApplication): Promise<boolean> {
+    for (let i = 0; i < 3; i++) {
+      try {
+        await saved.end();
+        return true;
+      } catch {
+        await new Promise((r) => setTimeout(r, 200 * (i + 1)));
+      }
+    }
+    return false; // It still expires by itself.
+  }
+
   async end(session: VoiceSession, reason: string): Promise<void> {
     if (session.status === "ended") return;
     const hadCall = session.callId !== null && session.status === "connected";
@@ -383,6 +482,7 @@ export class VoiceSessionManager {
     session.socket = null;
     socket?.close();
     session.controller.record({ kind: "session_ended", reason });
+    if (session.saved) session.controller.record({ kind: "binding_ended", status: (await this.release(session.saved)) ? "ok" : "failed" });
     if (hadCall && this.opts.api && session.callId) {
       try {
         await this.opts.api.hangup(session.callId);
@@ -403,6 +503,7 @@ export class VoiceSessionManager {
       if ((session.status === "created" || session.status === "connecting" || session.status === "connected") && now > session.expiresAt) {
         await this.end(session, "expired");
       }
+      if (session.saved && session.status === "created" && now - session.createdAt > UNUSED_APPLICATION_SESSION_MS) await this.end(session, "never_connected");
       if (session.endedAt !== null && now - session.endedAt > this.retainEndedMs) {
         this.sessions.delete(id);
         await this.opts.repo.deleteSession(id);
@@ -417,8 +518,8 @@ export class VoiceSessionManager {
 
   /** Browser-safe snapshot: backend state only. No secrets, tokens or transcripts. */
   async snapshot(session: VoiceSession) {
-    const state = await this.opts.repo.getState(session.scope.sessionId);
-    const events = await this.opts.repo.listEvents(session.scope.sessionId, 30);
+    const state = session.saved ? null : await this.opts.repo.getState(session.scope.sessionId);
+    const events = session.saved ? [] : await this.opts.repo.listEvents(session.scope.sessionId, 30);
     return {
       session: {
         sessionId: session.scope.sessionId,
@@ -437,6 +538,8 @@ export class VoiceSessionManager {
         clientAudio: session.clientAudio,
       },
       inputTurns: session.controller.inputTurns(),
+      /** Saved application: what the conversation is about. Values are read by the page through its own API. */
+      conversation: session.saved?.conversation.snapshot() ?? null,
       application: state
         ? {
             version: state.version,

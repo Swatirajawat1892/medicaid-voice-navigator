@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { Actor } from "@/core/application/repository";
+import type { Actor } from "../../core/application/repository";
 import type { Pool } from "../db/pool";
 import { guarded } from "./postgres-repository";
 

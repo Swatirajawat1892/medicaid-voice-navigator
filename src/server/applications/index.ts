@@ -1,6 +1,6 @@
-import { loadDatabaseTarget } from "@/config/database";
-import { loadEnv } from "@/config/env";
-import { loadTrustedOrigins } from "@/config/origins";
+import { loadDatabaseTarget } from "../../config/database";
+import { loadEnv } from "../../config/env";
+import { loadTrustedOrigins } from "../../config/origins";
 import { createPool } from "../db/pool";
 import { createApplicationApi, HttpError, type Services } from "./http";
 import { createPostgresRepository } from "./postgres-repository";

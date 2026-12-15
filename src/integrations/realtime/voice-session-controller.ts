@@ -1,17 +1,18 @@
 import type { Executor } from "../../core/harness/executor";
 import type { ConfirmationEvidence, UtteranceTurn } from "../../core/harness/confirmation-evidence";
-import { applyPresentation } from "../../core/harness/presentation";
-import { buildAssistantInstructions } from "../../core/harness/instructions";
 import type { TokenLogprob, TranscriptQuality } from "../../core/transcript/quality";
 import { evaluateCandidateTurn } from "../../core/transcript/turn-gate";
-import { resolveNameEvidence, sameName } from "../../core/harness/name-evidence";
-import { transcriptMentionsValue } from "../../core/harness/readback";
 import { ERROR_MESSAGES } from "../../core/harness/errors";
 import type { TurnContext } from "../../core/harness/operations";
 import { VoiceTurnTracker, type ResponseRecord } from "../../core/harness/voice-turn-tracker";
 import { randomUUID } from "node:crypto";
 import type { ApplicationStateRepository } from "../../core/state/repository";
 import type { TrustedScope } from "../../core/state/types";
+import type { ConversationBackend, ResponseKind } from "./conversation-backend";
+import { FirstNameBackend } from "./first-name-backend";
+
+// The first-name test's own texts and limits live with its backend.
+export { CLARIFY_NOTE, NAME_ATTEMPTS_BEFORE_TYPED_OFFER, RESUME_NOTE } from "./first-name-backend";
 
 /** Metadata-only timeline entry. Never contains audio, transcripts or values. */
 export interface TimelineEntry {
@@ -29,6 +30,9 @@ export interface TimelineEntry {
   code?: string;
   durationMs?: number;
   version?: number;
+  /** Which question or record, never its content. */
+  fieldId?: string;
+  recordId?: string;
   /** For response_done: output item types and content kinds (metadata only, no content). */
   items?: string;
   /** For audio_started: ms from the last speech_stopped receipt (backend-observed, not playback). */
@@ -58,8 +62,6 @@ export interface InputTurnDiagnostics {
 
 type ServerEvent = { type: string; [k: string]: unknown };
 type FunctionCallItem = { type: "function_call"; name: string; arguments: string; call_id?: string; status?: string };
-type ResponseKind = "greeting" | "turn" | "clarify" | "resume" | "continuation";
-
 interface Candidate {
   seq: number;
   itemId: string;
@@ -90,19 +92,12 @@ const MAX_CANDIDATES = 20;
 const MAX_ORPHANS = 10;
 /** Max wait for each provider acknowledgement while replacing audio with text. */
 const REPLACE_ACK_TIMEOUT_MS = 3000;
-/** After this many failed name proposals in a row, offer typed input. */
-export const NAME_ATTEMPTS_BEFORE_TYPED_OFFER = 2;
-
-/** Appended to the session instructions for gate-initiated responses (no tools). */
-export const CLARIFY_NOTE =
-  "Input check: the user's last audio was unclear and has been discarded. You did not hear any words from it. Say briefly that you did not catch that and ask the user to repeat it (they can also spell the name, or type it on screen). Do not guess what they said, do not mention any name or value from it, and do not call tools.";
-export const RESUME_NOTE =
-  "Input check: background noise, not the user, interrupted your last reply, and it has been discarded. Briefly repeat your last question. Do not treat the noise as an answer and do not call tools.";
-
 export interface ControllerDeps {
-  scope: TrustedScope;
-  repo: ApplicationStateRepository;
-  execute: Executor;
+  /** What the conversation is about. Without it: the isolated first-name test, built from the three below. */
+  backend?: ConversationBackend;
+  scope?: TrustedScope;
+  repo?: ApplicationStateRepository;
+  execute?: Executor;
   /** Returns false if the event could not be sent (sideband not open). */
   send: (event: Record<string, unknown>) => unknown;
   clock: () => number; // ms since session creation
@@ -143,6 +138,7 @@ export class VoiceSessionController {
   private readonly orphanTranscripts = new Map<string, { status: "completed" | "failed"; transcript: string | null; logprobs: TokenLogprob[] | null }>();
   private readonly waiters: Array<() => void> = [];
   private speechActive = false;
+  private speechBegan = false;
   private speechStartAudioMs: number | null = null;
   private speechEndAudioMs: number | null = null;
   private assistantInterrupted = false;
@@ -152,8 +148,7 @@ export class VoiceSessionController {
   private responseActive = false;
   private responsePending: { kind: ResponseKind; candidate: Candidate | null; eventId: string } | null = null;
   private pendingContinuation: string | null = null;
-  /** Consecutive propose_answers rejections (evidence or spelling). */
-  private nameFailures = 0;
+  private readonly backend: ConversationBackend;
   /** The user typed a value on screen; the model should read it back. */
   private uiFollowUp = false;
   private eventCounter = 0;
@@ -161,6 +156,8 @@ export class VoiceSessionController {
   providerAudio: Record<string, unknown> | null = null;
 
   constructor(private readonly deps: ControllerDeps) {
+    if (!deps.backend && !(deps.scope && deps.repo && deps.execute)) throw new Error("VoiceSessionController needs a backend");
+    this.backend = deps.backend ?? new FirstNameBackend({ scope: deps.scope!, repo: deps.repo!, execute: deps.execute! });
     this.gate = deps.gate ?? "off";
     this.inputMode = deps.inputMode ?? "audio";
     this.waitMs = deps.transcriptWaitMs ?? 3000;
@@ -181,6 +178,9 @@ export class VoiceSessionController {
 
   /** Enqueue an event; processing is strictly sequential. */
   handle(event: ServerEvent): Promise<void> {
+    // Known at once, even while an earlier event is still being processed.
+    if (event.type === "input_audio_buffer.speech_started") this.speechBegan = true;
+    if (event.type === "input_audio_buffer.committed") this.speechBegan = false;
     this.queue = this.queue.then(() => this.process(event)).catch(() => {
       this.record({ kind: "controller_error", code: "INTERNAL_ERROR" });
     });
@@ -201,8 +201,14 @@ export class VoiceSessionController {
   }
 
   /** After on-screen input: one response so the model reads the value back. */
-  requestUiFollowUp(): void {
+  requestUiFollowUp(o: { interrupt?: boolean } = {}): void {
     if (this.closed) return;
+    if (o.interrupt) {
+      // What is being said may be out of date: stop it, like an interruption by the user.
+      if (this.responseActive) this.deps.send({ type: "response.cancel" });
+      this.deps.send({ type: "output_audio_buffer.clear" });
+      this.record({ kind: "assistant_stopped", reason: "application_changed" });
+    }
     if (!this.guarded) {
       if (this.deps.send({ type: "response.create" }) !== false) this.record({ kind: "response_requested", reason: "ui_follow_up" });
       return;
@@ -330,8 +336,8 @@ export class VoiceSessionController {
       case "response.created": {
         const response = event.response as { id?: string } | undefined;
         if (!response?.id) return;
-        const state = await this.deps.repo.getState(this.deps.scope.sessionId);
-        const record = this.tracker.onResponseCreated(response.id, state?.version ?? 0);
+        const record = this.tracker.onResponseCreated(response.id, await this.backend.version());
+        this.backend.onResponseStarted?.(response.id, record.basisUserTurnSeq);
         this.responseActive = true;
         const pending = this.responsePending;
         this.responsePending = null;
@@ -622,25 +628,34 @@ export class VoiceSessionController {
   private async requestResponse(kind: ResponseKind, candidate: Candidate | null, forResponseId?: string): Promise<void> {
     if (this.closed) return;
     const eventId = `gate_resp_${++this.eventCounter}`;
-    let response: Record<string, unknown> | undefined;
-    if (kind === "clarify" || kind === "resume") {
-      const state = await this.deps.repo.getState(this.deps.scope.sessionId);
-      response = {
-        instructions: `${buildAssistantInstructions("voice", state)}\n\n${kind === "clarify" ? CLARIFY_NOTE : RESUME_NOTE}`,
-        tool_choice: "none",
-      };
-    } else if (kind === "turn" && candidate && (await this.shouldForcePropose(candidate))) {
-      // The user stated or spelled a name: the response must be the tool call
-      // itself, so nothing is spoken before the result (no "I'll record that…").
-      candidate.forcedPropose = true;
-      response = { tool_choice: { type: "function", name: "propose_answers" } };
+    // Building the reply may take a moment (saving an answer): nothing else may be requested meanwhile.
+    if (this.guarded) this.responsePending = { kind, candidate, eventId };
+    const planned = this.backend.planResponse(kind, this.acceptedTurns(candidate?.seq ?? Number.MAX_SAFE_INTEGER));
+    let plan: Awaited<typeof planned>;
+    try {
+      plan = planned instanceof Promise ? await planned : planned;
+    } catch (e) {
+      this.responsePending = null;
+      throw e;
+    }
+    const response = plan.response;
+    if (candidate) candidate.forcedPropose = plan.forced;
+    if (plan.forget && candidate) this.deleteItem(candidate);
+    if (this.closed) return;
+    if (this.guarded && this.speechBegan) {
+      // The user started talking while the reply was being prepared: do not talk over them.
+      // Their words, or the follow-up if it was only noise, get a fresh reply.
+      this.responsePending = null;
+      this.uiFollowUp = true;
+      this.record({ kind: "response_withheld", code: "USER_SPEAKING" });
+      return;
     }
     const ok = this.deps.send({ type: "response.create", event_id: eventId, ...(response ? { response } : {}) });
     if (ok === false) {
+      if (this.responsePending?.eventId === eventId) this.responsePending = null;
       this.record({ kind: "response_request_dropped", code: kind });
       return;
     }
-    if (this.guarded) this.responsePending = { kind, candidate, eventId };
     this.record({
       kind: "response_requested",
       reason: candidate?.forcedPropose && kind === "turn" ? "turn:forced_propose" : kind,
@@ -649,23 +664,11 @@ export class VoiceSessionController {
     });
   }
 
-  /**
-   * True when the accepted answer contains an explicit name statement or
-   * spelling for the (unconfirmed) first name, and it is not simply repeating
-   * the pending proposal (e.g. "Yes, Maria" while confirming).
-   */
-  private async shouldForcePropose(c: Candidate): Promise<boolean> {
-    const state = await this.deps.repo.getState(this.deps.scope.sessionId);
-    const answer = state?.answers["applicant.first_name"];
-    if (!answer || answer.status === "confirmed") return false;
-    const turns = [...this.candidates.values()]
-      .filter((x) => x.seq <= c.seq && x.decision === "accepted" && x.transcriptStatus === "completed" && x.transcript)
-      .map((x) => ({ userTurnSeq: x.seq, transcript: x.transcript!, logprobs: x.logprobs }));
-    const r = resolveNameEvidence(turns);
-    if (r.status !== "resolved" && r.status !== "ambiguous") return false;
-    if (r.statement === "bare") return false;
-    if (r.status === "resolved" && answer.proposed && sameName(answer.proposed.value, r.candidate!)) return false;
-    return true;
+  /** Accepted, transcribed user turns up to `seq`, oldest first. */
+  private acceptedTurns(seq: number): UtteranceTurn[] {
+    return [...this.candidates.values()]
+      .filter((c) => c.seq <= seq && c.decision === "accepted" && c.transcriptStatus === "completed" && c.transcript)
+      .map((c) => ({ userTurnSeq: c.seq, status: "completed" as const, transcript: c.transcript, quality: c.quality, logprobs: c.logprobs }));
   }
 
   /** Guarded staleness: a newer user turn that was not rejected (or still pending). */
@@ -721,16 +724,7 @@ export class VoiceSessionController {
     this.record({ kind: outcome === "delivered" ? "model_audio_delivered" : "model_audio_interrupted", ...(eventResponseId ? { responseId: eventResponseId } : {}) });
     const userTurnSeq = this.tracker.currentUserTurnSeq;
     for (const r of records) {
-      if (outcome === "delivered" && r.readBackProposalIds.length === 0) continue; // not a read-back
-      const affected = await this.deps.repo.transact(this.deps.scope.sessionId, (d) =>
-        applyPresentation(d.state, {
-          outcome,
-          versionAtResponseStart: r.versionAtStart,
-          userTurnSeq,
-          ...(outcome === "delivered" ? { onlyProposalIds: r.readBackProposalIds } : {}),
-        }),
-      );
-      if (affected.length) {
+      if (await this.backend.onPlayback(r, outcome, userTurnSeq)) {
         this.record({ kind: outcome === "delivered" ? "readback_delivered" : "readback_interrupted", responseId: r.responseId });
       }
     }
@@ -746,11 +740,7 @@ export class VoiceSessionController {
     const contents = (response.output ?? []).flatMap((i) => (Array.isArray(i.content) ? (i.content as { type?: string; transcript?: string; text?: string }[]) : []));
     const hasAudio = contents.some((c) => c.type === "output_audio");
     const transcript = contents.map((c) => c.transcript ?? c.text ?? "").join(" ");
-    const state = await this.deps.repo.getState(this.deps.scope.sessionId);
-    const readBackProposalIds = Object.values(state?.answers ?? {})
-      .map((a) => a.proposed)
-      .filter((p): p is NonNullable<typeof p> => p !== null && p.status === "pending" && transcriptMentionsValue(transcript, p.value))
-      .map((p) => p.proposalId);
+    const readBackProposalIds = await this.backend.readBackIds(response.id, transcript, hasAudio);
     this.tracker.onResponseDone(response.id, status, { hasAudio, readBackProposalIds });
     const items = (response.output ?? [])
       .map((i) => {
@@ -796,64 +786,18 @@ export class VoiceSessionController {
         // Fenced: the response was cancelled (e.g. user barged in). Not executed.
         this.sendOutput(callId, { ok: false, tool: call.name, code: "RESPONSE_CANCELLED", message: ERROR_MESSAGES.RESPONSE_CANCELLED });
         this.record({ kind: "tool_skipped", responseId: response.id, toolCallId: callId, toolName: call.name, code: "RESPONSE_CANCELLED" });
-        const version = (await this.deps.repo.getState(this.deps.scope.sessionId))?.version ?? -1;
-        await this.deps.repo.appendEvent(this.deps.scope.sessionId, {
-          eventId: `evt_${randomUUID()}`,
-          sessionId: this.deps.scope.sessionId,
-          applicationId: this.deps.scope.applicationId,
-          channel: "voice",
-          turnId: this.tracker.turnContext(response.id).turnId,
-          responseId: response.id,
-          toolCallId: callId.slice(0, 128),
-          toolName: call.name === "propose_answers" || call.name === "confirm_answers" ? call.name : "unknown",
-          outcome: "rejected",
-          code: "RESPONSE_CANCELLED",
-          fieldIds: [],
-          evidence: null,
-          versionBefore: version,
-          versionAfter: version,
-          durationMs: 0,
-          at: new Date().toISOString(),
-        });
+        await this.backend.onCancelledCall({ name: call.name, arguments: call.arguments, callId, responseId: response.id, turn: this.tracker.turnContext(response.id) });
         continue;
       }
-      const evidence = call.name === "confirm_answers" || call.name === "propose_answers" ? await this.utteranceEvidence(response.id) : undefined;
-      const { result, event } = await this.deps.execute({
-        scope: this.deps.scope,
-        toolName: call.name,
-        rawArguments: call.arguments,
-        toolCallId: callId,
+      const evidence = await this.utteranceEvidence(response.id);
+      const r = await this.backend.execute({
+        name: call.name, arguments: call.arguments, callId, responseId: response.id,
         turn: this.turnContextFor(response.id), // computed after the wait: newer speech => stale
-        ...(evidence ? { evidence } : {}),
+        turns: evidence.kind === "utterances" ? evidence.turns : [],
       });
-      let output: unknown = result;
-      if (call.name === "propose_answers") {
-        if (result.ok) this.nameFailures = 0;
-        else if (result.code.startsWith("PROPOSAL_")) {
-          this.nameFailures += 1;
-          if (this.nameFailures >= NAME_ATTEMPTS_BEFORE_TYPED_OFFER) {
-            output = {
-              ...result,
-              offerTypedInput: true,
-              message: `${result.message} This was attempt ${this.nameFailures}. Do not just ask again: offer to let the user type the name in the box on screen, or spell it slowly.`,
-            };
-          }
-        }
-      }
-      this.sendOutput(callId, output);
-      this.record({
-        kind: "tool_executed",
-        responseId: response.id,
-        turnId: event.turnId,
-        toolCallId: callId,
-        toolName: event.toolName,
-        status: event.outcome,
-        ...(event.code ? { code: event.code } : {}),
-        ...(event.evidence ? { reason: event.evidence } : {}),
-        durationMs: event.durationMs,
-        version: event.versionAfter,
-      });
-      if (event.code !== "STALE_TURN") anyApplied = true;
+      this.sendOutput(callId, r.output);
+      this.record({ kind: "tool_executed", responseId: response.id, toolCallId: callId, ...r.entry });
+      if (r.applied) anyApplied = true;
     }
 
     if (!anyApplied) return;

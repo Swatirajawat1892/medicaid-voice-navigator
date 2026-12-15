@@ -28,7 +28,7 @@ describe("execution context", () => {
   });
   it("only the server's own code creates one", () => {
     const users = files("src").filter((f) => /ExecutionContext\.(typed|voice|emr)\(/.test(readFileSync(f, "utf8")));
-    expect(users.sort()).toEqual(["src/server/applications/http.ts", "src/server/applications/postgres-repository.ts"]);
+    expect(users.sort()).toEqual(["src/server/applications/http.ts", "src/server/applications/postgres-repository.ts", "src/server/applications/voice-port.ts"]);
     for (const f of files("src/components")) expect(readFileSync(f, "utf8"), f).not.toMatch(/execution-context/);
   });
 });

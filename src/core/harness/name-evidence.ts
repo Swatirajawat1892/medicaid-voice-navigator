@@ -141,6 +141,8 @@ interface SlotName {
   first: number;
   last: number;
   thirdParty: boolean;
+  /** Explicitly the speaker's own name ("my name is", "I'm", "call me"). */
+  own: boolean;
 }
 
 /** All naming statements in order, with the name slot that follows each cue. */
@@ -168,7 +170,8 @@ function namingSlots(text: string, toks: Tok[], runs: Run[]): SlotName[] {
       if (k > start && /[,.;!?]/.test(text.slice(toks[k - 1]!.end, toks[k]!.start))) break;
       k++;
     }
-    if (k > start) slots.push({ name: text.slice(toks[start]!.start, toks[k - 1]!.end), first: start, last: k - 1, thirdParty: aboutOther });
+    const own = !aboutOther && (cue[0] === "my" || cue[0] === "i" || cue[0] === "im" || cue[0] === "call" || before.includes("my"));
+    if (k > start) slots.push({ name: text.slice(toks[start]!.start, toks[k - 1]!.end), first: start, last: k - 1, thirdParty: aboutOther, own });
     i = Math.max(i, k - 1);
   }
   return slots;
@@ -180,7 +183,7 @@ function bareName(text: string, toks: Tok[], runs: Run[]): SlotName | null {
   if (idx.length === 0 || idx.length > 3) return null;
   if (idx.some((i) => NOT_A_NAME.has(toks[i]!.norm) || RELATIONS.has(toks[i]!.norm) || THIRD_PERSON.has(toks[i]!.norm))) return null;
   if (idx.some((i, n) => n > 0 && i !== idx[n - 1]! + 1)) return null;
-  return { name: text.slice(toks[idx[0]!]!.start, toks[idx.at(-1)!]!.end), first: idx[0]!, last: idx.at(-1)!, thirdParty: false };
+  return { name: text.slice(toks[idx[0]!]!.start, toks[idx.at(-1)!]!.end), first: idx[0]!, last: idx.at(-1)!, thirdParty: false, own: false };
 }
 
 /** Minimum token probability over a character span of the combined transcript. */
@@ -232,7 +235,13 @@ export function currentAnswerTurns(turns: NameTurn[]): NameTurn[] {
   return [latest];
 }
 
-export function resolveNameEvidence(allTurns: NameTurn[]): NameResolution {
+/**
+ * `about: "other"` (TASK-003D): the question is about somebody other than the
+ * person speaking, so "her name is Lucia" is the answer and "my name is
+ * Maria" is not. The default is the applicant speaking about themselves.
+ */
+export function resolveNameEvidence(allTurns: NameTurn[], opts: { about?: "speaker" | "other" } = {}): NameResolution {
+  const other = opts.about === "other";
   const turns = currentAnswerTurns(allTurns);
   const base: Omit<NameResolution, "status" | "reason"> = {
     candidate: null, source: null, spoken: null, spelled: null, conflict: false, statement: null, uncertainLetters: [], turnSeqs: turns.map((t) => t.userTurnSeq),
@@ -242,18 +251,18 @@ export function resolveNameEvidence(allTurns: NameTurn[]): NameResolution {
   const toks = tokenize(text);
   const runs = letterRuns(text, toks);
   const slots = namingSlots(text, toks, runs);
-  const selfSlots = slots.filter((s) => !s.thirdParty);
+  const selfSlots = slots.filter((s) => (other ? !s.own : !s.thirdParty));
   const mentionsApplicant = toks.some((t) => t.norm === "applicant" || t.norm === "applicants");
   // The last naming statement about the applicant wins (corrections); with no
   // naming statement at all, a bare short answer counts ("Priya.").
-  const slot = (mentionsApplicant ? slots : selfSlots).at(-1) ?? (slots.length === 0 ? bareName(text, toks, runs) : null);
+  const slot = (mentionsApplicant && !other ? slots : selfSlots).at(-1) ?? (slots.length === 0 ? bareName(text, toks, runs) : null);
   // The spelling that belongs to the answer: the last run (after the slot, or on
   // its own), unless it directly follows someone else's name (their spelling).
   const owner = (r: Run) => slots.filter((x) => x.last < r.first).at(-1);
-  const run = runs.filter((r) => (!slot || r.first > slot.last || runs.length === 1) && !owner(r)?.thirdParty).at(-1) ?? null;
+  const run = runs.filter((r) => (!slot || r.first > slot.last || runs.length === 1) && (other ? !owner(r)?.own : !owner(r)?.thirdParty)).at(-1) ?? null;
 
   if (!slot && !run) {
-    if (slots.length > 0 && slots.every((s) => s.thirdParty)) return { ...base, status: "third_party", reason: "third_party" };
+    if (slots.length > 0 && slots.every((s) => (other ? s.own : s.thirdParty))) return { ...base, status: "third_party", reason: "third_party" };
     return { ...base, status: "none", reason: "no_name_statement" };
   }
   const spoken = slot?.name ?? null;

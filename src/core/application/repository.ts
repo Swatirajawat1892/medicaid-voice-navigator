@@ -1,4 +1,4 @@
-import type { RemovalImpact } from "@/core/form-engine";
+import type { RemovalImpact } from "../form-engine";
 import type { ApplicationCommand, CommandCode } from "./commands";
 import type { ExecutionContext } from "./execution-context";
 import type { ApplicationView } from "./view";
@@ -72,6 +72,8 @@ export interface ApplicationRepository {
   list(actor: Actor): Promise<ApplicationSummary[]>;
   /** NOT_FOUND also when it exists but belongs to somebody else. */
   load(actor: Actor, applicationId: string): Promise<LoadedApplication>;
+  /** The current revision only. Cheap: lets a voice session notice a change made on screen without loading everything. */
+  revision(actor: Actor, applicationId: string): Promise<number>;
   /**
    * `context` must match the actor: typed for a browser session, voice for a
    * voice binding, emr for either. Leaving it out means typed, and is refused

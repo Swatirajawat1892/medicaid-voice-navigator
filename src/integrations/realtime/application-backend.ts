@@ -1,0 +1,78 @@
+import type { UtteranceTurn } from "../../core/harness/confirmation-evidence";
+import type { ResponseRecord } from "../../core/harness/voice-turn-tracker";
+import { AccessEndedError, type ApplicationConversation, type Reply } from "../../core/voice/conversation";
+import type { BackendCall, BackendResult, ConversationBackend, ResponseKind, ResponsePlan } from "./conversation-backend";
+
+const UNCLEAR = "The user's last audio was unclear and was discarded: you did not hear any words from it. Say briefly that you did not catch that, and ask for the answer again. Do not guess what was said.";
+const NOISE = "Background noise, not the user, cut off your last sentence. Briefly repeat your last question. The noise was not an answer.";
+/** Session defaults. Every reply carries its own instructions and tools; without them the assistant must not act. */
+export const APPLICATION_SESSION_INSTRUCTIONS = "You are the Medicaid Application Navigator, an AI assistant in a synthetic demo. Follow the instructions that come with each reply. Without them, only say that you are getting ready. Never ask for Social Security or other ID numbers.";
+const TROUBLE = `${APPLICATION_SESSION_INSTRUCTIONS}\n\nNOW: The saved application can't be reached right now, so nothing can be recorded. Say so in one sentence, say that answers already saved are safe, and ask the user to wait a moment and try again, or to continue on screen. Do not ask a form question.`;
+
+/** Connects a voice session to one saved application. Calls run one at a time. */
+export class ApplicationBackend implements ConversationBackend {
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly deps: { conversation: ApplicationConversation; onAccessEnded: () => void; record: (code: string) => void }) {}
+
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const r = this.queue.then(work);
+    this.queue = r.catch(() => undefined);
+    return r;
+  }
+
+  async version(): Promise<number> {
+    return this.deps.conversation.revision;
+  }
+
+  planResponse(kind: ResponseKind, turns: UtteranceTurn[]): Promise<ResponsePlan> {
+    const c = this.deps.conversation;
+    return this.exclusive(async () => {
+      try {
+        const r: Reply = await (kind === "greeting" ? c.greeting() : kind === "clarify" ? c.repeat(UNCLEAR) : kind === "resume" ? c.repeat(NOISE) : kind === "continuation" ? c.continue(turns) : c.respond(turns));
+        return { forced: r.forced, forget: r.forget, response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice } };
+      } catch (e) {
+        if (e instanceof AccessEndedError) {
+          this.deps.onAccessEnded();
+          throw e;
+        }
+        this.deps.record("APPLICATION_UNREACHABLE");
+        return { forced: false, response: { instructions: TROUBLE, tools: [], tool_choice: "none" } };
+      }
+    });
+  }
+
+  onResponseStarted(responseId: string, basisTurn: number): void {
+    this.deps.conversation.onReplyStarted(responseId, basisTurn);
+  }
+
+  async readBackIds(responseId: string, transcript: string, hasAudio: boolean): Promise<string[]> {
+    const id = this.deps.conversation.onReplyText(responseId, transcript, hasAudio);
+    return id === null ? [] : [id];
+  }
+
+  async onPlayback(r: ResponseRecord, outcome: "delivered" | "interrupted", currentTurn: number): Promise<boolean> {
+    return this.deps.conversation.onPlayback(r.responseId, outcome, currentTurn);
+  }
+
+  execute(call: BackendCall): Promise<BackendResult> {
+    return this.exclusive(async () => {
+      const started = performance.now();
+      const entry = (status: string, code: string | null) => ({ turnId: call.turn.turnId, toolName: call.name.slice(0, 40), status, ...(code ? { code } : {}), durationMs: Math.round(performance.now() - started), version: this.deps.conversation.revision });
+      try {
+        const r = await this.deps.conversation.execute({ callId: call.callId, name: call.name, rawArguments: call.arguments, turns: call.turns, stale: call.turn.stale });
+        return { output: r.output, applied: r.code !== "STALE_TURN", entry: entry(r.replayed ? "replayed" : r.ok ? "executed" : "rejected", r.code) };
+      } catch (e) {
+        if (e instanceof AccessEndedError) {
+          this.deps.onAccessEnded();
+          return { output: { ok: false, code: "SESSION_ENDED" }, applied: false, entry: entry("rejected", "ACCESS_ENDED") };
+        }
+        return { output: { ok: false, code: "NOT_SAVED", message: "Nothing could be recorded. Say so." }, applied: true, entry: entry("rejected", "APPLICATION_UNREACHABLE") };
+      }
+    });
+  }
+
+  async onCancelledCall(): Promise<void> {
+    // Nothing was executed; the controller records it.
+  }
+}
