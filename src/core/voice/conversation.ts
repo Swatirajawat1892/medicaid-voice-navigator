@@ -95,6 +95,7 @@ const CORRECTION = ["change", "correct", "wrong", "fix", "update", "mistake", "a
 const MORE = ["another", "also", "second", "too", "as well", "one more", "add"];
 const FAILURES_BEFORE_OFFER = 2;
 const FAILURES_BEFORE_SCREEN = 4;
+const MISSING_PARTS_ALLOWED = 2;
 const MAX_CHAIN = 4;
 
 /**
@@ -121,6 +122,7 @@ export class ApplicationConversation {
   private readonly outputs = new Map<string, { fingerprint: string; outcome: ToolOutcome }>();
   private amount: { key: string; amount: number; basisAskedAt: number | null } | null = null;
   private readonly failures = new Map<string, number>();
+  private readonly missingParts = new Map<string, number>();
   private notes: string[] = [];
   private instead: string | null = null;
   private asksBasis = false;
@@ -531,7 +533,11 @@ export class ApplicationConversation {
   }
   /** Nothing was recorded: ask for exactly what is missing, and offer the screen when it keeps failing. */
   private askAgain(f: FieldView, code: string, ask: string): ToolOutcome {
-    const counted = !["BASIS_MISSING", "USER_POSTPONED", "PART_MISSING", "DATE_INCOMPLETE"].includes(code);
+    // Asking for a missing part is normal, up to a point.
+    const part = ["BASIS_MISSING", "PART_MISSING", "DATE_INCOMPLETE"].includes(code);
+    const parts = (this.missingParts.get(f.key) ?? 0) + (part ? 1 : 0);
+    this.missingParts.set(f.key, parts);
+    const counted = !part || parts > MISSING_PARTS_ALLOWED;
     const n = counted ? this.countFailure(f) : 0;
     if (n < FAILURES_BEFORE_SCREEN) this.instead = `${ask}${n >= FAILURES_BEFORE_OFFER ? " This did not work before, so also offer to type it on screen or to skip it for now." : ""} Nothing was recorded: do not say it was.`;
     return this.refused(code, ask);
@@ -694,14 +700,15 @@ export class ApplicationConversation {
         this.instead = null;
       }
     }
+    // From here on the conversation is about this answer, also if the new value was not clear yet.
     this.focusKey = key;
+    this.reopened = key;
     const step: Step = { id: `answer:${key}`, kind: "answer", field: f };
     const latest = call.turns.slice(-1);
     const g = ground({ ...this.groundingInput(f, step, call.turns), turns: latest, value: this.namesToIds(f, value) });
     // The request is clear but the new value is not: ask the question again.
     if (!g.ok && ["NOT_ASKED_YET", "NOT_WHAT_WAS_SAID", "CHOICE_UNCLEAR", "ANSWER_YES_OR_NO", "USER_POSTPONED", "PERSON_UNCLEAR"].includes(g.code)) {
       this.deps.record({ kind: "focus", fieldId: f.address.fieldId, ...(f.address.recordId ? { recordId: f.address.recordId } : {}) });
-      this.reopened = key;
       this.instead = `The user wants to change a confirmed answer (${speakable(f, f.confirmed)}). It stays until a new one is confirmed. Ask for the new answer: "${f.question}"`;
       return { ok: true, code: null, replayed: false, output: { ok: true, status: "Nothing changed yet. Ask for the new answer.", revision: this.revision } };
     }

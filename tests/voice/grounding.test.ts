@@ -92,6 +92,7 @@ describe("dates", () => {
   it("the year may follow in the next reply; a correction wins; two dates are ambiguous", () => {
     expect(g(...dob, "2016-11-20", [turn("November 20th.", 1), turn("2016.", 2)])).toEqual(ok("2016-11-20"));
     expect(g(...dob, "2016-11-21", [turn("November 20, 2016.", 1), turn("No, November 21, 2016.", 2)])).toEqual(ok("2016-11-21"));
+    expect(g(...dob, "2016-11-21", [turn("November 20, 2016.", 1), turn("November 21st.", 2), turn("2016.", 3)])).toEqual(ok("2016-11-21"));
     expect(g(...dob, "2016-11-20", "November 20, 2016 or November 21, 2016.")).toEqual(refused("SEVERAL_READINGS"));
   });
 });
@@ -162,6 +163,8 @@ describe("text, phone, email, address", () => {
   it("phone numbers need all ten digits", () => {
     expect(g("applicant.phone", null, "6145550100", "It's 614-555-0100.")).toEqual(ok("6145550100"));
     expect(g("applicant.phone", null, "6145550100", [turn("614 555", 1), turn("0100", 2)])).toEqual(ok("6145550100"));
+    // Two tries, each split by a pause: the earlier digits do not mix in.
+    expect(g("applicant.phone", null, "6145550100", [turn("614", 1), turn("555", 2), turn("Six one four.", 3), turn("555-0100.", 4)])).toEqual(ok("6145550100"));
     expect(g("applicant.phone", null, "6145550100", "555 0100")).toEqual(refused("PART_MISSING"));
     expect(g("applicant.phone", null, "6145550101", "614 555 0100")).toEqual(refused("NOT_WHAT_WAS_SAID"));
   });

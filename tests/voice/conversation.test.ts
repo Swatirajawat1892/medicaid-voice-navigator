@@ -436,6 +436,24 @@ describe("corrections", () => {
     expect(await t.calls("correct_answer", { question: `${ids.job1}/employment.gross_pay`, value: "900" })).toMatchObject({ ok: true });
     expect(t.now()).toMatch(/\$900 before taxes/);
   });
+  it("an unclear new value keeps the conversation on that answer, so the next reply can give it", async () => {
+    const { app, ids } = family();
+    const t = await talk(app);
+    const pay = `${ids.job1}/employment.gross_pay`;
+    await t.says("Change my pay at Sample Bakery to 900 dollars.");
+    expect(await t.calls("correct_answer", { question: pay, value: "900" })).toMatchObject({ ok: false, code: "BASIS_MISSING" });
+    expect(step(t).key).toBe(pay);
+    t.speaks({ text: "Is that amount before taxes?" });
+    await t.says("Yes.");
+    expect(app.answer("employment.gross_pay", ids.job1)).toMatchObject({ confirmed: { value: { cents: 85000 } }, candidate: { value: { cents: 90000 } } });
+  });
+  it.each(["900", "$900.00", "900 dollars before taxes", "nine hundred dollars"])("the notation of the model's amount does not matter: %s", async (value) => {
+    const { app, ids } = family();
+    const t = await talk(app);
+    await t.says("I need to change my pay at Sample Bakery. It's $900 before taxes.");
+    expect(await t.calls("correct_answer", { question: `${ids.job1}/employment.gross_pay`, value })).toMatchObject({ ok: true });
+    expect(app.answer("employment.gross_pay", ids.job1).candidate?.value).toMatchObject({ cents: 90000, basis: "gross" });
+  });
   it("without a new value the question is asked, and the old answer can be kept", async () => {
     const { app, ids } = family();
     const t = await talk(app);
@@ -587,6 +605,19 @@ describe("going in circles", () => {
     }
     expect(step(t).key).toBe("parties.contact_is_person_1");
     expect(t.app.answer(ROLE)).toMatchObject({ confirmed: null, candidate: null });
+  });
+});
+
+describe("an answer that stays incomplete", () => {
+  it("is asked for a few times, then left for the screen", async () => {
+    const t = await at(await talk(), "applicant.phone");
+    for (let i = 0; i < 8 && step(t).key === "applicant.phone"; i++) {
+      t.speaks({ text: "What is the phone number?" });
+      await t.says("Six one four.");
+      await t.calls("propose_answer", { value: "614" });
+    }
+    expect(step(t).key).not.toBe("applicant.phone");
+    expect(t.app.answer("applicant.phone").status).not.toBe("confirmed");
   });
 });
 

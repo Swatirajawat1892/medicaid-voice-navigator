@@ -52,7 +52,30 @@ export const VOICE_TYPES: ReadonlySet<FieldView["dataType"]> = new Set(["person_
 export type VoiceSupport = "voice" | "screen";
 export const voiceSupport = (f: FieldView): VoiceSupport => (VOICE_TYPES.has(f.dataType) && !["manual", "external", "unsupported"].includes(f.state) ? "voice" : "screen");
 
-export function ground(i: GroundingInput): Grounding {
+/**
+ * The model's value in the form the policies compare: "$900 before taxes" is
+ * the amount 900. Only its notation changes; what was said is checked after.
+ */
+function inPolicyForm(f: FieldView, value: unknown): unknown {
+  const inner = value !== null && typeof value === "object" && !Array.isArray(value) && "amount" in value ? (value as { amount: unknown }).amount : value;
+  if (typeof inner !== "string") return value;
+  if (f.dataType === "money" || f.dataType === "integer") {
+    const n = readAmounts(inner);
+    return n.length === 1 ? String(n[0]) : value;
+  }
+  if (f.dataType === "date") {
+    const d = readDates(inner);
+    return d.length === 1 && d[0]!.iso !== null ? d[0]!.iso : value;
+  }
+  if (f.dataType === "boolean") {
+    const p = readYesNo(inner);
+    return p === "unclear" ? value : p;
+  }
+  return value;
+}
+
+export function ground(given: GroundingInput): Grounding {
+  const i = { ...given, value: inPolicyForm(given.field, given.value) };
   if (voiceSupport(i.field) !== "voice") return no("NEEDS_SCREEN", "This one can't be answered by voice. Say that it is filled in on screen or by hand.");
   const last = i.turns.at(-1);
   if (!last) return no("NO_REPLY", "Ask the question and wait for the answer.");
@@ -160,8 +183,7 @@ function groundDate(i: GroundingInput, latest: string): Grounding {
   const partial = i.field.input.partialDate;
   const usable = (t: string) => readDates(t).filter((d) => d.iso !== null && (d.problem === null || partial));
   // A complete date in the latest turn wins (a correction); otherwise the parts given since the question.
-  let dates = usable(latest);
-  if (dates.length === 0) dates = usable(text(i.turns));
+  const dates = windows(i.turns).map(usable).find((d) => d.length > 0) ?? [];
   if (dates.length > 1) {
     const corrected = /\b(no|sorry|actually|i mean|wait)\b/i.test(latest);
     return corrected && dates.at(-1)!.iso === i.value ? yes(i.value) : no("SEVERAL_READINGS", "The user gave more than one date. Ask which one is right.");
@@ -292,12 +314,14 @@ function groundText(i: GroundingInput): Grounding {
   return yes(value);
 }
 
+/** The last reply, the last two, and so on: an answer split by pauses is complete at the first window that fits, and earlier tries do not mix in. */
+const windows = (turns: readonly UtteranceTurn[]) => turns.map((_, n) => text(turns.slice(turns.length - 1 - n)));
+
 function groundPhone(i: GroundingInput): Grounding {
   const want = String(i.value).replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
   const clean = (t: string) => readDigits(t).replace(/^1(?=\d{10}$)/, "");
-  const latest = clean(i.turns.at(-1)!.transcript!);
-  const heard = latest.length === 10 ? latest : clean(text(i.turns));
-  if (heard.length !== 10) return no("PART_MISSING", "The number needs ten digits. Ask for the whole number, digit by digit.");
+  const heard = windows(i.turns).map(clean).find((d) => d.length === 10);
+  if (heard === undefined) return no("PART_MISSING", "The number needs ten digits. Ask for the whole number, digit by digit.");
   return heard === want ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask for the whole number again, digit by digit.");
 }
 
