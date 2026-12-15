@@ -50,7 +50,9 @@ PostgreSQL holds the canonical state. `applications.state` is the whole `FormSta
 
 **Repeats and conflicts:** the browser store repeats a request once only when no usable answer arrived, with the same command ID. An outdated command is never repeated: the person sees the latest state and decides. 
 
-**Where it runs:** the repository has no Next.js or Mastra dependency. Route handlers in Next.js use it now. TASK-003D can construct the same repository in the Mastra process; the row lock and revision check make that safe across processes. A restored pending answer is never consent: confirming always needs a new command naming the candidate.
+**Where it runs:** the repository has no Next.js or Mastra dependency. Route handlers in Next.js use it now. The HTTP API stays in Next.js (reviewer decision); TASK-003D constructs the same repository in the Mastra process; the row lock and revision check make that safe across processes. A restored pending answer is never consent: confirming always needs a new command naming the candidate.
+
+**Other channels:** voice and EMR access, trusted provenance and recovery after unclear failures are defined in [INTEGRATION_CONTRACT.md](INTEGRATION_CONTRACT.md).
 
 **Lifecycle:** `draft`, `archived`, and `in_review`, which is reserved and not set by anything yet. No submitted or approved status exists. An application does not depend on a browser or voice session.
 

@@ -13,8 +13,12 @@ export interface Application {
   busy: boolean;
   /** Null when the store does not save permanently. */
   save: SaveState | null;
-  /** The application was changed elsewhere and the view was replaced; the last action was not applied. */
-  conflict: boolean;
+  /**
+   * The view was replaced and the person should look before going on.
+   * conflict: changed elsewhere, the last action was not applied.
+   * recovered: an earlier action that seemed to fail had been saved after all.
+   */
+  notice: "conflict" | "recovered" | null;
   /** Runs one command against the revision on screen. Calls are queued, so batches stay in order. */
   run: (c: ApplicationCommand) => Promise<CommandOutcome>;
   previewRemoval: ApplicationStore["previewRemoval"];
@@ -33,9 +37,11 @@ export function useApplication(store: ApplicationStore): { app: Application | nu
   const [view, setView] = useState<ApplicationView | null>(null);
   const [failed, setFailed] = useState<StoreCode | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
-  const [conflict, setConflict] = useState(false);
+  const [notice, setNotice] = useState<Application["notice"]>(null);
   const [pending, setPending] = useState(0);
   const latest = useRef<ApplicationView | null>(null);
+  /** A command may or may not have been applied, and the store could not be asked yet. */
+  const uncertain = useRef(false);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
   const show = useCallback((v: ApplicationView) => {
@@ -50,17 +56,54 @@ export function useApplication(store: ApplicationStore): { app: Application | nu
   const run = useCallback((c: ApplicationCommand): Promise<CommandOutcome> => {
     setPending((n) => n + 1);
     const result = queue.current.then(async (): Promise<CommandOutcome> => {
+      const failed = (code: StoreCode): CommandOutcome => {
+        setSaveFailed(true);
+        setNotice(null);
+        return { ok: false, code, needsClarification: false, view: latest.current! };
+      };
+      /** Asks what really happened. Nothing else is sent until this has worked. */
+      const reconcile = async () => {
+        uncertain.current = true;
+        const before = latest.current!.revision;
+        const r = store.reconcile ? await store.reconcile() : { view: await store.load(), command: { applied: false as const } };
+        uncertain.current = false;
+        show(r.view);
+        return { ...r, changed: r.view.revision !== before };
+      };
       try {
+        if (uncertain.current) {
+          const r = await reconcile();
+          // The person chose this action while looking at an older state, so they decide again.
+          if (r.command.applied || r.changed) {
+            setSaveFailed(false);
+            setNotice(r.command.applied ? "recovered" : "conflict");
+            return { ok: false, code: r.command.applied ? "RECOVERED" : "STALE_REVISION", needsClarification: false, view: r.view };
+          }
+        }
         const r = await store.execute(c, latest.current!.revision);
         show(r.view);
         setSaveFailed(false);
         // Never repeated automatically: the person decides again with the latest answers in view.
-        setConflict(!r.ok && r.code === "STALE_REVISION");
+        setNotice(!r.ok && r.code === "STALE_REVISION" ? "conflict" : null);
         return r;
       } catch (e) {
-        setSaveFailed(true);
-        setConflict(false);
-        return { ok: false, code: codeOf(e), needsClarification: false, view: latest.current! };
+        if (codeOf(e) !== "UNAVAILABLE" || uncertain.current) return failed(codeOf(e));
+        try {
+          const r = await reconcile();
+          if (r.command.applied) {
+            // It was saved; only the answer got lost.
+            setSaveFailed(false);
+            setNotice(null);
+            const { candidateId, recordId } = r.command;
+            return { ok: true, view: r.view, ...(candidateId ? { candidateId } : {}), ...(recordId ? { recordId } : {}) };
+          }
+          if (!r.changed) return failed("UNAVAILABLE");
+          setSaveFailed(false);
+          setNotice("conflict");
+          return { ok: false, code: "STALE_REVISION", needsClarification: false, view: r.view };
+        } catch {
+          return failed("UNAVAILABLE");
+        }
       } finally {
         setPending((n) => n - 1);
       }
@@ -76,8 +119,8 @@ export function useApplication(store: ApplicationStore): { app: Application | nu
     const fields = new Map([...view.sections.flatMap((s) => s.fields), ...[...records.values()].flatMap((r) => r.fields)].map((f) => [f.key, f]));
     const people = new Map(view.people.map((p) => [p.recordId, p]));
     const personOf = (id: string | null): PersonView | null => (id === null ? null : (people.get(id) ?? personOf(records.get(id)?.parentId ?? null)));
-    const save: SaveState | null = !store.durable ? null : pending > 0 ? "saving" : saveFailed || conflict ? "failed" : "saved";
-    return { view, busy: pending > 0, save, conflict, run, previewRemoval: store.previewRemoval, fields, records, groups, people, personOf };
-  }, [view, pending, saveFailed, conflict, run, store]);
+    const save: SaveState | null = !store.durable ? null : pending > 0 ? "saving" : saveFailed || notice === "conflict" ? "failed" : "saved";
+    return { view, busy: pending > 0, save, notice, run, previewRemoval: store.previewRemoval, fields, records, groups, people, personOf };
+  }, [view, pending, saveFailed, notice, run, store]);
   return { app, failed, reload };
 }

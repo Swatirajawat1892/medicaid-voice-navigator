@@ -2,6 +2,7 @@ import {
   addRecord, confirmAnswer, type FieldAddress, type FormRegistry, type FormState, getAnswer, markNotApplicable, type Provenance, proposeAnswer, reaffirmAnswer, rejectCandidate, removeRecord, requestClarification,
   setAside, setCollection, type AnswerCode, type RecordCode,
 } from "@/core/form-engine";
+import type { ClarificationReason } from "./clarification";
 
 /**
  * Everything a client may ask for. Commands are plain data, so they can be
@@ -16,7 +17,7 @@ export type ApplicationCommand =
   | { type: "set_aside"; address: FieldAddress; as: "deferred" | "declined" }
   | { type: "mark_not_applicable"; address: FieldAddress }
   /** The last input could not be used without another question. */
-  | { type: "clarify"; address: FieldAddress; reason: string }
+  | { type: "clarify"; address: FieldAddress; reason: ClarificationReason }
   | { type: "add_record"; groupId: string; parentId?: string; tag?: string }
   | { type: "remove_record"; recordId: string }
   | { type: "set_collection"; groupId: string; status: "complete" | "deferred" | "open" };

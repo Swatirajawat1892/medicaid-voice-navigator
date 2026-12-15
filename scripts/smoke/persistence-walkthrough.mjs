@@ -44,9 +44,46 @@ const row = (scope, text) => scope.getByRole("listitem").filter({ hasText: text 
 try {
   await page.goto(`${server.url}/application`);
   await page.getByText("You have no saved applications in this browser yet.").waitFor();
+  // The server creates the application, but every answer to the browser is lost.
+  const isCreate = (url) => url.pathname === "/api/applications";
+  let created = 0;
+  await page.route(isCreate, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    if ((await route.fetch()).ok()) created++;
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Start a new application" }).click();
+  await page.getByText("Saved applications can't be reached right now").waitFor();
+  await page.unroute(isCreate);
+  check(created === 2, "the application should have been requested twice");
   await page.getByRole("button", { name: "Start a new application" }).click();
   await ui.ask("Are you the contact person");
+  await page.getByRole("button", { name: "All applications" }).click();
+  await page.getByRole("button", { name: /^Continue/ }).waitFor();
+  check((await page.getByRole("button", { name: /^Continue/ }).count()) === 1, "lost answers must not leave a second application");
+  await page.getByRole("button", { name: /^Continue/ }).click();
+  step("lost answers while creating: one application, and it is reachable");
+
+  // The same for a command: it is saved, but both answers get lost.
+  await ui.ask("Are you the contact person");
+  const isCommand = (url) => url.pathname.endsWith("/commands");
+  let sent = 0;
+  await page.route(isCommand, async (route) => {
+    sent++;
+    await route.fetch();
+    await route.abort();
+  });
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await ui.ask("Is the contact person also");
+  await ui.saved();
+  await page.unroute(isCommand);
+  check(sent === 2, "one action should be sent once and repeated once");
+  step("lost answers while saving: the page finds out that the change was saved");
+  await ui.nav(/^Who is taking part/);
+  await ui.main.getByRole("button", { name: /^Answer: Are you the contact person/ }).click();
   await ui.choose("The contact person");
+  await page.getByRole("button", { name: "One question at a time" }).click();
+  await ui.ask("Is the contact person also");
   await ui.choose("Yes");
   await ui.choose("No");
   await ui.ask("What is your first name?");

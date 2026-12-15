@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { isClarificationReason } from "@/core/application/clarification";
 import type { FieldView } from "@/core/application/view";
 import { type Draft, renderers } from "../form-engine/field-renderers";
 import { messages, reviewReason } from "./messages";
@@ -80,7 +81,7 @@ export function QuestionCard({ app, field, onDone, onCancel, headingLevel = 2, a
     if (!r.ok) {
       setError(messages[r.code]);
       // Remember that this question needs a clearer answer, unless a confirmed one is being corrected.
-      if (r.needsClarification && field.confirmed === null && field.previous === null && !field.pending) await app.run({ type: "clarify", address: at, reason: r.code });
+      if (r.needsClarification && isClarificationReason(r.code) && field.confirmed === null && field.previous === null && !field.pending) await app.run({ type: "clarify", address: at, reason: r.code });
       return;
     }
     setError(null);

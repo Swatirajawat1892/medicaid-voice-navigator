@@ -1,8 +1,10 @@
 import { z } from "zod";
-import type { ApiErrorCode, ApplicationResponse, ExecuteResponse, ListResponse, RemovalPreviewResponse } from "@/core/application/api-types";
+import type { ApiErrorCode, ApplicationResponse, ExecuteResponse, ListResponse, ReconcileResponse, RemovalPreviewResponse, VoiceGrantResponse } from "@/core/application/api-types";
 import { CreateRequestSchema, EmptyRequestSchema, ExecuteRequestSchema, RemovalPreviewRequestSchema } from "@/core/application/command-schema";
+import { ExecutionContext } from "@/core/application/execution-context";
 import { type Actor, type ApplicationRepository, RepositoryError } from "@/core/application/repository";
 import { SESSION_COOKIE, SESSION_DAYS, type SessionService } from "./sessions";
+import type { VoiceAccess } from "./voice-access";
 
 /**
  * HTTP layer for saved applications: origin check, session, validation,
@@ -13,11 +15,14 @@ import { SESSION_COOKIE, SESSION_DAYS, type SessionService } from "./sessions";
 export interface Services {
   repository: ApplicationRepository;
   sessions: SessionService;
+  voice: VoiceAccess;
+  /** Exact origins this application is served from (config/origins.ts). */
+  trustedOrigins: readonly string[];
 }
 
 const MAX_BODY = 64 * 1024;
 const STATUS: Record<ApiErrorCode, number> = {
-  NO_SESSION: 401, INVALID_REQUEST: 400, CROSS_ORIGIN: 403, TOO_LARGE: 413, NOT_FOUND: 404, UNSUPPORTED_SCHEMA_VERSION: 409, INVALID_STATE: 500,
+  NO_SESSION: 401, INVALID_REQUEST: 400, CROSS_ORIGIN: 403, TOO_LARGE: 413, NOT_FOUND: 404, NOT_PERMITTED: 403, REQUEST_ID_REUSED: 409, UNSUPPORTED_SCHEMA_VERSION: 409, INVALID_STATE: 500,
   DATABASE_NOT_CONFIGURED: 503, DATABASE_NOT_READY: 503, DATABASE_UNAVAILABLE: 503, DATABASE_BUSY: 503, INTERNAL: 500,
 };
 
@@ -49,20 +54,18 @@ function cookie(request: Request, name: string): string | undefined {
 }
 
 /**
- * SameSite=Strict already keeps the cookie off cross-site requests; this also
- * refuses requests from another origin on the same site, such as another port
- * on localhost, and anything that does not say where it comes from.
+ * Changes are accepted only from a configured origin: scheme, host and port
+ * must all match, and the request must have been sent to that same host. The
+ * request's own headers are never enough, because a page on a rebound domain
+ * can make Origin and Host agree. Returns the origin.
  */
-function requireSameOrigin(request: Request) {
+function requireTrustedOrigin(request: Request, trusted: readonly string[]): URL {
   const origin = request.headers.get("origin");
   const site = request.headers.get("sec-fetch-site");
-  let host: string | null = null;
-  try {
-    host = origin && new URL(origin).host;
-  } catch {
-    // "null" or malformed: refused below.
-  }
-  if (!host || host !== request.headers.get("host") || (site !== null && site !== "same-origin")) throw new HttpError("CROSS_ORIGIN");
+  if (origin === null || !trusted.includes(origin) || (site !== null && site !== "same-origin")) throw new HttpError("CROSS_ORIGIN");
+  const url = new URL(origin);
+  if (request.headers.get("host") !== url.host) throw new HttpError("CROSS_ORIGIN");
+  return url;
 }
 
 async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
@@ -96,12 +99,13 @@ function applicationId(id: string): string {
   return id.toLowerCase();
 }
 
-/** Secure everywhere except plain http on this computer, where Safari would drop a Secure cookie. */
-function sessionCookie(request: Request, token: string): string {
-  const name = (request.headers.get("host") ?? "").replace(/:\d+$/, "");
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(name);
-  return `${SESSION_COOKIE}=${token}; Path=/api/applications; Max-Age=${SESSION_DAYS * 86_400}; HttpOnly; SameSite=Strict${local ? "" : "; Secure"}`;
-}
+/**
+ * Secure on https. Plain http is only configurable for this computer, where
+ * Safari would drop a Secure cookie. The path keeps the cookie off every other
+ * route, the voice routes included; see docs/INTEGRATION_CONTRACT.md.
+ */
+const sessionCookie = (origin: URL, token: string) =>
+  `${SESSION_COOKIE}=${token}; Path=/api/applications; Max-Age=${SESSION_DAYS * 86_400}; HttpOnly; SameSite=Strict${origin.protocol === "https:" ? "; Secure" : ""}`;
 
 export function createApplicationApi(services: () => Services) {
   const handle = async (operation: string, work: (s: Services) => Promise<Response>): Promise<Response> => {
@@ -118,14 +122,25 @@ export function createApplicationApi(services: () => Services) {
   };
 
   return {
+    /**
+     * Makes sure this browser has a session. A valid one is kept. Nothing is
+     * owned by a new session yet, so losing this response loses nothing.
+     */
+    startSession: (request: Request) =>
+      handle("session", async (s) => {
+        const origin = requireTrustedOrigin(request, s.trustedOrigins);
+        await body(request, EmptyRequestSchema);
+        if (await s.sessions.verify(cookie(request, SESSION_COOKIE))) return json({ ready: true });
+        const { token } = await s.sessions.issue();
+        return json({ ready: true }, 201, { "set-cookie": sessionCookie(origin, token) });
+      }),
+    /** Needs a session first, so a repeated request always reaches the application it already created. */
     create: (request: Request) =>
       handle("create", async (s) => {
-        requireSameOrigin(request);
-        const input = await body(request, CreateRequestSchema);
-        const known = await s.sessions.verify(cookie(request, SESSION_COOKIE));
-        const issued = known ? null : await s.sessions.issue();
-        const created: ApplicationResponse = await s.repository.create(known ?? issued!.actor, input);
-        return json(created, 201, issued ? { "set-cookie": sessionCookie(request, issued.token) } : {});
+        requireTrustedOrigin(request, s.trustedOrigins);
+        const actor = await requireActor(s, request);
+        const created: ApplicationResponse = await s.repository.create(actor, await body(request, CreateRequestSchema));
+        return json(created, 201);
       }),
     /** Without a session there is nothing to list. Listing never creates one. */
     list: (request: Request) =>
@@ -135,26 +150,40 @@ export function createApplicationApi(services: () => Services) {
         return json(response);
       }),
     load: (request: Request, id: string) =>
-      handle("load", async (s) => json((await s.repository.load(await requireActor(s, request), applicationId(id))) satisfies ApplicationResponse)),
+      handle("load", async (s) => {
+        const actor = await requireActor(s, request);
+        const commandId = new URL(request.url).searchParams.get("commandId");
+        if (commandId === null) return json((await s.repository.load(actor, applicationId(id))) satisfies ApplicationResponse);
+        if (!z.uuid().safeParse(commandId).success) throw new HttpError("INVALID_REQUEST");
+        return json((await s.repository.reconcile(actor, applicationId(id), commandId)) satisfies ReconcileResponse);
+      }),
     execute: (request: Request, id: string) =>
       handle("execute", async (s) => {
-        requireSameOrigin(request);
+        requireTrustedOrigin(request, s.trustedOrigins);
         const actor = await requireActor(s, request);
         const input = await body(request, ExecuteRequestSchema);
-        const r: ExecuteResponse = await s.repository.execute(actor, applicationId(id), input);
+        const r: ExecuteResponse = await s.repository.execute(actor, applicationId(id), input, ExecutionContext.typed());
         return json(r, r.ok ? 200 : ["STALE_REVISION", "COMMAND_ID_REUSED", "ARCHIVED"].includes(r.code) ? 409 : 422);
       }),
     previewRemoval: (request: Request, id: string) =>
       handle("removal_preview", async (s) => {
-        requireSameOrigin(request);
+        requireTrustedOrigin(request, s.trustedOrigins);
         const actor = await requireActor(s, request);
         const { recordId } = await body(request, RemovalPreviewRequestSchema);
         const response: RemovalPreviewResponse = { impact: await s.repository.previewRemoval(actor, applicationId(id), recordId) };
         return json(response);
       }),
+    /** The only way for a voice session to get access. The response holds a grant, never the session credential. */
+    voiceGrant: (request: Request, id: string) =>
+      handle("voice_grant", async (s) => {
+        requireTrustedOrigin(request, s.trustedOrigins);
+        const actor = await requireActor(s, request);
+        await body(request, EmptyRequestSchema);
+        return json((await s.voice.issueGrant(actor, applicationId(id))) satisfies VoiceGrantResponse, 201);
+      }),
     archive: (request: Request, id: string) =>
       handle("archive", async (s) => {
-        requireSameOrigin(request);
+        requireTrustedOrigin(request, s.trustedOrigins);
         const actor = await requireActor(s, request);
         await body(request, EmptyRequestSchema);
         await s.repository.archive(actor, applicationId(id));

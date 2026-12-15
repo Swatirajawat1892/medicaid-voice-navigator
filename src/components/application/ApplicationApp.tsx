@@ -73,7 +73,8 @@ export function ApplicationShell({ store, onLeave }: { store: ApplicationStore; 
           {onLeave && <button type="button" onClick={onLeave}>All applications</button>}
         </div>
       </header>
-      {app.conflict && <p className="notice" role="alert"><strong>This application was changed somewhere else, such as another tab.</strong> You now see the latest saved answers. Your last action was not saved, so please check whether it is still needed.</p>}
+      {app.notice === "recovered" && <p className="notice" role="alert"><strong>Your earlier change was saved after all.</strong> You now see the latest saved answers. The action you just took was not carried out, so please check whether it is still needed.</p>}
+      {app.notice === "conflict" && <p className="notice" role="alert"><strong>This application was changed somewhere else, such as another tab.</strong> You now see the latest saved answers. Your last action was not saved, so please check whether it is still needed.</p>}
       <div className="meter">
         <progress max={progress.required || 1} value={progress.confirmed} aria-label="Known required questions confirmed" />
         <p>

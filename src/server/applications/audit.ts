@@ -1,12 +1,20 @@
 import { createHash } from "node:crypto";
 import type { ApplicationCommand } from "@/core/application/commands";
+import type { ExecutionContext } from "@/core/application/execution-context";
 
 /** Stable JSON: the same command always gives the same text, whatever the key order. */
 const canonical = (v: unknown): string =>
   Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : v !== null && typeof v === "object" ? `{${Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(",")}}` : JSON.stringify(v);
 
-/** Recognizes a repeated command without storing it. The random command ID is included so equal answers do not give equal digests. */
-export const fingerprint = (commandId: string, expectedRevision: number, command: ApplicationCommand): Buffer => createHash("sha256").update(canonical({ commandId, expectedRevision, command })).digest();
+/**
+ * Recognizes a repeated command without storing it. The random command ID is
+ * included so equal answers do not give equal digests. The origin is included
+ * so that a command cannot be repeated as if it came from another channel.
+ */
+export function fingerprint(commandId: string, expectedRevision: number, command: ApplicationCommand, context: ExecutionContext): Buffer {
+  const origin = context.channel === "typed" ? undefined : { channel: context.channel, reference: context.reference };
+  return createHash("sha256").update(canonical({ commandId, expectedRevision, command, origin })).digest();
+}
 
 export interface AuditEntry {
   eventType: string;

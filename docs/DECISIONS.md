@@ -79,7 +79,7 @@
 | UI gets a serializable view and sends commands through an async, revision-checked `ApplicationStore`; components contain no rules or field IDs (tested) | TASK-003C can replace the in-memory store in `ApplicationApp.tsx` without changing other components | Done (TASK-003B) |
 | `jsdom`, `@testing-library/react`, `@testing-library/dom` added as pinned dev dependencies | UI integration tests need a DOM. Not shipped | Done (TASK-003B) |
 | Form `schemaVersion` 2025-11.2 | Wording, parties, required tags and open issues changed; fields and IDs did not | Done (TASK-003B) |
-| TASK-003C: the saved-application service is framework-free (`src/server/applications`) and mounted in Next.js route handlers, not in the Mastra server | The task suggests `/api/applications`; same origin needs no proxy or CORS, the page works without Mastra, and the voice runtime stays untouched. TASK-003D reuses the same repository; PostgreSQL, not a process, owns the state | Done (TASK-003C), reviewer to confirm |
+| TASK-003C: the saved-application service is framework-free (`src/server/applications`) and mounted in Next.js route handlers, not in the Mastra server | The task suggests `/api/applications`; same origin needs no proxy or CORS, the page works without Mastra, and the voice runtime stays untouched. TASK-003D reuses the same repository; PostgreSQL, not a process, owns the state | Approved by reviewer 2026-12-15 |
 | `FormState` stored as one JSONB value; constraints tie its revision, form and version to the columns | Nothing to keep in step with the engine; the database refuses divergence | Done (TASK-003C) |
 | Extra table `demo_sessions` beside `application_access` | A credential must be one the server issued, and one session can own several applications | Done (TASK-003C) |
 | Only applied commands are stored for idempotency | Refused commands change nothing, so repeating one is harmless | Done (TASK-003C) |
@@ -88,3 +88,11 @@
 | Database settings in `src/config/database.ts`, not `env.ts`; only local hosts accepted | The voice runtime validates `env.ts` at startup and must not depend on the database. Protects against using a client database by mistake | Done (TASK-003C) |
 | "Start over" and "Load example family" replaced by a start screen with saved applications | They discarded the open application, which makes no sense once it is saved | Done (TASK-003C) |
 | `pg` 8.23.1 added; `@types/pg` and `tsx` as dev dependencies | Driver named in the task; `tsx` runs the TypeScript database scripts on every platform | Done (TASK-003C) |
+| Unsupported form versions are refused; old definitions stay in the versioned registry when a new one is added | Reviewer decision, 2026-12-15 | Approved |
+| Cookie-based demo access is acceptable for synthetic data only | Reviewer decision, 2026-12-15 | Approved |
+| TASK-003C.1: provenance comes from an `ExecutionContext` with a private field, matched to the actor and checked at runtime | TypeScript types disappear at runtime; a parsed or cast object must not pass as trusted | Done (TASK-003C.1) |
+| Voice access through a 60-second single-use grant redeemed for a 60-minute binding; the cookie keeps `Path=/api/applications` | Widening the cookie path would send the browser's credential to the voice backend and give it every application | Done (TASK-003C.1), reviewer to confirm |
+| One active voice binding per application; a new one ends the old one | A forgotten call must not keep changing answers | Done (TASK-003C.1) |
+| Voice cannot remove records yet; EMR data can only be proposed | Removal needs its effects shown first; imported data needs the person's confirmation | Done (TASK-003C.1), reviewer to confirm |
+| Trusted origins are configured (`APP_ORIGINS`), not derived from the request | Origin and Host can agree on a rebound domain | Done (TASK-003C.1) |
+| After an unclear failure the browser asks about that command ID, and sends nothing else until it has an answer | Repeating or continuing blindly could apply an action to a state the person has not seen | Done (TASK-003C.1) |

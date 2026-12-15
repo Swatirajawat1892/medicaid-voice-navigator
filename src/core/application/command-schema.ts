@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CLARIFICATION_REASONS } from "./clarification";
 import type { ApplicationCommand } from "./commands";
 
 /**
@@ -24,7 +25,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reaffirm"), address: Address }).strict(),
   z.object({ type: z.literal("set_aside"), address: Address, as: z.enum(["deferred", "declined"]) }).strict(),
   z.object({ type: z.literal("mark_not_applicable"), address: Address }).strict(),
-  z.object({ type: z.literal("clarify"), address: Address, reason: z.string().max(60).regex(/^[A-Z][A-Z_]*$/) }).strict(),
+  z.object({ type: z.literal("clarify"), address: Address, reason: z.enum(CLARIFICATION_REASONS) }).strict(),
   z.object({ type: z.literal("add_record"), groupId: Slug, parentId: RecordId.optional(), tag: Slug.optional() }).strict(),
   z.object({ type: z.literal("remove_record"), recordId: RecordId }).strict(),
   z.object({ type: z.literal("set_collection"), groupId: Slug, status: z.enum(["complete", "deferred", "open"]) }).strict(),

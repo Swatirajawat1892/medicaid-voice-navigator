@@ -54,7 +54,7 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] Owner/reviewer decisions on the 14 form ambiguities (carried over from TASK-003A).
 - [ ] Try `/application` on a real iPad and with a screen reader (not done).
 
-## TASK-003C — PostgreSQL persistence and application lifecycle (P0) — implemented 2026-12-15, awaiting review
+## TASK-003C — PostgreSQL persistence and application lifecycle (P0) — implemented 2026-12-15, architecture approved for synthetic demonstration
 - [x] Docker Compose PostgreSQL 17 (development 5433, separate in-memory test server 5434), migrations, seed, status, confirmed reset. docs/DATABASE_SETUP.md.
 - [x] Transactional, idempotent, revision-checked repository using the form engine; audit trail without answers.
 - [x] Same-origin API with demo session cookie; access checked on every operation.
@@ -62,7 +62,14 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] PostgreSQL integration tests (20 required scenarios) and a browser walkthrough with server restart and database outage.
 - [ ] Run the setup on Windows Docker Desktop and macOS (only Linux was tested).
 
+## TASK-003C.1 — Integration-boundary hardening (P0) — implemented 2026-12-15, awaiting review
+- [x] Trusted execution context (typed, voice, EMR) that clients and models cannot supply.
+- [x] Authorization contract for voice sessions: single-use grant and revocable binding. docs/INTEGRATION_CONTRACT.md.
+- [x] Session before creation; conflicting creation request IDs refused; exact trusted origins; fixed clarification codes.
+- [x] Canonical state is reconciled after an unclear failure before anything else is sent.
+
 ## TASK-003D — Voice and Mastra integration (P0) — not started
+- [ ] Follow docs/INTEGRATION_CONTRACT.md, "What TASK-003D must do".
 - [ ] Voice harness and Mastra tools use the form engine; replace the temporary `field-catalog.ts`.
 
 ## TASK-004 — Context and EMR (P0)

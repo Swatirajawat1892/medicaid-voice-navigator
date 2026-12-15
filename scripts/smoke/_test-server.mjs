@@ -22,7 +22,7 @@ export async function startTestServer(port) {
   let child;
   const start = async () => {
     child = spawn(process.execPath, [path.join("node_modules", "next", "dist", "bin", "next"), "start", "--port", String(port), "--hostname", "localhost"], {
-      env: { ...process.env, DATABASE_URL: target.url, TEST_DATABASE_URL: "", NODE_ENV: "production" },
+      env: { ...process.env, DATABASE_URL: target.url, TEST_DATABASE_URL: "", APP_ORIGINS: url, NODE_ENV: "production" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const mine = child;

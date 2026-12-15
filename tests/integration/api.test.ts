@@ -3,15 +3,16 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { parseDatabaseUrl } from "@/config/database";
 import { createApplicationApi } from "@/server/applications/http";
 import { createSessionService } from "@/server/applications/sessions";
+import { createVoiceAccess } from "@/server/applications/voice-access";
 import { createPool, type Pool } from "@/server/db/pool";
 import { repositoryOn, testPool } from "./helpers";
 
 /** The HTTP layer on top of real PostgreSQL, called with real Request objects. */
 const pool = testPool();
 afterAll(() => pool.end());
-const apiOn = (p: Pool) => createApplicationApi(() => ({ repository: repositoryOn(p), sessions: createSessionService(p) }));
-const api = apiOn(pool);
 const HOST = "localhost:3000";
+const apiOn = (p: Pool) => createApplicationApi(() => ({ repository: repositoryOn(p), sessions: createSessionService(p), voice: createVoiceAccess(p), trustedOrigins: [`http://${HOST}`, "https://demo.example"] }));
+const api = apiOn(pool);
 let logged: string[] = [];
 beforeEach(() => { logged = []; vi.spyOn(console, "error").mockImplementation((...x) => { logged.push(x.join(" ")); }); });
 afterEach(() => vi.restoreAllMocks());
@@ -24,10 +25,10 @@ const request = (o: { body?: unknown; cookie?: string; headers?: Record<string, 
   });
 const read = async (r: Response) => ({ status: r.status, body: await r.json() });
 const signIn = async () => {
-  const r = await api.create(request({ body: { requestId: randomUUID(), start: "example" } }));
-  const set = r.headers.get("set-cookie")!;
-  const created = await r.json();
-  return { set, cookie: set.split(";")[0]!, id: created.applicationId as string, revision: created.view.revision as number };
+  const set = (await api.startSession(request({ body: {} }))).headers.get("set-cookie")!;
+  const cookie = set.split(";")[0]!;
+  const created = await (await api.create(request({ cookie, body: { requestId: randomUUID(), start: "example" } }))).json();
+  return { set, cookie, id: created.applicationId as string, revision: created.view.revision as number };
 };
 const command = (revision: number, c: unknown, more = {}) => ({ commandId: randomUUID(), expectedRevision: revision, command: c, ...more });
 const propose = { type: "propose", address: { fieldId: "income.varies_month_to_month", recordId: null }, raw: "yes" };
@@ -44,7 +45,7 @@ describe("session", () => {
     expect(await read(await api.load(request({ cookie: `navigator_session=${"A".repeat(43)}` }), s.id))).toMatchObject({ status: 401 });
   });
   it("is Secure on any host other than this computer, and is not replaced while valid", async () => {
-    const r = await api.create(request({ body: { requestId: randomUUID(), start: "empty" }, headers: { host: "demo.example", origin: "https://demo.example" } }));
+    const r = await api.startSession(request({ body: {}, headers: { host: "demo.example", origin: "https://demo.example" } }));
     expect(r.headers.get("set-cookie")).toMatch(/; Secure$/);
     const s = await signIn();
     expect((await api.create(request({ cookie: s.cookie, body: { requestId: randomUUID(), start: "empty" } }))).headers.get("set-cookie")).toBeNull();
@@ -109,7 +110,7 @@ describe("requests", () => {
     const down = createPool(parseDatabaseUrl("X", "postgresql://someone:hunter2@localhost:5999/nothing_test"), { connectionTimeoutMillis: 500 });
     const broken = apiOn(down);
     const s = await signIn();
-    for (const r of [broken.create(request({ body: { requestId: randomUUID(), start: "empty" } })), broken.list(request({ cookie: s.cookie })), broken.execute(request({ cookie: s.cookie, body: command(s.revision, propose) }), s.id)]) {
+    for (const r of [broken.create(request({ cookie: s.cookie, body: { requestId: randomUUID(), start: "empty" } })), broken.list(request({ cookie: s.cookie })), broken.execute(request({ cookie: s.cookie, body: command(s.revision, propose) }), s.id)]) {
       expect(await read(await r)).toEqual({ status: 503, body: { error: { code: "DATABASE_UNAVAILABLE" } } });
     }
     expect(logged).toHaveLength(3);

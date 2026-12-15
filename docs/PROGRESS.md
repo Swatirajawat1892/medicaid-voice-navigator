@@ -764,3 +764,38 @@ Test 14 makes PostgreSQL itself fail with a trigger, once per table. Tests 11 an
 - Not production-ready and no HIPAA claim: no encryption at rest, rate limits or retention policy.
 
 **Review status:** awaiting owner and independent review. Still open from earlier tasks: the 14 form ambiguities and the microphone tests for TASK-002.2 and TASK-002.3.
+
+## 2026-12-15 — TASK-003C.1 Integration-boundary hardening — implemented, awaiting review
+
+**Commit:** on `main`, after `dda708e`. SHA reported in the review handoff. TASK-003D not started. Contract: [INTEGRATION_CONTRACT.md](INTEGRATION_CONTRACT.md).
+
+| Requirement | Result | Regression tests |
+|---|---|---|
+| Trusted execution context | Typed, voice and EMR contexts that only server code can create. Look-alike objects, a channel that does not match the actor, and spoken input without a context are refused | `integration/boundary` "trusted execution context", `application/boundary` |
+| Voice authorization contract | Single-use grant, then a binding to one application that is checked on every operation. Cookie path unchanged | `integration/boundary` "binding a voice session", "HTTP boundary" |
+| Session before creation | New `/session` route; creating without a session is refused | `integration/boundary`, `application/reconcile-ui`, browser walkthrough |
+| Conflicting creation request IDs | Refused with `REQUEST_ID_REUSED` | `integration/boundary` "creating an application" |
+| Reconcile after an unclear failure | The page asks about that exact command and sends nothing else until it knows | `application/reconcile-ui`, `integration/boundary`, browser walkthrough |
+| Complete trusted origin | Scheme, host and port against `APP_ORIGINS`, plus the Host header | `integration/boundary` "HTTP boundary", `application/boundary` |
+| Clarification reasons | Five fixed codes; a test keeps them equal to the form engine's | `application/boundary` |
+
+**Commands and results**
+| Command | Result |
+|---|---|
+| `npm test` | 28 files, **543/543 passed** (526 existing, unmodified, + 17 new) |
+| `npm run test:integration` | 4 files, **72/72 passed** on PostgreSQL 17.12 (43 existing + 29 new) |
+| `npm run typecheck` / `lint` / `build:web` | exit 0 / 0 / 0 |
+| `npm run test:walkthrough` | Both passed. New steps drop the real server's answers after it has saved: creating leaves exactly one reachable application, and a saved answer is recognized |
+| `npm run db:migrate` on the development database | Applied `0002_integration_boundary.sql`; applications unchanged (same checksum) |
+| Voice regression: `voice-smoke.mjs --scenario=main` | SMOKE PASSED (real WebRTC, synthetic speech, 1 run) |
+
+**Change to existing tests:** the 43 PostgreSQL tests are all kept with their checks. The setup in `tests/integration/api.test.ts` now starts a session before creating an application, because creating without one is refused on purpose. The cookie checks therefore read the session response.
+
+**After pulling:** run `npm run db:migrate`, then restart `npm run dev:web`.
+
+**Limitations**
+- No voice route redeems a grant yet, and nothing in the page asks for one.
+- That a spoken "yes" belongs to the current call and value is a duty of TASK-003D; the repository cannot check it.
+- A request still on its way to the server when the page asks is not seen by that check. If it arrives later, the revision check stops the next action and shows the latest state.
+- Ended bindings and unused grants are not cleaned up.
+- The limitations of TASK-003C still apply, except the unreachable duplicate application, which is fixed.

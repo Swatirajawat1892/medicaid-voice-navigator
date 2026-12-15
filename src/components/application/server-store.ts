@@ -1,4 +1,4 @@
-import type { ApiError, ApplicationResponse, ExecuteResponse, ListResponse, RemovalPreviewResponse } from "@/core/application/api-types";
+import type { ApiError, ApplicationResponse, ExecuteResponse, ListResponse, ReconcileResponse, RemovalPreviewResponse } from "@/core/application/api-types";
 import type { ApplicationSummary } from "@/core/application/repository";
 import { type ApplicationStore, type StoreCode, StoreError } from "@/core/application/store";
 
@@ -12,6 +12,7 @@ const TIMEOUT_MS = 15_000;
 const toStoreCode = (code: ApiError["error"]["code"] | undefined): StoreCode => {
   switch (code) {
     case "NOT_FOUND": case "NO_SESSION": case "UNSUPPORTED_SCHEMA_VERSION": return code;
+    case "CROSS_ORIGIN": return "WRONG_ADDRESS";
     default: return "UNAVAILABLE";
   }
 };
@@ -47,15 +48,45 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
 
 export function createServerStore(applicationId: string): ApplicationStore {
   const path = `/${encodeURIComponent(applicationId)}`;
+  /** The command whose outcome is not known yet. */
+  let uncertain: string | null = null;
   return {
     durable: true,
     load: async () => (await request<ApplicationResponse>(path)).view,
-    execute: (command, expectedRevision) => request<ExecuteResponse>(`${path}/commands`, { commandId: crypto.randomUUID(), expectedRevision, command }),
+    execute: async (command, expectedRevision) => {
+      const commandId = crypto.randomUUID();
+      uncertain = commandId;
+      try {
+        const r = await request<ExecuteResponse>(`${path}/commands`, { commandId, expectedRevision, command });
+        uncertain = null;
+        return r;
+      } catch (e) {
+        if (e instanceof StoreError && e.code !== "UNAVAILABLE") uncertain = null;
+        throw e;
+      }
+    },
+    reconcile: async () => {
+      if (uncertain === null) return { view: (await request<ApplicationResponse>(path)).view, command: { applied: false } };
+      const { view, command } = await request<ReconcileResponse>(`${path}?commandId=${uncertain}`);
+      uncertain = null;
+      return { view, command };
+    },
     previewRemoval: async (recordId) => (await request<RemovalPreviewResponse>(`${path}/removal-preview`, { recordId })).impact,
   };
 }
 
 export const listApplications = async (): Promise<ApplicationSummary[]> => (await request<ListResponse>("")).applications;
-/** Reuse the same requestId when the person tries again after a failure, so only one application is created. */
-export const createApplication = async (start: "empty" | "example", requestId: string): Promise<string> => (await request<ApplicationResponse>("", { requestId, start })).applicationId;
+/**
+ * The session always comes first: without one, a lost response would leave an
+ * application nobody can reach. Reuse the same requestId when the person tries
+ * again after a failure, so only one application is created. The lock keeps
+ * two tabs that start together from replacing each other's new session.
+ */
+export async function createApplication(start: "empty" | "example", requestId: string): Promise<string> {
+  const work = async () => {
+    await request("/session", {});
+    return (await request<ApplicationResponse>("", { requestId, start })).applicationId;
+  };
+  return typeof navigator !== "undefined" && navigator.locks ? navigator.locks.request("application-session", work) : work();
+}
 export const archiveApplication = (applicationId: string): Promise<unknown> => request(`/${encodeURIComponent(applicationId)}/archive`, {});

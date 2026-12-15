@@ -77,6 +77,7 @@ Set both URLs in `.env` with your port (usually 5432) and run `npm run db:migrat
 | `demo_sessions` | Browser sessions: a hash of the random cookie value and an expiry of 30 days |
 | `application_access` | Which session may use which application |
 | `application_commands` | One row per applied command: its ID, a digest and the outcome. Makes repeats harmless |
+| `voice_bindings` | Permission for one voice session to use one application. Not used by the voice runtime yet |
 | `application_events` | Audit trail: what kind of change, where and which session. Never the answer |
 | `schema_migrations` | Applied migrations with checksums |
 
@@ -87,5 +88,6 @@ Migrations are numbered SQL files in `db/migrations`. Never edit one that has be
 - **"The database does not answer"**: run `npm run db:up`, and check that Docker is running.
 - **"The database refused the password"**: PostgreSQL uses `POSTGRES_PASSWORD` only when its volume is first created. Put the old password back. If you don't need the data, `docker compose down db --volumes` **permanently deletes the development database**; then run `db:up` and `db:migrate`.
 - **"The database has no tables yet"**: run `npm run db:migrate`.
+- **The page says its address isn't accepted**: open http://localhost:3000, or add the address you use to `APP_ORIGINS` in `.env` and restart.
 - **Port 5433 or 5434 is in use**: stop the other program, or change the port in both `compose.yaml` and `.env`.
 - **The page says saved applications can't be reached**: the server log has a line with a code such as `DATABASE_UNAVAILABLE` or `DATABASE_NOT_READY`. The app never switches to temporary storage by itself.
