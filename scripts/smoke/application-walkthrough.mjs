@@ -1,11 +1,15 @@
 // Scripted walkthrough of /application in real Chrome, at desktop and iPad sizes.
-// SYNTHETIC data only. Needs the web server (npm run dev:web); makes no API calls, and fails if it sees one.
-// Usage: node scripts/smoke/application-walkthrough.mjs [--url=http://localhost:3000] [--shots=dir] [chromePath]
+// SYNTHETIC data only. Starts its own production server on the TEST database. Fails if the page
+// talks to anything except its own application API.
+// Needs: npm run build:web, npm run db:test:up. Usage: npm run test:walkthrough
+// Options: [--shots=dir] [chromePath]
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
+import { startTestServer } from "./_test-server.mjs";
 
 const arg = (k) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
-const URL_ = arg("url") ?? "http://localhost:3000";
+const server = await startTestServer(3056);
+const URL_ = server.url;
 const SHOTS = arg("shots");
 const CHROME = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? (process.platform === "win32" ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "/usr/bin/google-chrome");
 const SIZES = [
@@ -23,7 +27,7 @@ for (const size of SIZES) {
   const problems = [];
   page.on("console", (m) => m.type() === "error" && !/favicon/.test(m.location().url) && problems.push(`console: ${m.text()}`));
   page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
-  page.on("request", (r) => (/\/api\//.test(r.url()) || new URL(r.url()).origin !== new URL(URL_).origin) && problems.push(`unexpected request: ${r.url()}`));
+  page.on("request", (r) => ((/\/api\//.test(r.url()) && !/\/api\/applications(\/|$|\?)/.test(r.url())) || new URL(r.url()).origin !== new URL(URL_).origin) && problems.push(`unexpected request: ${r.url()}`));
 
   const main = page.getByRole("main");
   const ask = () => main.getByRole("heading", { level: 2 }).first();
@@ -54,6 +58,7 @@ for (const size of SIZES) {
 
   try {
     await page.goto(`${URL_}/application`);
+    await page.getByRole("button", { name: "Start a new application" }).click();
     await choose("Are you the contact person", "The contact person");
     await choose("Is the contact person also", "Yes");
     await choose("Would you like to name an authorized representative", "No");
@@ -82,8 +87,10 @@ for (const size of SIZES) {
     check((await main.locator(".subject").textContent()).includes("Maria (Person 1)"), "the question must name its person");
 
     // Example family: sections, branches, removal, review.
-    await page.getByRole("button", { name: "Load example family" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Load example" }).click();
+    await page.getByRole("button", { name: "All applications" }).click();
+    await page.getByRole("button", { name: "Continue: Maria" }).waitFor();
+    await shot("0-home");
+    await page.getByRole("button", { name: "Start with the example family" }).click();
     await nav(/^Step 2/);
     await main.getByRole("heading", { name: "Maria (Person 1)" }).waitFor();
     await shot("3-household");
@@ -121,5 +128,6 @@ for (const size of SIZES) {
   await context.close();
 }
 await browser.close();
+server.stop();
 console.log(failed ? `WALKTHROUGH FAILED (${failed})` : "WALKTHROUGH PASSED");
 process.exit(failed ? 1 : 0);

@@ -108,6 +108,8 @@ export interface ApplicationView {
   formTitle: string;
   formRevision: string;
   revision: number;
+  /** First name to recognize the application by: Person 1, otherwise the contact person. Null until known. */
+  applicantName: string | null;
   sections: SectionView[];
   people: PersonView[];
   /** The current question, then everything else still to ask. */
@@ -201,11 +203,20 @@ export function projectApplication(registry: FormRegistry, state: FormState): Ap
     };
   };
 
+  const firstName = (at: FieldAddress | null): string | null => {
+    const v = at && getAnswer(state, at).confirmed?.value;
+    return typeof v === "string" ? v : null;
+  };
+  const person1 = personRecords.find((r) => r.tag === people?.primaryTag);
+  const nameField = person1 && registry.groupFields(person1.groupId).find((f) => f.dataType === "person_name");
+  const contactField = registry.form.parties?.contact.nameField;
+  const applicantName = firstName(person1 && nameField ? { fieldId: nameField.id, recordId: person1.recordId } : null) ?? firstName(contactField ? { fieldId: contactField, recordId: null } : null);
   const inactiveLabel = (at: FieldAddress) => `${at.recordId ? `${recordLabel(registry, state, at.recordId)}: ` : ""}${sourceFor(registry, state, at)?.label ?? registry.field(at.fieldId)!.question.default}`;
   return {
     formTitle: registry.form.title,
     formRevision: registry.form.revision,
     revision: state.revision,
+    applicantName,
     sections: registry.sections.all.map((s): SectionView => {
       const p = progress.sections.find((x) => x.sectionId === s.id)!;
       const own = [...fields.values()].filter((f) => f.sectionId === s.id);

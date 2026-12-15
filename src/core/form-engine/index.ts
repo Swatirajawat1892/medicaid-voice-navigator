@@ -20,3 +20,4 @@ export { questionText, recordLabel, recordNumber } from "./wording";
 export { calculateProgress, type Progress, type SectionProgress } from "./progress-calculator";
 export { displayValue, projectReview, type ReviewEntry, type ReviewProjection } from "./review-projector";
 export { openIssuesFor, sourceFor, type OpenIssue } from "./open-issues";
+export { restoreFormState, type RestoreResult } from "./state-restore";

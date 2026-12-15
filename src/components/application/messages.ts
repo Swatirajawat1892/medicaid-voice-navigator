@@ -1,4 +1,4 @@
-import type { CommandOutcome } from "@/core/application/store";
+import type { CommandOutcome, StoreCode } from "@/core/application/store";
 import type { FieldState } from "@/core/form-engine";
 
 type Code = Extract<CommandOutcome, { ok: false }>["code"];
@@ -48,6 +48,22 @@ export const messages: Record<Code, string> = {
   UNCOVERED_OPTIONS: "Something you chose earlier isn't listed yet, or its type isn't confirmed.",
   STALE_REVISION: "The application changed in the meantime. Please check the answer and try again.",
   UNAVAILABLE: "Your change couldn't be saved. Please try again.",
+  COMMAND_ID_REUSED: "Your change couldn't be saved. Please try again.",
+  ARCHIVED: "This application was archived, so it can't be changed.",
+  NOT_FOUND: "This application can't be opened from this browser.",
+  NO_SESSION: "Your session has ended, so this application can't be changed from this browser.",
+  UNSUPPORTED_SCHEMA_VERSION: "This application was started with a different version of the form and can't be opened here.",
+};
+
+/** Why an application, or the list of applications, can't be shown. */
+export const loadFailure: Record<StoreCode, string> = {
+  UNAVAILABLE: "Saved applications can't be reached right now. Nothing new can be saved until this works again. Answers already saved are not affected.",
+  NOT_FOUND: "This application can't be opened from this browser. It may belong to another browser, or the link may be wrong.",
+  NO_SESSION: "This browser has no access to this application, or its access has ended.",
+  ARCHIVED: "This application was archived.",
+  UNSUPPORTED_SCHEMA_VERSION: "This application was started with a different version of the form. It is still saved, but it can't be opened here.",
+  STALE_REVISION: "This application changed. Please try again.",
+  COMMAND_ID_REUSED: "Something went wrong. Please try again.",
 };
 
 /** Status pills: always text, never color alone. */

@@ -6,10 +6,14 @@ Synthetic-data demo only. It does not connect to any EMR, determine eligibility,
 
 ```bash
 npm ci
-cp .env.example .env      # then set OPENAI_API_KEY (server-side only)
+cp .env.example .env      # then set OPENAI_API_KEY and a local database password (server-side only)
+npm run db:up             # PostgreSQL in Docker, see docs/DATABASE_SETUP.md
+npm run db:migrate
 npm run dev:mastra        # Mastra server + Studio: http://localhost:4111
 npm run dev:web           # Next.js app:            http://localhost:3000
 ```
+
+The manual application is at http://localhost:3000/application and needs the database. The voice page does not.
 
 Both bind to localhost only. Open http://localhost:3000, press **Start conversation** and allow the microphone. Mastra Studio (http://localhost:4111) shows the `medicaid-assistant` agent and the `propose_answers` / `confirm_answers` tools.
 
@@ -20,6 +24,8 @@ npm run lint
 npm run typecheck
 npm test                  # use npm test (not npx vitest) on Windows; see docs/PROGRESS.md
 npm run build:web
+npm run db:test:up && npm run test:integration   # real PostgreSQL, separate test database
+npm run test:walkthrough                         # real Chrome, after build:web
 ```
 
 ## Browser voice smoke test (optional, uses OpenAI)

@@ -79,3 +79,12 @@
 | UI gets a serializable view and sends commands through an async, revision-checked `ApplicationStore`; components contain no rules or field IDs (tested) | TASK-003C can replace the in-memory store in `ApplicationApp.tsx` without changing other components | Done (TASK-003B) |
 | `jsdom`, `@testing-library/react`, `@testing-library/dom` added as pinned dev dependencies | UI integration tests need a DOM. Not shipped | Done (TASK-003B) |
 | Form `schemaVersion` 2025-11.2 | Wording, parties, required tags and open issues changed; fields and IDs did not | Done (TASK-003B) |
+| TASK-003C: the saved-application service is framework-free (`src/server/applications`) and mounted in Next.js route handlers, not in the Mastra server | The task suggests `/api/applications`; same origin needs no proxy or CORS, the page works without Mastra, and the voice runtime stays untouched. TASK-003D reuses the same repository; PostgreSQL, not a process, owns the state | Done (TASK-003C), reviewer to confirm |
+| `FormState` stored as one JSONB value; constraints tie its revision, form and version to the columns | Nothing to keep in step with the engine; the database refuses divergence | Done (TASK-003C) |
+| Extra table `demo_sessions` beside `application_access` | A credential must be one the server issued, and one session can own several applications | Done (TASK-003C) |
+| Only applied commands are stored for idempotency | Refused commands change nothing, so repeating one is harmless | Done (TASK-003C) |
+| Application ID in the page address (`?id=`) | A refresh returns to the application. It grants nothing without the cookie | Done (TASK-003C) |
+| Stored state is checked on every read; another schema version is refused, also after harmless definition changes | Never interpret old answers with new questions. **Consequence:** changing the form's `schemaVersion` makes existing drafts unopenable until a state migration exists | Done (TASK-003C) |
+| Database settings in `src/config/database.ts`, not `env.ts`; only local hosts accepted | The voice runtime validates `env.ts` at startup and must not depend on the database. Protects against using a client database by mistake | Done (TASK-003C) |
+| "Start over" and "Load example family" replaced by a start screen with saved applications | They discarded the open application, which makes no sense once it is saved | Done (TASK-003C) |
+| `pg` 8.23.1 added; `@types/pg` and `tsx` as dev dependencies | Driver named in the task; `tsx` runs the TypeScript database scripts on every platform | Done (TASK-003C) |

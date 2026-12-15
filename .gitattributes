@@ -1,3 +1,5 @@
 # Official source files: never normalize line endings (their SHA-256 is tested).
 forms/**/*.pdf binary
 forms/**/*-widget-inventory.json -text
+# Migration checksums must not depend on the checkout platform.
+db/migrations/*.sql text eol=lf

@@ -54,8 +54,13 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] Owner/reviewer decisions on the 14 form ambiguities (carried over from TASK-003A).
 - [ ] Try `/application` on a real iPad and with a screen reader (not done).
 
-## TASK-003C — PostgreSQL persistence (P0) — not started
-- [ ] PostgreSQL state, transactional executor using the form engine, server-owned `ApplicationStore`, resume from canonical DB after reconnect. Tests E03–E12.
+## TASK-003C — PostgreSQL persistence and application lifecycle (P0) — implemented 2026-12-15, awaiting review
+- [x] Docker Compose PostgreSQL 17 (development 5433, separate in-memory test server 5434), migrations, seed, status, confirmed reset. docs/DATABASE_SETUP.md.
+- [x] Transactional, idempotent, revision-checked repository using the form engine; audit trail without answers.
+- [x] Same-origin API with demo session cookie; access checked on every operation.
+- [x] `/application` on the saved store: list, continue, resume after refresh, saving/saved/not saved, conflicts.
+- [x] PostgreSQL integration tests (20 required scenarios) and a browser walkthrough with server restart and database outage.
+- [ ] Run the setup on Windows Docker Desktop and macOS (only Linux was tested).
 
 ## TASK-003D — Voice and Mastra integration (P0) — not started
 - [ ] Voice harness and Mastra tools use the form engine; replace the temporary `field-catalog.ts`.

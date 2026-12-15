@@ -76,7 +76,14 @@ describe("boundaries", () => {
       for (const m of text.matchAll(/import (type )?(\{[^}]*\}) from "@\/core\/form-engine"/g)) expect(m[1], `${f} must import only types from the engine: ${m[2]}`).toBe("type ");
     }
   });
-  it("nothing in the application writes to browser storage, the network or a server", () => {
-    for (const f of [...ui, ...files("src/core/application"), ...files("src/app/application")]) expect(readFileSync(f, "utf8"), f).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.cookie|\bfetch\(|WebSocket|openai|mastra/i);
+  it("the application uses no browser storage, reads no cookies, and only its store talks to its own API", () => {
+    for (const f of [...ui, ...files("src/core/application"), ...files("src/app/application")]) {
+      const text = readFileSync(f, "utf8");
+      expect(text, f).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.cookie|WebSocket|openai|https?:\/\//i);
+      expect(/\bfetch\(/.test(text), f).toBe(f.endsWith("server-store.ts"));
+    }
+  });
+  it("browser code never imports server code, the database configuration or a whole form definition", () => {
+    for (const f of [...ui, ...files("src/app/application")]) expect(readFileSync(f, "utf8"), f).not.toMatch(/@\/server|config\/(database|env)|@forms\/|from "pg"|process\.env/);
   });
 });

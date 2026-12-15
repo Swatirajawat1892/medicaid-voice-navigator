@@ -113,3 +113,9 @@ dialog[aria-labelledby] .actions { display: flex; flex-wrap: wrap; gap: 10px; ma
   .app .row { flex-wrap: wrap; } .app .row-text { flex-basis: 100%; }
   .app .address, .app .batch dl div { grid-template-columns: 1fr; }
 }
+
+/* TASK-003C: saved applications. */
+.app-head .actions { align-items: center; }
+.app .save { margin: 0; font-size: 15.5px; font-weight: 600; color: var(--muted); } .app .save.saved { color: var(--ok); } .app .save.failed { color: var(--bad); }
+.app > .notice { margin: 16px 0 0; }
+.app .home { margin-top: 20px; } .app .home > .hint:last-child { margin: 20px 0 0; }

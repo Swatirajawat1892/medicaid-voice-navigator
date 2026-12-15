@@ -1,0 +1,14 @@
+# No application image is built (compose.yaml only runs PostgreSQL).
+# This keeps secrets and local data out of any image built here later.
+.env
+.env.*
+!.env.example
+.git
+node_modules
+.next
+.mastra
+.smoke
+data/local
+recordings
+transcripts
+*.log

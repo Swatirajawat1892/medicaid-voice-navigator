@@ -43,7 +43,9 @@
     "forms/**/*.ts",
     "tests/**/*.ts",
     "tests/**/*.tsx",
+    "scripts/**/*.ts",
     "vitest.config.ts",
+    "vitest.integration.config.ts",
     "next.config.ts",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"

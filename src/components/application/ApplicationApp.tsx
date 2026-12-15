@@ -1,48 +1,46 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { createInMemoryStore, type ApplicationStore } from "@/core/application/store";
+import { useEffect, useMemo, useState } from "react";
+import type { ApplicationStore } from "@/core/application/store";
 import type { FieldView } from "@/core/application/view";
-import { ohioMedicaidRegistry } from "@forms/ohio-medicaid/2025-11";
-import { syntheticHousehold } from "@forms/ohio-medicaid/2025-11/synthetic-application";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { ApplicationHome } from "./ApplicationHome";
 import { GuidedScreen } from "./GuidedScreen";
+import { loadFailure } from "./messages";
 import { ReviewScreen } from "./ReviewScreen";
 import { SectionNav } from "./SectionNav";
 import { SectionScreen } from "./SectionScreen";
+import { createServerStore } from "./server-store";
 import { useApplication } from "./use-application";
 
-/** Chooses the store. TASK-003C replaces only this component's store. */
-export function ApplicationApp({ asOf }: { asOf: string }) {
-  const [session, setSession] = useState<{ n: number; example: boolean }>({ n: 0, example: false });
-  const [ask, setAsk] = useState<boolean | null>(null);
-  const store = useMemo(
-    () => createInMemoryStore(ohioMedicaidRegistry, { asOf, ...(session.example ? { initial: syntheticHousehold().scenario.state } : {}) }),
-    // A new session always means a new store.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [session.n, asOf],
-  );
-  return (
-    <>
-      <ApplicationShell key={session.n} store={store} onRestart={setAsk} />
-      {ask !== null && (
-        <ConfirmDialog title={ask ? "Load the example family?" : "Start over?"} confirmLabel={ask ? "Load example" : "Start over"} cancelLabel="Keep working" onCancel={() => setAsk(null)} onConfirm={() => { setSession((s) => ({ n: s.n + 1, example: ask })); setAsk(null); }}>
-          <p>Everything entered so far on this page will be lost.</p>
-        </ConfirmDialog>
-      )}
-    </>
-  );
+/**
+ * Chooses between the list of saved applications and one open application.
+ * The application ID is kept in the address so that a refresh returns to it.
+ * It is not a key: the server checks the session cookie on every request.
+ */
+export function ApplicationApp({ initialId }: { initialId: string | null }) {
+  const [id, setId] = useState(initialId);
+  useEffect(() => {
+    const onBack = () => setId(new URLSearchParams(window.location.search).get("id"));
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, []);
+  const go = (next: string | null) => {
+    window.history.pushState(null, "", next ? `?id=${encodeURIComponent(next)}` : window.location.pathname);
+    setId(next);
+  };
+  const store = useMemo(() => (id ? createServerStore(id) : null), [id]);
+  return store ? <ApplicationShell key={id} store={store} onLeave={() => go(null)} /> : <ApplicationHome onOpen={go} />;
 }
 
 type Screen = { name: "guided" } | { name: "section"; id: string; focusKey: string | null } | { name: "review" };
 
 /** The application UI. Knows only the store interface and the projected view. */
-export function ApplicationShell({ store, onRestart }: { store: ApplicationStore; onRestart?: (example: boolean) => void }) {
+export function ApplicationShell({ store, onLeave }: { store: ApplicationStore; onLeave?: () => void }) {
   const { app, failed, reload } = useApplication(store);
   const [screen, setScreen] = useState<Screen>({ name: "guided" });
   const [person, setPerson] = useState<string | null>(null);
 
-  if (failed && !app) return <div className="app"><p className="problem" role="alert">The application couldn&apos;t be loaded. <button type="button" onClick={reload}>Try again</button></p></div>;
+  if (failed && !app) return <div className="app"><div className="panel" role="alert"><h1>The application couldn&apos;t be loaded</h1><p>{loadFailure[failed]}</p><div className="actions"><button type="button" className="primary" onClick={reload}>Try again</button>{onLeave && <button type="button" onClick={onLeave}>All applications</button>}</div></div></div>;
   if (!app) return <div className="app"><p role="status">Loading the application…</p></div>;
 
   const { progress, sections } = app.view;
@@ -70,13 +68,12 @@ export function ApplicationShell({ store, onRestart }: { store: ApplicationStore
           <h1>Health coverage application</h1>
           <p className="hint">{app.view.formTitle} ({app.view.formRevision})</p>
         </div>
-        {onRestart && (
-          <div className="actions">
-            <button type="button" onClick={() => onRestart(true)}>Load example family</button>
-            <button type="button" onClick={() => onRestart(false)}>Start over</button>
-          </div>
-        )}
+        <div className="actions">
+          {app.save && <p className={`save ${app.save}`} role="status">{{ saving: "Saving…", saved: "Saved", failed: "Not saved" }[app.save]}</p>}
+          {onLeave && <button type="button" onClick={onLeave}>All applications</button>}
+        </div>
       </header>
+      {app.conflict && <p className="notice" role="alert"><strong>This application was changed somewhere else, such as another tab.</strong> You now see the latest saved answers. Your last action was not saved, so please check whether it is still needed.</p>}
       <div className="meter">
         <progress max={progress.required || 1} value={progress.confirmed} aria-label="Known required questions confirmed" />
         <p>

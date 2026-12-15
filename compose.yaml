@@ -1,0 +1,37 @@
+# Local development databases only. Next.js and Mastra run natively (npm run dev:web / dev:mastra).
+# Credentials come from .env (see .env.example). Synthetic data only.
+name: medicaid-voice-navigator
+
+x-postgres: &postgres
+  image: postgres:17.12
+  healthcheck:
+    # Over TCP: while the image initializes, its temporary server only listens on a local socket.
+    test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+services:
+  # Development data. Kept in a named volume: stopping or removing the container does not delete it.
+  db:
+    <<: *postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env (see .env.example)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env (see .env.example)}
+    ports: ["127.0.0.1:5433:5432"]
+    volumes: ["db-data:/var/lib/postgresql/data"]
+
+  # A separate server for integration tests. Lives in memory, so its data is gone when it stops.
+  db-test:
+    <<: *postgres
+    profiles: [test]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env (see .env.example)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
+      POSTGRES_DB: ${POSTGRES_TEST_DB:?Set POSTGRES_TEST_DB in .env (see .env.example)}
+    ports: ["127.0.0.1:5434:5432"]
+    tmpfs: ["/var/lib/postgresql/data"]
+
+volumes:
+  db-data:

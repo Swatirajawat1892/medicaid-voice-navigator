@@ -365,7 +365,7 @@ describe("failures are visible", () => {
     expect(main().getByRole("button", { name: "Yes, confirm" })).toBeTruthy();
   });
   it("an application that cannot be loaded says so", async () => {
-    render(<ApplicationShell store={{ load: () => Promise.reject(new Error("down")), execute: () => Promise.reject(new Error()), previewRemoval: async () => null }} />);
+    render(<ApplicationShell store={{ durable: true, load: () => Promise.reject(new Error("down")), execute: () => Promise.reject(new Error()), previewRemoval: async () => null }} />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/couldn't be loaded/));
   });
 });

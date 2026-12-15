@@ -713,3 +713,54 @@ cd ../baseline-003a && npm test -- tests/form-engine/task-003a-regressions.test.
 ```
 The `sed` line is the only difference between the two runs: `removeRecord` did not take the registry in TASK-003A.
 
+
+## 2026-12-15 — TASK-003C PostgreSQL persistence and application lifecycle — implemented, awaiting review
+
+**Commit:** on `main`, after `8642cb0`. SHA reported in the review handoff. TASK-003D not started.
+
+**Completed**
+- Docker Compose PostgreSQL 17.12: development on 5433 (named volume), separate test server on 5434 (in memory). Both listen on localhost only.
+- Versioned SQL migrations, seed, status, and a reset that deletes nothing without naming the database.
+- Repository that runs each command in one locked transaction: access, stored-state check, idempotency, revision, form engine, state, command record and audit event.
+- Same-origin API under `/api/applications` with an HttpOnly, SameSite=Strict demo session.
+- `/application` uses it: saved applications, resume after refresh, saving / saved / not saved, conflict notice. The question, section and review components are unchanged.
+- Schema, transaction boundaries and setup: ARCHITECTURE.md and DATABASE_SETUP.md.
+
+**Required tests**
+| # | Covered in |
+|---|---|
+| 1–7, 10–17, 19 | `tests/integration/repository.test.ts` |
+| 8, 9, 20 (the seven earlier regressions on stored applications) | `tests/integration/regressions.test.ts` |
+| 10, 17, 18, cross-origin, cookies, log contents | `tests/integration/api.test.ts` |
+| 15 with a real process restart | `scripts/smoke/persistence-walkthrough.mjs` |
+
+Test 14 makes PostgreSQL itself fail with a trigger, once per table. Tests 11 and 13 send 8 and 12 requests at the same time. Nothing in `tests/integration` is mocked.
+
+**Commands and results** (Linux, Docker 29.10.1, Compose 5.8.0, Node 24)
+| Command | Result |
+|---|---|
+| `npm test` | 26 files, **526/526 passed** (489 before + 37 new) |
+| `npm run test:integration` | 3 files, **43/43 passed** on PostgreSQL 17.12 |
+| `npm run typecheck` / `lint` / `build:web` | exit 0 / 0 / 0 |
+| `npm run test:walkthrough` | Both passed: the application at three screen sizes, and the persistence walkthrough (create, fill in, add people, confirm income, refresh, kill and restart the web server, resume, correct, second tab, other browser, frozen database, review) |
+| `db:up`, `db:migrate` (twice), `db:seed`, `db:status`, `db:down` | Worked; the second migration run changed nothing |
+| Development data after `docker compose restart db` and after `db:down` + `db:up` | Same row count and checksum |
+| `db:reset` without or with the wrong confirmation | Deleted nothing. With the right one (run against the test database) it recreated the tables; development data unchanged |
+| Browser bundle search | No connection string, password or table names |
+| Voice regression: `voice-smoke.mjs --scenario=main` | SMOKE PASSED (real WebRTC, synthetic speech, 1 run) |
+
+**Changes to existing tests:** no form-engine test changed. In `tests/application`, one fake store got the new `durable` property, and the test that banned all network use now allows only the store to call the application's own API. `application-walkthrough.mjs` starts its own server on the test database and uses the new start screen.
+
+**No voice, harness, Mastra, `env.ts` or voice page file changed.**
+
+**Limitations**
+- Tested on Linux only. Windows and macOS use the same commands but were not run. An existing local PostgreSQL was not tested either.
+- Demo sessions are not a login: whoever has the cookie has access, and clearing cookies loses access for good. Expired sessions and their applications are not cleaned up.
+- If the very first "Start" request loses its response, the browser has no session yet, so the retry creates a second application and the first one stays unreachable.
+- Drafts from another form schema version are kept but cannot be opened; there is no state migration yet.
+- `in_review` exists in the schema but nothing sets it. Archived applications cannot be restored from the page.
+- Text typed but not submitted is lost on refresh. Another tab is not updated live; it finds out on its next action.
+- With a frozen (not stopped) database the message can take up to about 15 seconds.
+- Not production-ready and no HIPAA claim: no encryption at rest, rate limits or retention policy.
+
+**Review status:** awaiting owner and independent review. Still open from earlier tasks: the 14 form ambiguities and the microphone tests for TASK-002.2 and TASK-002.3.
