@@ -869,6 +869,30 @@ The live evaluations use real Chrome, WebRTC, OpenAI Realtime, Mastra and Postgr
 
 **Review status:** awaiting owner and independent review. Still open: the 14 form ambiguities and the microphone tests for TASK-002.2 and TASK-002.3.
 
+## 2026-12-16 — TASK-OBS-001 Mastra observability — implemented on `feature/mastra-observability`, awaiting review
+
+Done in a separate worktree in parallel to TASK-003D.2. This entry stands before TASK-003D.1 only so that the two branches do not conflict at the end of this file.
+
+**Completed:** traces, metrics and logs of the Studio agents and the voice runtime in Mastra Studio, in a local DuckDB file behind an allowlist. Architecture, metrics, privacy, limits, results and screenshots: [OBSERVABILITY.md](OBSERVABILITY.md).
+
+**Shared files changed, all small additions**
+| File | Why |
+|---|---|
+| `voice-session-controller.ts` | Passes each timeline entry and the provider's token counts on |
+| `voice-session-manager.ts` | Creates the observer of a session, wraps the backend, passes browser measurements on |
+| `core/voice/conversation.ts` | `context_built` now has a duration |
+| `server/db/pool.ts` | Publishes the duration of each transaction |
+| `server/applications/voice-runtime.ts` | Wraps the repository; records decisions of the text agent |
+| `mastra/tools/saved-application-tools.ts` | Places this work below Mastra's tool span |
+| `mastra/runtime.ts`, `mastra/index.ts` | Start; port and allowed origins from the existing settings |
+
+**Results:** 940 unit tests, 99 PostgreSQL tests, type check, lint and both builds without errors. 17 live calls with synthetic speech. `eval:voice-application` was **not** run: it needs port 4111, which the other session was using.
+
+**Found, not changed**
+- After an ambiguous answer ("Maybe, I think so"), a clear "Yes, that's correct" is refused as well, because the earlier words still count (`hedge`). Seen in every call; TASK-003D.2 is about this.
+- The application is loaded twice when a voice session starts.
+- `npm audit` reports known problems in dependencies. Not looked into.
+
 ## 2026-12-16 — TASK-003D.1 Human testing failures and conversation reliability — implemented, awaiting owner microphone retest and review
 
 **Commit:** on `main`, after `35a8d7e`. SHA reported in the review handoff. **Human acceptance is not complete.** TASK-004 not started; no knowledge base.

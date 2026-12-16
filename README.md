@@ -53,6 +53,10 @@ Compares transcription configs A–D (+ the owner's effective config) and one-fa
 node --env-file=.env scripts/eval/transcription-eval.mjs   # report -> .smoke/transcription-eval.json
 ```
 
+## Observability
+
+Mastra Studio shows traces, metrics and logs of the text agents and of voice calls. Local only, without words, answers or names. See [docs/OBSERVABILITY.md](docs/OBSERVABILITY.md).
+
 ## Human testing
 
 See [docs/HUMAN_TESTING.md](docs/HUMAN_TESTING.md).

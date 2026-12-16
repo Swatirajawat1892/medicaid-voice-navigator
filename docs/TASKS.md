@@ -97,5 +97,13 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 ## TASK-006 — PDF draft (P1 only if time)
 - [ ] Verify template authorization, inspect AcroForm mappings, render selected fields and visually compare. Unsigned, labelled partial draft; fallback to structured review. No signing/submitting.
 
+## TASK-OBS-001 — Mastra observability (P0, parallel branch) — implemented 2026-12-16, awaiting review
+- [x] Traces, metrics and logs of the Studio agents and of the voice runtime in Mastra Studio, kept over restarts. docs/OBSERVABILITY.md.
+- [x] Allowlist in front of every exporter; no words, answers, names or credentials in telemetry.
+- [x] The application works the same without it, with a broken database and with a failing exporter.
+- [x] Own ports, databases and worktree.
+- [ ] After merging TASK-003D.2: register its new events and reason codes (docs/OBSERVABILITY.md, "Adding TASK-003D.2").
+- [ ] A call with a real microphone while looking at Studio (not done).
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

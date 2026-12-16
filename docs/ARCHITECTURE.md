@@ -22,7 +22,7 @@ src/core/form-engine/
 src/core/state/
 src/integrations/realtime/
 src/integrations/emr/
-src/observability/
+src/observability/           # traces, metrics, logs; docs/OBSERVABILITY.md
 src/core/voice/              # conversation about a saved application: grounding, context, tools
 src/core/application/        # commands, view, store and repository interfaces
 src/server/applications/     # PostgreSQL repository, sessions, HTTP layer (server only)

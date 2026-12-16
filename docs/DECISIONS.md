@@ -107,6 +107,12 @@
 | An amount alone needs "before taxes" to be said, even though the question says it | The form needs gross pay and people often state take-home pay | Done (TASK-003D) |
 | A spoken nine-digit number outside phone, address, date and money questions is dropped and removed from the model's memory | It is probably an ID number, which voice must never collect | Done (TASK-003D) |
 | Server modules use relative imports | The Mastra bundler does not resolve the path aliases | Done (TASK-003D) |
+| Telemetry is stored in a local DuckDB file, not in PostgreSQL | Studio's metrics need such a store, and telemetry stays apart from applications | Done (TASK-OBS-001), reviewer to confirm |
+| Telemetry is rebuilt from an allowlist instead of redacted | Health information in free text cannot be recognized reliably | Done (TASK-OBS-001) |
+| One trace per voice turn, linked to a trace of the session | A trace of a whole call is only readable after it ended | Done (TASK-OBS-001) |
+| Voice turns use Mastra's agent, model and tool span types, without running an agent | Only these fill Studio's Metrics page | Done (TASK-OBS-001) |
+| The Mastra port and its allowed origins come from `MASTRA_BASE_URL` and `APP_ORIGINS` | Two checkouts can run at the same time. Defaults are unchanged | Done (TASK-OBS-001) |
+| Comments and scores from Studio are refused | They are free text and would bypass the allowlist | Done (TASK-OBS-001), revisit in TASK-005 |
 | The server words every question; the model only speaks it, and the spoken text is checked | "Ask in your own words" let the model skip the question (owner's microphone test) | Done (TASK-003D.1) |
 | One automatic repeat, then a message on the page with a button | No loops and no dead end. One was already the limit for read-backs | Done (TASK-003D.1) |
 | "Next question" is a request to hear the question, not to skip it | In the owner's test call it silently skipped the middle name | Done (TASK-003D.1) |
