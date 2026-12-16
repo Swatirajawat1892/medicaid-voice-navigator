@@ -47,6 +47,13 @@ const EnvSchema = z.object({
   // Guarded mode only. "text": an accepted turn's audio item is replaced by its
   // validated transcript text before the response (audio output unchanged).
   VOICE_INPUT_MODE: z.enum(["audio", "text"]).default("audio"),
+  // Saved applications: "controlled" holds sounds back in the browser while
+  // the assistant speaks, until they are clearly speech; "provider" lets any
+  // detected sound stop the assistant (before TASK-003D.2).
+  VOICE_INTERRUPTION: z.enum(["controlled", "provider"]).default("controlled"),
+  // Saved applications: "grouped" reads a few related answers back together
+  // (forms/.../confirmation.ts), "immediate" each one on its own.
+  VOICE_CONFIRMATION: z.enum(["grouped", "immediate"]).default("grouped"),
   // Max wait for a committed turn's transcript before the gate rejects it.
   VOICE_TRANSCRIPT_WAIT_MS: z.coerce.number().int().min(500).max(8000).default(2500),
   // Local diagnostics: a folder for one file per ended voice session (timings,
@@ -104,6 +111,8 @@ export function describeEnv(env: AppEnv) {
     inputGate: env.VOICE_INPUT_GATE,
     inputMode: env.VOICE_INPUT_MODE,
     transcriptWaitMs: env.VOICE_TRANSCRIPT_WAIT_MS,
+    interruption: env.VOICE_INTERRUPTION,
+    confirmation: env.VOICE_CONFIRMATION,
     agentModel: env.MASTRA_AGENT_MODEL,
     appBuild: APP_BUILD,
   };
@@ -125,5 +134,6 @@ export function voiceConfigFromEnv(env: AppEnv) {
     inputGate: env.VOICE_INPUT_GATE,
     inputMode: env.VOICE_INPUT_MODE,
     transcriptWaitMs: env.VOICE_TRANSCRIPT_WAIT_MS,
+    interruption: env.VOICE_INTERRUPTION,
   } as const;
 }

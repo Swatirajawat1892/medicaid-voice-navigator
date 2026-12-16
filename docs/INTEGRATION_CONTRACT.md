@@ -77,7 +77,11 @@ Now `authorizeLocked` runs **after** the lock is held: a new statement, compared
 1. The value is the current candidate of the current question, for that person or record.
 2. A reply in **this** conversation said exactly this value, for the right person and entry (`saysBack`), and finished playing without interruption. Checked per type: every address part and number, the required spelling, the date, the amount with "before taxes", exactly the chosen options. Another person, another number or a second value makes it invalid.
 3. The application still has the revision of that reply.
-4. Everything the user said after it, in accepted turns, is a clear yes.
+4. Everything the user said after it, in accepted turns, is a clear yes. "Yes, she is my daughter" counts if every further word is in the sentence that was read back.
+
+For several answers read back together, 1 to 3 hold for the exact set: if one candidate changes, a new read-back is needed. Each answer is saved by its own command, and only those PostgreSQL took are called confirmed. If saving stops halfway, the rest stay candidates.
+
+Asking again always means a new complete read-back, never "is that right, yes or no?".
 
 Speech the transcriber was unsure about changes nothing: no answer, skip, correction, change of person, finished list or rejection.
 

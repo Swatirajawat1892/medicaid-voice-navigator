@@ -61,6 +61,14 @@ export const voiceRoutes = [
         return c.json({ ok: true });
       }),
   }),
+  registerApiRoute("/voice/sessions/:id/interrupt", {
+    method: "POST",
+    handler: async (c) =>
+      guarded(c as unknown as Ctx, async () => {
+        voiceSessions.interrupt(sessionOf(c as unknown as Ctx));
+        return c.json({ ok: true });
+      }),
+  }),
   registerApiRoute("/voice/sessions/:id/call", {
     method: "POST",
     handler: async (c) =>

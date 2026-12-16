@@ -45,7 +45,8 @@ type SidebandStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed"
 
 export const ClientMetricSchema = z
   .object({
-    kind: z.enum(["first_audible_after_speech_stopped", "interruption_to_silence"]),
+    // sound_held, sustained_speech, closing_words: how long the sound was, decided by the page's microphone filter.
+    kind: z.enum(["first_audible_after_speech_stopped", "interruption_to_silence", "speech_to_silence", "sound_held", "sustained_speech", "closing_words"]),
     valueMs: z.number().min(0).max(60_000),
     responseId: z.string().max(64).regex(/^[A-Za-z0-9_-]*$/).optional(),
   })
@@ -76,6 +77,7 @@ export const ClientAudioSchema = z
         channelCount: z.number().int().min(0).max(32).nullable(),
       })
       .strict(),
+    speechGate: z.boolean().optional(),
     requested: z.object({ echoCancellation: z.boolean(), noiseSuppression: z.boolean(), autoGainControl: z.boolean() }).strict(),
   })
   .strict();
@@ -241,6 +243,7 @@ export class VoiceSessionManager {
       gate: this.opts.config.inputGate ?? "guarded",
       inputMode: this.opts.config.inputMode ?? "audio",
       transcriptWaitMs: this.opts.config.transcriptWaitMs ?? 2500,
+      ...(saved ? { interruption: this.opts.config.interruption ?? "controlled" } : {}),
     });
     this.sessions.set(sessionId, session);
     session.controller.record({ kind: "session_created" });
@@ -251,7 +254,8 @@ export class VoiceSessionManager {
       model: this.opts.config.model,
       voice: this.opts.config.voice,
       turnDetection: this.opts.config.turnDetection,
-      mic: micConstraints(this.opts.config),
+      // speechGate: the page holds sounds back while the assistant speaks.
+      mic: { ...micConstraints(this.opts.config), ...(saved && (this.opts.config.interruption ?? "controlled") === "controlled" ? { speechGate: true } : {}) },
     };
   }
 
@@ -410,7 +414,7 @@ export class VoiceSessionManager {
     const parsed = ClientMetricSchema.safeParse(raw);
     if (!parsed.success) throw new VoiceError("INVALID_METRIC", 400);
     session.clientMetrics.push({ ...parsed.data, atMs: this.now() - session.createdAt });
-    if (session.clientMetrics.length > 100) session.clientMetrics.shift();
+    if (session.clientMetrics.length > 400) session.clientMetrics.shift();
   }
 
   /**
@@ -466,7 +470,12 @@ export class VoiceSessionManager {
    */
   applicationChanged(session: VoiceSession): void {
     if (!session.saved) throw new VoiceError("NOT_AVAILABLE_HERE", 409);
-    if (session.status === "connected") session.controller.requestUiFollowUp({ interrupt: true });
+    if (session.status === "connected") void session.controller.applicationChanged();
+  }
+
+  /** The user holds the talk button. */
+  interrupt(session: VoiceSession): void {
+    if (session.status === "connected") session.controller.interruptNow();
   }
 
   /** The user asked on the page to hear the current question again. Changes nothing in the application. */
@@ -474,7 +483,7 @@ export class VoiceSessionManager {
     if (!session.saved) throw new VoiceError("NOT_AVAILABLE_HERE", 409);
     if (session.status !== "connected") return;
     session.saved.conversation.retry();
-    session.controller.requestUiFollowUp({ interrupt: true, reason: "repeat_requested" });
+    session.controller.requestUiFollowUp({ interrupt: true });
   }
 
   /** Ends the database permission. Retried, because a command may hold the application for a moment. */
@@ -517,7 +526,7 @@ export class VoiceSessionManager {
     }
     this.opts.onEnded?.({
       savedApplication: session.saved !== null, endReason: session.endReason, audio: describeAudioConfig(this.opts.config), clientAudio: session.clientAudio,
-      inputTurns: session.controller.inputTurns(), timeline: session.controller.timeline, clientMetrics: session.clientMetrics,
+      inputTurns: session.controller.inputTurns({ all: true }), timeline: session.controller.timeline, clientMetrics: session.clientMetrics,
     });
   }
 

@@ -932,3 +932,99 @@ Other days and network conditions, so not a controlled comparison. The target of
 - The limitations of TASK-003D still apply.
 
 **Review status:** awaiting the owner's microphone retest (HUMAN_TESTING.md, R1–R10, then V1–V15) and independent review.
+
+## 2026-12-16 — TASK-003D.2 Confirmation recovery, structured answers, noise — implemented, awaiting owner microphone retest and review
+
+**Commit:** on `main`, after `b3b28d4`. SHA reported in the review handoff. **Human acceptance is not complete.** No EMR, knowledge base, redesign or new provider.
+
+### What changed
+| Reported | Cause | Now |
+|---|---|---|
+| Confirmations got stuck (Emily, June) | After an unclear reply the assistant asked again without starting over, so the old words stayed in the evidence. All five reviewer cases were reproduced | Every complete read-back is a new attempt. Three without a yes or no: a Confirm button on the page |
+| "Is Yes right, yes or no?" | Wording of that second question | Always the full statement again, with the reason it did not count |
+| Addresses could not be completed | All or nothing: one bad digit discarded everything | Parts are kept; only the missing or wrong one is asked. The read-back says if there is no apartment or county |
+| Coughs interrupt | Over WebRTC the provider clears the audio at any detected sound. **`interrupt_response: false` was confirmed by the provider and changed nothing** | The page holds sounds back while the assistant speaks until they are clearly speech. Hold-to-talk as an alternative |
+| Change announcements | Every notice from the page stopped the assistant, also without a new revision | Only if the current question is obsolete, once, after the edits have settled. No announcement |
+| Confirming every answer | - | Names, and amounts with their frequency, are read back together |
+
+### Commands and results on the final code (Linux, Node 24)
+| Command | Result |
+|---|---|
+| `npm test` | 42 files, **1015/1015** (905 existing + 110 new) |
+| `npm run test:integration` | 6 files, **97/97** (96 existing + 1 new) |
+| `typecheck` / `lint` / `build:web` | exit 0 / 0 / 0 |
+| `npm run test:walkthrough` | Both passed |
+| `voice-smoke.mjs` main, silence, noise, negative | 4/4, 1 run each |
+
+### Live evaluation
+Real Chrome, WebRTC, OpenAI, Mastra and PostgreSQL. **The caller is synthetic speech and generated sound, not a person.**
+
+| Scenario, last code | Runs passed |
+|---|---|
+| F, the stuck confirmations | 1 of 1. Before the last fixes 5 of 6; the first one found problem 1 below |
+| E, staff and representative | 1 of 1, before the last fix |
+| N, noise | Compared below; before the last two fixes, which do not concern sound |
+| G, addresses | 2 of 2, before the last fix, which concerns corrections split by a pause |
+| A, applicant and household | 1 of 1 |
+| B, C: job, correction, interruption, edits, second tab | 2 of 3. One could not connect: a tab left open by an earlier run held one of the three call slots |
+| D, the owner's journey, 24 questions | 3 of 3 |
+| H, hold to talk | 1 of 1; silent 535 ms after pressing |
+
+Failures that led to fixes, each with a regression test:
+1. "Yes." was recorded as June's relationship, and then confirmed.
+2. A correction that was not understood after the last question was passed over without a word.
+3. An address repeated with a ZIP code that was too short fell back to the old, wrong one. The read-back showed it each time.
+4. A correction split by a pause lost its first half and was refused.
+
+"Is that is right?" cannot be spoken by the synthesizer (it became "That is right"). That exact wording is covered by tests only.
+
+### Noise: automatic (A) and filtered (B)
+Sounds one second into a five-second question. Times the assistant was cut off:
+
+| Sound | A: provider | B: page filter |
+|---|---|---|
+| Voiced cough | 2 of 2 | **0 of 2** |
+| Three coughs | 2 of 2 | **0 of 2** |
+| Throat clearing, voiced | 2 of 2 | 2 of 2 |
+| Television | 2 of 2 | 1 of 2 |
+| Toddler babble (A from an earlier run) | 2 of 2 | 1 of 2 |
+| Nearby conversation, quiet | 0 of 2 | 0 of 2 |
+| Keyboard, door, generated cough and throat noise | 0 of 8; never detected, so no evidence for either | 0 of 8 |
+| **Genuine: a sentence** | 2 of 2 | 2 of 2 |
+| **Genuine: "Stop."** | 2 of 2 | **0 of 2** |
+| Beginning of speech to silence | not measured; 126-162 ms after detection | **1095-1375 ms**, n=3 |
+| Short yes/no, normal and quiet, assistant silent | 8 of 8 | 8 of 8 |
+| Application changed by a sound | never | never |
+
+Coughs and babble came from a speech model; they are not recordings. Small samples.
+
+C, hold to talk, works in both. Tuning only the provider's detection threshold was not measured.
+
+### Fewer confirmations
+| | One by one | Grouped |
+|---|---|---|
+| Scripted section, 33 questions: read-backs | 23 (13.9 per 20) | 20 (12.1 per 20) |
+| Same: caller turns | 56 | 53 |
+| Live journey, 24 questions: read-backs | 16 (13.3 per 20) | 14 (11.7 per 20) |
+| Same: caller turns / seconds | 42 / 414 | 40 / 395 |
+| Repeated attempts / wrong confirmations | 0 / 0 | 0 / 0 |
+
+The saved answers are identical. **The gain is small**, because most questions are yes/no questions that open others and must be confirmed at once.
+
+### Latency, alone on the server (ms, median / p90)
+First audible reply 1236 / 2135 (n=39) grouped, 1397 / 2395 (n=41) one by one. TASK-003D.1: 1406-1660 per run. The 800 ms target is not met.
+
+### Changes to existing tests
+- `tests/integration/voice-session.test.ts`: after a notice from the page the stop is awaited, because the database is read first.
+- `tests/application/voice-panel.test.tsx`: one check waits for the effect; it failed once under load.
+- `talk.ts`: each simulated call has its own command IDs, as real calls do.
+
+### Limitations
+- One short word does not interrupt. Real voices that last long enough (television, people, toddlers) do. This is not speaker recognition.
+- Without AudioWorklet support the microphone is connected directly, as before.
+- "confirm_on_review" and "manual_only" are implemented and tested, but no question uses them.
+- The collector is used for addresses only.
+- An address often still needs one more reply for the ZIP code.
+- A tab that disappears without closing its call can keep a call slot for up to about two minutes. At most three calls per voice server.
+
+**Review status:** awaiting the owner's retest (HUMAN_TESTING.md, S1-S10) and independent review.

@@ -192,4 +192,32 @@ describe("doubtful or unrelated speech", () => {
     const plan = await b.planResponse("turn", [turn("I'm helping someone.", 1)]);
     expect(plan).toMatchObject({ forced: true, response: { output_modalities: ["text"], tool_choice: { name: "propose_answer" } } });
   });
+  it("a correction that was not understood after the last question is asked for again, not passed over", async () => {
+    const { app, ids } = family();
+    const t = await talk(app);
+    for (let i = 0; i < 120 && t.c.step.kind !== "done"; i++) {
+      const s = t.c.step;
+      app.onScreen("field" in s ? { type: "set_aside", address: s.field.address, as: "deferred" } : { type: "set_collection", groupId: s.group.groupId, status: "deferred" });
+      await t.c.refresh();
+    }
+    await t.says("Change Lucia's date of birth to November 21st, 2016.", { "21st": 0.1 });
+    await t.calls("correct_answer", { question: `${ids.lucia}/person.date_of_birth`, value: "2016-11-21" });
+    expect(t.line()).toBe("Sorry, I didn't catch that clearly. Could you say that again?");
+  });
+  it("a correction split by a pause is one correction (live evaluation); an older sentence is not added to it", async () => {
+    const { app, ids } = family();
+    const t = await talk(app);
+    t.speaks();
+    await t.says("I need to change my pay at Sample Bakery.");
+    await t.says("It's 900 dollars before taxes."); // the reply to the first half was cancelled
+    expect(t.reply.toolChoice).toEqual({ type: "function", name: "correct_answer" });
+    expect(await t.calls("correct_answer", { question: `${ids.job1}/employment.gross_pay`, value: "900" })).toMatchObject({ ok: true });
+    expect(app.answer("employment.gross_pay", ids.job1).candidate?.value).toMatchObject({ cents: 90000 });
+    const u = await talk(family().app);
+    u.speaks();
+    await u.says("I need to change my pay at Sample Bakery.");
+    u.speaks({ text: "What is the new amount?" }); // heard to the end
+    await u.says("It's 900 dollars before taxes.");
+    expect(await u.calls("correct_answer", { question: `${ids.job1}/employment.gross_pay`, value: "900" })).toMatchObject({ ok: false, code: "PERSON_UNCLEAR" });
+  });
 });

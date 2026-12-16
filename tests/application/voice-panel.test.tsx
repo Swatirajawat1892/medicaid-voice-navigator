@@ -14,7 +14,7 @@ vi.mock("@/components/voice/use-voice-session", () => ({
 }));
 const conversation = (o: object) => ({ revision: 0, kind: "answer", key: "parties.respondent_role", listId: null, prompt: "Who are you?", personId: null, readBack: null, saving: "ok", started: true, ...o });
 const session = (o: { phase?: string; conversation?: object | null; status?: string; endReason?: string | null; error?: string | null }) => ({
-  bindAudio: () => undefined, phase: o.phase ?? "connected", error: o.error ?? null, muted: false, userSpeaking: false, playbackAudible: false, captions: { captions: [] }, start: vi.fn(), stop: vi.fn(() => Promise.resolve()), toggleMute: vi.fn(), applicationChanged: vi.fn(() => Promise.resolve()), repeatQuestion: vi.fn(() => Promise.resolve()),
+  bindAudio: () => undefined, phase: o.phase ?? "connected", error: o.error ?? null, muted: false, userSpeaking: false, playbackAudible: false, captions: { captions: [] }, start: vi.fn(), stop: vi.fn(() => Promise.resolve()), toggleMute: vi.fn(), applicationChanged: vi.fn(() => Promise.resolve()), repeatQuestion: vi.fn(() => Promise.resolve()), holdToTalk: false, toggleHoldToTalk: vi.fn(), talking: false, talk: vi.fn(), turns: {},
   snapshot: o.conversation === null ? null : { session: { status: o.status ?? "connected", endReason: o.endReason ?? null }, inputTurns: [], conversation: conversation(o.conversation ?? {}) },
 });
 let store: ApplicationStore;
@@ -65,7 +65,7 @@ describe("voice panel", () => {
   it("stops when the server ended the session, and says why", async () => {
     voice.current = session({ status: "ended", endReason: "replaced" });
     const { rerender } = await show();
-    expect(voice.current.stop).toHaveBeenCalled();
+    await waitFor(() => expect(voice.current.stop).toHaveBeenCalled());
     voice.current = session({ phase: "ended", status: "ended", endReason: "replaced" });
     rerender(<ApplicationShell store={store} voiceFor="app-1" />);
     expect(screen.getByText(/started somewhere else/)).toBeTruthy();
@@ -84,6 +84,27 @@ describe("voice panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Repeat the question" }));
     expect(voice.current.repeatQuestion).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("button", { name: "Answer this on screen" })).toBeTruthy();
+  });
+  it("an answer that voice could not confirm gets a button with the value, and only the button confirms it", async () => {
+    voice.current = session({});
+    const { rerender } = await show();
+    await store.execute({ type: "propose", address, raw: "helper" }, 0);
+    voice.current = session({ conversation: { revision: 1, key: "parties.contact_is_person_1", confirmOnScreen: ["parties.respondent_role"] } });
+    rerender(<ApplicationShell store={store} voiceFor="app-1" />);
+    const panel = screen.getByRole("region", { name: "Voice assistant" });
+    const button = await waitFor(() => { const b = [...panel.querySelectorAll("button")].find((x) => x.textContent === "Confirm: Someone helping"); if (!b) throw new Error("no button"); return b; });
+    expect((await store.load()).revision).toBe(1);
+    fireEvent.click(button);
+    await waitFor(async () => expect((await store.load()).revision).toBe(2));
+  });
+  it("hold to talk: the button reports down and up, also from the keyboard", async () => {
+    voice.current = { ...session({}), holdToTalk: true };
+    await show();
+    const b = screen.getByRole("button", { name: "Hold to talk" });
+    fireEvent.pointerDown(b); fireEvent.pointerUp(b);
+    fireEvent.keyDown(b, { key: " " }); fireEvent.keyDown(b, { key: " ", repeat: true }); fireEvent.keyUp(b, { key: " " });
+    expect((voice.current.talk as ReturnType<typeof vi.fn>).mock.calls).toEqual([[true], [false], [true], [false]]);
+    expect(screen.queryByRole("button", { name: "Mute microphone" })).toBeNull();
   });
   it("is not offered for an application that is not saved", async () => {
     render(<ApplicationShell store={store} />);

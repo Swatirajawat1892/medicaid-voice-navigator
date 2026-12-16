@@ -126,5 +126,6 @@ dialog[aria-labelledby] .actions { display: flex; flex-wrap: wrap; gap: 10px; ma
 .app .voice-revision { margin-left: auto !important; }
 .app .voice > p { margin: 12px 0 0; }
 .app .voice-now { margin: 14px 0 0; display: grid; gap: 6px; } .app .voice-now div { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 12px; } .app .voice-now dt { color: var(--muted); } .app .voice-now dd { margin: 0; overflow-wrap: anywhere; }
+.app .voice-confirm { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; } .app .voice-confirm li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; } .app .voice .talk { min-width: 190px; touch-action: none; user-select: none; }
 .app .voice-transcript h3 { margin: 16px 0 6px; font-size: 16px; } .app .voice-transcript ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; } .app .voice-transcript .who { font-weight: 600; } .app .voice-transcript .hint { margin: 8px 0 0; }
 @media (max-width: 600px) { .app .voice-now div { grid-template-columns: 1fr; gap: 0; } .app .voice-revision { margin-left: 0 !important; } }

@@ -6,6 +6,7 @@ import { InMemoryApplicationStateRepository } from "@/core/state/in-memory-repos
 import type { RealtimeCallsApi, SidebandSocket } from "@/integrations/realtime/openai-calls";
 import { VoiceSessionManager } from "@/integrations/realtime/voice-session-manager";
 import { createVoiceAccess } from "@/server/applications/voice-access";
+import { confirmationPlan } from "@forms/ohio-medicaid/2025-11/confirmation";
 import { createApplicationAccess } from "@/server/applications/voice-runtime";
 import { createPool } from "@/server/db/pool";
 import { parseDatabaseUrl } from "@/config/database";
@@ -29,7 +30,7 @@ class Socket extends EventEmitter implements SidebandSocket {
   close() { this.closed = true; this.readyState = 3; }
 }
 
-function server(o: { failCall?: boolean; pool?: typeof pool } = {}) {
+function server(o: { failCall?: boolean; pool?: typeof pool; grouped?: boolean } = {}) {
   const repo = new InMemoryApplicationStateRepository();
   const sockets: Socket[] = [];
   const hangups: string[] = [];
@@ -46,7 +47,7 @@ function server(o: { failCall?: boolean; pool?: typeof pool } = {}) {
     onEnded: (r) => reports.push(r),
     repo, execute: createExecutor({ repo }), api, now: () => Date.now() + offset,
     config: { model: "gpt-realtime-2.1", voice: "marin", transcriptionModel: "gpt-4o-transcribe", turnDetection: "server_vad", transcriptWaitMs: 500 },
-    applications: createApplicationAccess(() => ({ repository: repositoryOn(p), voice: createVoiceAccess(p) })),
+    applications: createApplicationAccess(() => ({ repository: repositoryOn(p), voice: createVoiceAccess(p) }), { confirmation: o.grouped ? "grouped" : "immediate" }),
   });
   return { manager, reports, sockets, hangups, sessions, later: (ms: number) => { offset += ms; } };
 }
@@ -274,6 +275,46 @@ describe("the next question, with everything saved in PostgreSQL", () => {
   });
 });
 
+describe("several answers and several parts, saved in PostgreSQL", () => {
+  const said = (i: string) => /exactly: "([^"]+)"/.exec(i.split("\nNOW: ")[1]!)![1]!;
+  it("a misheard reply, then a yes, confirms a group; an address is asked part by part; the report names parts and attempts, never values", async () => {
+    expect(confirmationPlan.batches.length).toBeGreaterThan(0);
+    const a = await openApplication(pool);
+    const s = server({ grouped: true });
+    const c = await call(s, a);
+    await c.replies(said((await c.open()).instructions));
+    const answer = async (text: string, value?: unknown) => { await c.says(text); await c.next(); if (value !== undefined) { await c.replies(null, { name: "propose_answer", args: { value } }); await c.next(); } };
+    const heard = async () => c.replies(said((await c.next()).instructions));
+    const yes = async () => { await heard(); await answer("Yes."); };
+    await answer("I'm helping someone.", "helper"); await yes();
+    await heard(); await answer("No."); await yes();
+    await heard(); await answer("No."); await yes();
+    await heard(); await answer("Emily.", "Emily");
+    await heard(); await answer("She doesn't have one.");
+    await heard(); await answer("Example.", "Example");
+    const both = await c.next();
+    expect(said(both.instructions)).toContain("first name Emily, spelled E-M-I-L-Y; and last name Example, spelled E-X-A-M-P-L-E");
+    await heard(); await answer("Is that is right?");
+    let v = await a.stored();
+    expect(getAnswer(v, { fieldId: "applicant.last_name", recordId: null }).confirmed).toBeNull();
+    await yes();
+    v = await a.stored();
+    expect(["applicant.first_name", "applicant.last_name"].map((f) => getAnswer(v, { fieldId: f, recordId: null }).confirmed?.value)).toEqual(["Emily", "Example"]);
+    await heard(); await answer("No."); // suffix
+    await heard(); await answer("No."); await yes(); // homeless
+    await heard(); await answer("100 Sample Street, Columbus, Ohio, 4304.", { line1: "100 Sample Street", city: "Columbus", state: "OH", zip: "43004" });
+    expect(said((await c.next()).instructions)).toContain("I heard only four digits for the ZIP code.");
+    await heard(); await answer("4 3 0 0 4.");
+    await yes();
+    v = await a.stored();
+    expect(getAnswer(v, { fieldId: "applicant.home_address", recordId: null }).confirmed?.value).toMatchObject({ line1: "100 Sample Street", zip: "43004" });
+    await s.manager.end(c.session, "client_end");
+    const report = JSON.stringify(s.reports);
+    for (const x of ['"attempt":', '"candidates":"cand_', '"retry":1', '"readBack":"delivered"', '"origin":"voice"', "zip:missing"]) expect(report, x).toContain(x);
+    expect(report).not.toMatch(/Emily|Example|Sample|43004|Columbus|helping/);
+  });
+});
+
 describe("manual changes during a call", () => {
   it("the page says it saved something: speech stops, the context is new, and the old yes is worthless", async () => {
     const a = await openApplication(pool);
@@ -290,7 +331,8 @@ describe("manual changes during a call", () => {
     const p = await edit({ type: "propose", address: ROLE && { fieldId: ROLE, recordId: null }, raw: "contact_person" }, now.view.revision);
     await edit({ type: "confirm", address: { fieldId: ROLE, recordId: null }, candidateId: p.candidateId }, p.view.revision);
     s.manager.applicationChanged(c.session);
-    expect(c.socket.sent).toContainEqual({ type: "output_audio_buffer.clear" });
+    // Not before the database was read: a notice alone does not stop the assistant.
+    await vi.waitFor(() => expect(c.socket.sent).toContainEqual({ type: "output_audio_buffer.clear" }));
     const fresh = await c.next();
     expect(fresh.instructions).toMatch(/changed on screen/);
     expect(fresh.instructions).not.toMatch(/Someone helping\. Is that right/);

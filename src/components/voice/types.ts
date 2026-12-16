@@ -119,6 +119,10 @@ export interface SessionSnapshot {
     readBack: "needed" | "delivered" | null;
     /** "failed": the assistant did not manage to ask the question. */
     delivery?: "ok" | "failed";
+    /** Answers heard but not confirmed by voice after several tries: confirmed with a button. */
+    confirmOnScreen?: string[];
+    /** Questions whose answers are read back together now. */
+    group?: string[];
     saving: "ok" | "unclear";
     started: boolean;
   } | null;
