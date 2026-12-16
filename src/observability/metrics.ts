@@ -18,8 +18,14 @@ export const METRICS = {
   voice_input_ignored: { unit: "count", about: "Speech on which nothing was done: doubtful, or an ID number.", labels: ["reason"] },
   voice_interruption: { unit: "count", about: "The assistant was cut off.", labels: ["cause"] },
   voice_suspected_false_interruption: { unit: "count", about: "It was cut off by sound the input gate then rejected. SUSPECTED only: nobody checked.", labels: ["reason"] },
+  voice_sound_filter: { unit: "count", about: "While the assistant spoke, the page's microphone filter heard possible_speech, held a sound back, or passed sustained_speech or closing_words on.", labels: ["decision"] },
+  voice_sound_filter_ms: { unit: "ms", about: "Length of a held sound, or of the voiced sound that was passed on. Measured in the browser.", labels: ["decision"] },
+  voice_speech_to_silence_ms: { unit: "ms", about: "The user began to speak until the browser was silent, with the time the filter needed. Compare voice_interruption_to_silence_ms, which starts when the provider noticed the speech.", labels: [] },
+  voice_talk_button: { unit: "count", about: "Hold-to-talk: switched on or off, pressed, released.", labels: ["status"] },
+  voice_talk_button_ms: { unit: "ms", about: "How long the button was held.", labels: [] },
   // Confirmation
-  confirmation: { unit: "count", about: "Decisions on whether the user confirmed a value.", labels: ["code", "reason", "attempt"] },
+  confirmation: { unit: "count", about: "Decisions on whether the user confirmed a value or a group. retries: earlier read-backs without a yes or no.", labels: ["code", "reason", "retries", "grouping"] },
+  confirmation_group: { unit: "count", about: "Answers confirmed together: complete, partial (the rest is read back again) or refused.", labels: ["status", "code"] },
   readback: { unit: "count", about: "Read-backs: delivered, interrupted or not_said.", labels: ["status"] },
   confirmation_on_screen: { unit: "count", about: "Values confirmed with the button instead of by voice (first-name test only).", labels: ["status"] },
   // Harness
@@ -30,10 +36,16 @@ export const METRICS = {
   context_characters: { unit: "characters", about: "Length of the context.", labels: ["step"] },
   context_facts: { unit: "facts", about: "Known facts in the context.", labels: ["step"] },
   context_tools: { unit: "tools", about: "Tools offered with the reply.", labels: ["step"] },
+  // Answers in parts (addresses)
+  structured_answer: { unit: "count", about: "Started, complete, reopened for a correction, deferred, declined, left_for_screen.", labels: ["status"] },
+  structured_part: { unit: "count", about: "Parts that were requested, accepted, corrected or unclear.", labels: ["part", "status"] },
+  structured_retry: { unit: "count", about: "The same part had to be asked again.", labels: ["part"] },
   // Form
-  form_question: { unit: "count", about: "Questions: asked (fully played), confirmed, deferred, declined, not_applicable, not_said, undelivered, interrupted, asked_for.", labels: ["status"] },
+  form_question: { unit: "count", about: "Questions: planned, asked (fully played), asked_again, confirmation_asked, confirmation_asked_again, left_for_screen, confirmed_on_screen, confirmed, deferred, declined, not_applicable, not_said, undelivered, interrupted, asked_for.", labels: ["status"] },
   form_record_added: { unit: "count", about: "People, jobs and other entries added.", labels: ["groupId"] },
   form_branch: { unit: "count", about: "Sections that started or stopped applying.", labels: ["sectionId", "applicability"] },
+  form_revision: { unit: "count", about: "New revisions by who made them: voice, screen, or reconciled after an unclear result.", labels: ["origin"] },
+  form_change_notice: { unit: "count", about: "Notices of the page that it saved something: none (already known), quiet (another question) or obsolete (the current question).", labels: ["status"] },
   form_changed_elsewhere: { unit: "count", about: "The application was changed on screen during the conversation.", labels: [] },
   // Database
   app_command: { unit: "count", about: "Commands by result. STALE_REVISION is a revision conflict.", labels: ["command", "status", "code"] },

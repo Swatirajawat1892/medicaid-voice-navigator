@@ -71,9 +71,9 @@ describe("voice traces", () => {
     await t.replies(null, { status: "cancelled", reason: "turn_detected" });
     const c = await end(t);
     expect(c.named("audio.playback").some((s) => s.metadata.status === "interrupted")).toBe(true);
-    expect(c.named("audio.interruption")[0]!.metadata).toMatchObject({ cause: "user_speech" });
+    expect(c.named("audio.interruption")[0]!.metadata).toMatchObject({ cause: "speech_detected" });
     expect(c.named("audio.readback").at(-1)!.metadata.status).toBe("interrupted");
-    expect(c.values("voice_interruption", { cause: "user_speech" })).toEqual([1]);
+    expect(c.values("voice_interruption", { cause: "speech_detected" })).toEqual([1]);
     // It belongs to the turn whose reply was cut off, not to the one that cut it off.
     expect(c.logs.find((l) => l.message === "readback.interrupted")!.traceId).toBe(c.turn("turn_3").traceId);
     // Only suspected: the gate rejected the sound, nobody listened to it.
@@ -165,7 +165,7 @@ describe("metrics and logs", () => {
     await t.says("Maybe, I think so.");
     const c = await end(t);
     const rejected = c.logs.find((l) => l.message === "confirmation.rejected")!;
-    expect(rejected).toMatchObject({ level: "warn", traceId: c.turn("turn_2").traceId, data: { event: "confirmation.rejected", code: "UNCERTAIN", reason: "hedge", fieldId: "parties.respondent_role", attempt: "1", channel: "voice" }, correlationContext: { sessionId: SESSION } });
+    expect(rejected).toMatchObject({ level: "warn", traceId: c.turn("turn_2").traceId, data: { event: "confirmation.rejected", code: "UNCERTAIN", reason: "hedge", fieldId: "parties.respondent_role", attempt: 1, retry: 0, candidates: "cand_0001", grouping: "single", userTurns: "2-2", readBackState: "delivered", channel: "voice" }, correlationContext: { sessionId: SESSION } });
     expect(c.logs.map((l) => l.message)).toEqual(expect.arrayContaining(["session.started", "input.accepted", "grounding.accepted", "tool.executed", "readback.delivered", "session.ended"]));
   });
 

@@ -13,6 +13,7 @@ if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 const docker = (...args) => {
   const r = spawnSync("docker", ["compose", "--profile", "test", ...args], { encoding: "utf8" });
   if (r.status !== 0) throw new Error(`docker compose ${args.join(" ")} failed`);
+  return r.stdout.trim();
 };
 const check = (ok, what) => { if (!ok) throw new Error(what); };
 const step = (what) => console.log(`PASS ${what}`);
@@ -172,6 +173,8 @@ try {
   await stranger.getByText("This browser has no access to this application").waitFor();
   step("another browser cannot open it, even with the address");
 
+  // Never the database of another checkout: the container must be the one under test.
+  if (docker("port", "db-test", "5432").split(":").at(-1) !== new URL(process.env.TEST_DATABASE_URL).port) throw new Error("db-test of this Compose file is not the database in TEST_DATABASE_URL (see COMPOSE_FILE in docs/OBSERVABILITY.md)");
   docker("pause", "db-test");
   paused = true;
   await ui.main.getByRole("button", { name: "Skip for now" }).click();

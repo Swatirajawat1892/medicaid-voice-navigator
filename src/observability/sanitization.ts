@@ -2,7 +2,7 @@ import type {
   AnyExportedSpan, CorrelationContext, ExportedLog, ExportedMetric, InitExporterOptions, LogEvent, MetricEvent, ObservabilityExporter, TracingEvent, UsageStats,
 } from "@mastra/core/observability";
 import { isMetric, METRICS } from "./metrics";
-import { knownCode, knownEvent, knownField, knownGroup, knownSection, knownTool, UNLISTED } from "./vocabulary";
+import { knownCode, knownCompletion, knownEvent, knownField, knownGroup, knownParts, knownSection, knownTool, UNLISTED } from "./vocabulary";
 
 /**
  * The privacy gate. Everything that leaves the process for an exporter or a
@@ -38,11 +38,16 @@ export const FIELDS: Readonly<Record<string, Check>> = {
   event: listed(knownEvent), tool: listed(knownTool),
   ...Object.fromEntries(["code", "reason", "status", "decision", "trigger", "step", "command", "operation", "dataType", "applicability", "cause", "quality", "contextReason", "repeatedEvent"].map((k) => [k, listed(knownCode)])),
   repeatedEvent: listed(knownEvent),
-  channel: oneOf("voice", "studio"), attempt: pattern(/^(\d{1,2}|3\+)$/), kind: oneOf("input_text", "input_audio", "output_text"),
+  channel: oneOf("voice", "studio"), kind: oneOf("input_text", "input_audio", "output_text"),
   model, transcriptionModel: model,
+  // Confirmation: the read-back it belongs to, its candidates, and the user turns that were looked at ("12-13")
+  candidates: pattern(/^cand_\d{4,8}(\+cand_\d{4,8}){0,2}$/), userTurns: pattern(/^(\d{1,6}-\d{1,6}|none)$/), readBackState: oneOf("needed", "delivered", "interrupted"), grouping: oneOf("single", "group"), retries: oneOf("0", "1", "2", "3+"),
+  // Structured answers: names and states of parts, never what was said
+  part: member(knownParts), asked: member(knownParts), accepted: member(knownParts), corrected: member(knownParts), unclear: member(knownParts), parts: member(knownCompletion),
+  origin: oneOf("voice", "screen", "reconciled"), interruptionMode: oneOf("controlled", "provider"), confirmationMode: oneOf("grouped", "immediate"),
   // Measurements
-  ...Object.fromEntries(["durationMs", "waitMs", "speechMs", "sinceSpeechStoppedMs", "applicationRevision", "expectedRevision", "contextCharacters", "confirmedFacts", "toolsOffered", "turns", "responses", "toolCalls", "count", "statusCode", "inputTokens", "outputTokens", "audioTokens"].map((k) => [k, number])),
-  synthetic: flag, savedApplication: flag, readBack: flag, replayed: flag, forced: flag, durationMeasured: flag,
+  ...Object.fromEntries(["durationMs", "waitMs", "speechMs", "sinceSpeechStoppedMs", "applicationRevision", "expectedRevision", "contextCharacters", "confirmedFacts", "toolsOffered", "turns", "responses", "toolCalls", "count", "statusCode", "inputTokens", "outputTokens", "audioTokens", "attempt", "retry", "saved"].map((k) => [k, number])),
+  synthetic: flag, savedApplication: flag, readBack: flag, replayed: flag, forced: flag, durationMeasured: flag, overlapsAssistant: flag,
 };
 
 export interface Cleaned {
@@ -81,6 +86,7 @@ const ENTITY_TYPE = /^[a-z_]{1,40}$/;
 export const SPANS = [
   "voice.session", "voice.turn", "audio.speech_detection", "speech.transcription", "harness.input_gate", "harness.plan_reply", "context.build", "realtime.response", "tool.execute", "harness.grounding", "harness.confirmation", "harness.event",
   "application.command", "application.load", "application.reconcile", "postgres.transaction", "audio.readback", "audio.playback", "audio.interruption",
+  "structured.collect", "audio.speech_filter", "harness.notice_change",
 ] as const;
 export type SpanName = (typeof SPANS)[number];
 

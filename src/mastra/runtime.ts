@@ -48,5 +48,6 @@ export const voiceSessions = new VoiceSessionManager({
   applications: applicationAccess(env.VOICE_CONFIRMATION),
   ...(env.VOICE_DIAGNOSTICS_DIR ? { onEnded: (report: SessionReport) => saveDiagnostics(env.VOICE_DIAGNOSTICS_DIR!, report) } : {}),
   telemetry,
+  confirmationMode: env.VOICE_CONFIRMATION,
 });
 voiceSessions.startSweeper();

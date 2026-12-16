@@ -1,3 +1,4 @@
+import { ADDRESS_PARTS } from "../core/voice/address";
 import { APPLICATION_TOOLS } from "../core/voice/tools";
 import { TOOL_SPECS } from "../core/harness/tool-specs";
 
@@ -30,11 +31,16 @@ const CODES = new Set<string>([
   ...words("propose reject reaffirm set_aside mark_not_applicable add_record remove_record set_collection load execute reconcile voice emr text"),
   // Answer types
   ...words("boolean enum multi_select record_refs date integer money phone email address text person_name"),
+  // TASK-003D.2: notices, revisions, parts, groups, interruptions
+  ...words("none quiet obsolete started reopened left_for_screen confirmed_on_screen not_confirmed not_understood planned asked_again confirmation_asked confirmation_asked_again partial speech_detected push_to_talk sustained_speech closing_words sound_held possible_speech pressed released on off active inactive requested corrected unclear missing not_asked"),
 ]);
+/** Names of the parts of structured answers; "which": asked which part is wrong. Never their content. */
+const PARTS = new Set<string>([...ADDRESS_PARTS.map((p) => p.key), "which"]);
+const PART_STATES = new Set(["ok", "missing", "not_said", "none"]);
 
 /** Event names used for logs and for spans without a duration. */
 const EVENTS = new Set<string>([
-  ...words("input.accepted input.rejected input.clarification input.ignored grounding.accepted grounding.rejected tool.executed tool.refused tool.failed tool.duplicate candidate.proposed readback.delivered readback.interrupted readback.omitted confirmation.accepted confirmation.rejected revision.stale command.applied command.refused command.duplicate command.failed command.outcome_unclear command.reconciled application.changed application.branch question.omitted question.undelivered question.interrupted question.requested question.recovery response.withheld response.dropped response.cancelled response.failed assistant.interrupted assistant.stopped transcript.timeout provider.error session.started session.ended session.failed session.connection runtime.error telemetry.suppressed telemetry.error harness.other mastra.framework"),
+  ...words("input.accepted input.rejected input.clarification input.ignored grounding.accepted grounding.rejected tool.executed tool.refused tool.failed tool.duplicate candidate.proposed readback.delivered readback.interrupted readback.omitted confirmation.accepted confirmation.rejected revision.stale command.applied command.refused command.duplicate command.failed command.outcome_unclear command.reconciled application.changed application.branch question.omitted question.undelivered question.interrupted question.requested question.recovery response.withheld response.dropped response.cancelled response.failed assistant.interrupted assistant.stopped transcript.timeout provider.error session.started session.ended session.failed session.connection runtime.error telemetry.suppressed telemetry.error group.confirmed group.partial group.refused structured.started structured.collecting structured.complete structured.reopened structured.deferred structured.left_for_screen revision.changed application.notice question.planned question.left_for_screen question.confirmed_on_screen speech_filter.state speech_filter.possible speech_filter.held speech_filter.passed talk_button.pressed talk_button.released talk_button.mode harness.other mastra.framework"),
 ]);
 
 export interface FormNames {
@@ -61,6 +67,10 @@ export const knownTool = (v: string) => (TOOLS.has(v) ? v : UNLISTED);
 export const knownEvent = (v: string) => (EVENTS.has(v) ? v : "harness.other");
 export const knownField = (v: string) => form.fields.has(v);
 export const knownSection = (v: string) => form.sections.has(v);
+/** "zip" or "line1 city": every name must be a known part. */
+export const knownParts = (v: string) => v.split(" ").every((p) => PARTS.has(p));
+/** "line1:ok unit:not_said ..." */
+export const knownCompletion = (v: string) => v.split(" ").every((x) => { const [p, state, ...more] = x.split(":"); return more.length === 0 && PARTS.has(p!) && PART_STATES.has(state ?? ""); });
 export const knownGroup = (v: string) => form.groups.has(v);
 /** "clarify_limit:low_confidence" and "low_confidence,empty" keep their listed parts; everything else is "unlisted". */
 export function knownCode(v: string): string {

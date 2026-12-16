@@ -45,6 +45,12 @@ export interface TimelineEntry {
   readBack?: string;
   origin?: string;
   parts?: string;
+  asked?: string;
+  accepted?: string;
+  corrected?: string;
+  unclear?: string;
+  saved?: number;
+  count?: number;
   /** For audio_started: ms from the last speech_stopped receipt (backend-observed, not playback). */
   sinceSpeechStoppedMs?: number;
 }

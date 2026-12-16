@@ -15,7 +15,7 @@ const stats = (status: unknown) => {
 };
 
 export const HARNESS_EVENTS: ReadonlySet<string> = new Set([
-  "context_built", "grounding", "command", "confirmation", "read_back", "application_changed", "applicability_changed", "focus", "outcome_unclear", "sensitive_number_ignored", "question", "uncertain_speech_ignored",
+  "context_built", "grounding", "command", "confirmation", "read_back", "application_changed", "applicability_changed", "focus", "outcome_unclear", "sensitive_number_ignored", "question", "uncertain_speech_ignored", "revision", "structured", "group",
 ]);
 
 /**
@@ -35,6 +35,12 @@ export function harnessEvent(s: Scope, e: DiagnosticEvent): void {
       const size = stats(status);
       const ms = typeof e.durationMs === "number" ? e.durationMs : null;
       const data = { step: code, contextReason: s.contextReason, ...size, ...where };
+      const step = `${code}/${String(e.recordId ?? "")}/${String(e.fieldId ?? "")}`;
+      if (s.memory.planned !== step) {
+        s.memory.planned = step;
+        at?.moment("harness.event", { event: "question.planned", step: code, ...where });
+        signals.metric("form_question", 1, { status: "planned" }, at);
+      }
       if (ms === null) at?.moment("context.build", { ...data, durationMeasured: false });
       else {
         // Reported when it was done: it began that much earlier.
@@ -53,17 +59,38 @@ export function harnessEvent(s: Scope, e: DiagnosticEvent): void {
       return log(s, ok ? "info" : "warn", ok ? "grounding.accepted" : "grounding.rejected", { code, dataType: status, ...where });
     }
     case "confirmation": {
-      const key = `${String(e.recordId ?? "")}/${String(e.fieldId ?? "")}`;
-      const n = (s.attempts.get(key) ?? 0) + 1;
       const ok = code === "AFFIRMED";
-      if (s.attempts.size > 500) s.attempts.clear();
-      if (ok) s.attempts.delete(key);
-      else s.attempts.set(key, n);
-      const attempt = n >= 3 ? "3+" : String(n);
-      at?.moment("harness.confirmation", { status: ok ? "accepted" : "rejected", code, reason, attempt: String(n), ...where });
-      signals.metric("confirmation", 1, { code, reason, attempt }, at);
-      return log(s, ok ? "info" : "warn", ok ? "confirmation.accepted" : "confirmation.rejected", { code, reason, attempt: String(n), ...where });
+      const candidates = typeof e.candidates === "string" && e.candidates.startsWith("cand_") ? e.candidates : undefined;
+      const grouping = candidates?.includes("+") ? "group" : "single";
+      const retry = typeof e.retry === "number" ? e.retry : 0;
+      const data = { code, reason, attempt: e.attempt as number, retry, candidates, grouping, userTurns: e.turns as string, readBackState: e.readBack as string, ...where };
+      at?.moment("harness.confirmation", { status: ok ? "accepted" : "rejected", ...data });
+      signals.metric("confirmation", 1, { code, reason, retries: retry >= 3 ? "3+" : String(retry), grouping }, at);
+      return log(s, ok ? "info" : "warn", ok ? "confirmation.accepted" : "confirmation.rejected", data);
     }
+    case "group": {
+      const data = { status, code, candidates: e.candidates as string, saved: e.saved as number, count: e.count as number, ...where };
+      const event = status === "complete" ? "group.confirmed" : status === "partial" ? "group.partial" : "group.refused";
+      at?.moment("harness.event", { event, ...data });
+      signals.metric("confirmation_group", 1, { status, code }, at);
+      return log(s, status === "complete" ? "info" : "warn", event, data);
+    }
+    case "structured": {
+      const retry = typeof e.retry === "number" ? e.retry : 0;
+      const data = { status, parts: e.parts as string, asked: e.asked as string, accepted: e.accepted as string, corrected: e.corrected as string, unclear: e.unclear as string, retry, ...where };
+      at?.moment("structured.collect", data);
+      if (status !== "collecting") signals.metric("structured_answer", 1, { status }, at);
+      for (const [key, what] of [["asked", "requested"], ["accepted", "accepted"], ["corrected", "corrected"], ["unclear", "unclear"]] as const) {
+        for (const part of typeof e[key] === "string" ? (e[key] as string).split(" ") : []) signals.metric("structured_part", 1, { part, status: what }, at);
+      }
+      if (retry > 0 && typeof e.asked === "string") signals.metric("structured_retry", 1, { part: e.asked }, at);
+      return log(s, e.unclear || status === "left_for_screen" ? "warn" : "info", `structured.${status}`, data);
+    }
+    case "revision":
+      at?.moment("harness.event", { event: "revision.changed", origin: e.origin as string, ...where });
+      signals.metric("form_revision", 1, { origin: e.origin as string }, at);
+      // A revision made by voice already has its command in the log.
+      return e.origin === "voice" ? undefined : log(s, "info", "revision.changed", { origin: e.origin as string, ...where });
     case "read_back":
       if (status === "not_said") {
         at?.moment("audio.readback", { status, ...where });
@@ -73,9 +100,10 @@ export function harnessEvent(s: Scope, e: DiagnosticEvent): void {
       // Counted at playback; here it is known which question it was about.
       return log(s, status === "delivered" ? "info" : "warn", status === "delivered" ? "readback.delivered" : "readback.interrupted", where);
     case "question": {
-      at?.moment("harness.event", { event: QUESTION[status ?? ""] ?? "harness.other", status, step: code, ...where });
+      const data = { step: code, reason, ...(typeof e.retry === "number" ? { retry: e.retry } : {}), ...where };
+      at?.moment("harness.event", { event: QUESTION[status ?? ""] ?? "harness.other", status, ...data });
       signals.metric("form_question", 1, { status }, at);
-      return log(s, status === "asked_for" ? "info" : "warn", QUESTION[status ?? ""] ?? "harness.other", { step: code, ...where });
+      return log(s, status === "asked_for" || status === "confirmed_on_screen" ? "info" : "warn", QUESTION[status ?? ""] ?? "harness.other", data);
     }
     case "application_changed":
       at?.moment("harness.event", { event: "application.changed", ...where });
@@ -100,7 +128,7 @@ export function harnessEvent(s: Scope, e: DiagnosticEvent): void {
       return other(s, e, where);
   }
 }
-const QUESTION: Record<string, string> = { not_said: "question.omitted", undelivered: "question.undelivered", interrupted: "question.interrupted", asked_for: "question.requested" };
+const QUESTION: Record<string, string> = { not_said: "question.omitted", undelivered: "question.undelivered", interrupted: "question.interrupted", asked_for: "question.requested", left_for_screen: "question.left_for_screen", confirmed_on_screen: "question.confirmed_on_screen" };
 
 type Mapper = (e: DiagnosticEvent) => { event: string; level?: Level; data?: Data } | null;
 const mappers = new Map<string, Mapper>();

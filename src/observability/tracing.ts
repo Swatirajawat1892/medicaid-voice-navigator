@@ -81,7 +81,8 @@ export interface Scope {
   limiter: LogLimiter;
   /** Why the reply being prepared was needed. */
   contextReason?: string;
-  attempts: Map<string, number>;
+  /** Shared by all scopes of one conversation. */
+  memory: { planned: string | null };
 }
 const scopes = new AsyncLocalStorage<Scope>();
 export const currentScope = () => scopes.getStore();

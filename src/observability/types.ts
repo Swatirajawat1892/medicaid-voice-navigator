@@ -29,6 +29,8 @@ export interface VoiceSessionInfo {
   savedApplication: boolean;
   model: string;
   transcriptionModel: string;
+  interruptionMode?: "controlled" | "provider" | undefined;
+  confirmationMode?: "grouped" | "immediate" | undefined;
 }
 
 /** Observes one voice session. */

@@ -47,7 +47,9 @@ type SidebandStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed"
 export const ClientMetricSchema = z
   .object({
     // sound_held, sustained_speech, closing_words: how long the sound was, decided by the page's microphone filter.
-    kind: z.enum(["first_audible_after_speech_stopped", "interruption_to_silence", "speech_to_silence", "sound_held", "sustained_speech", "closing_words"]),
+    kind: z.enum(["first_audible_after_speech_stopped", "interruption_to_silence", "speech_to_silence", "sound_held", "sustained_speech", "closing_words",
+      // possible_speech: the page turned the assistant down. talk_released: how long the button was held. The others only say that it happened.
+      "possible_speech", "talk_pressed", "talk_released", "hold_to_talk_on", "hold_to_talk_off"]),
     valueMs: z.number().min(0).max(60_000),
     responseId: z.string().max(64).regex(/^[A-Za-z0-9_-]*$/).optional(),
   })
@@ -125,6 +127,8 @@ export interface VoiceSessionManagerOptions {
   onEnded?: (report: SessionReport) => void;
   /** Traces, metrics and logs (docs/OBSERVABILITY.md). */
   telemetry?: Telemetry;
+  /** Only to show it there. The conversation gets its plan from `applications`. */
+  confirmationMode?: "grouped" | "immediate";
   now?: () => number;
   maxActiveSessions?: number;
   ttlMs?: number;
@@ -236,7 +240,7 @@ export class VoiceSessionManager {
       reconnectAttempts: 0,
       clientMetrics: [],
       clientAudio: null,
-      telemetry: this.opts.telemetry?.voiceSession({ sessionId, savedApplication: saved !== null, model: this.opts.config.model, transcriptionModel: this.opts.config.transcriptionModel }) ?? null,
+      telemetry: this.opts.telemetry?.voiceSession({ sessionId, savedApplication: saved !== null, model: this.opts.config.model, transcriptionModel: this.opts.config.transcriptionModel, ...(saved ? { interruptionMode: this.opts.config.interruption ?? "controlled", confirmationMode: this.opts.confirmationMode } : {}) }) ?? null,
       controller: undefined as unknown as VoiceSessionController,
     };
     const { telemetry } = session;
@@ -371,6 +375,7 @@ export class VoiceSessionManager {
     const parsed = ClientAudioSchema.safeParse(raw);
     if (!parsed.success) throw new VoiceError("INVALID_CLIENT_AUDIO", 400);
     session.clientAudio = { ...parsed.data, atMs: this.now() - session.createdAt };
+    session.telemetry?.event({ kind: "speech_filter", status: parsed.data.speechGate ? "active" : "inactive" });
     session.controller.record({
       kind: "client_audio",
       code: `tracks:${parsed.data.liveAudioTracks}/${parsed.data.audioTracks} pcs:${parsed.data.peerConnections} agc:${parsed.data.settings.autoGainControl}`,

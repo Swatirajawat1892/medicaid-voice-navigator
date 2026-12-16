@@ -38,7 +38,7 @@ export function observeRepository(repository: ApplicationRepository): Applicatio
   const timed = <T>(operation: "load" | "execute" | "reconcile", start: (s: Scope) => Operation | null, work: () => Promise<T>, after?: (s: Scope, r: T, op: Operation | null) => { status: string; code?: string | undefined } | void): Promise<T> => {
     const signals = currentScope()?.signals ?? activeSignals();
     if (!signals) return work();
-    const parent: Scope = currentScope() ?? { signals, at: null, channel: "voice", limiter: outside, attempts: new Map() };
+    const parent: Scope = currentScope() ?? { signals, at: null, channel: "voice", limiter: outside, memory: { planned: null } };
     let op: Operation | null = null;
     quietly(signals, () => { op = start(parent); });
     const started = performance.now();

@@ -34,7 +34,7 @@ export class AccessEndedError extends Error {
 
 /** Metadata only: never an answer, a transcript or a name. */
 export interface ConversationEvent {
-  kind: "context_built" | "grounding" | "command" | "confirmation" | "read_back" | "application_changed" | "applicability_changed" | "focus" | "outcome_unclear" | "sensitive_number_ignored" | "question" | "uncertain_speech_ignored" | "revision" | "structured";
+  kind: "context_built" | "grounding" | "command" | "confirmation" | "read_back" | "application_changed" | "applicability_changed" | "focus" | "outcome_unclear" | "sensitive_number_ignored" | "question" | "uncertain_speech_ignored" | "revision" | "structured" | "group";
   code?: string;
   status?: string;
   fieldId?: string;
@@ -53,6 +53,14 @@ export interface ConversationEvent {
   origin?: "voice" | "screen" | "reconciled";
   /** Parts of a structured answer, as "name:state". Never their content. */
   parts?: string;
+  /** Names of the parts that were asked for, newly understood, replaced, or not understood. */
+  asked?: string;
+  accepted?: string;
+  corrected?: string;
+  unclear?: string;
+  /** Answers confirmed together: how many were saved, of how many. */
+  saved?: number;
+  count?: number;
 }
 
 export interface ConversationDeps {
@@ -200,9 +208,11 @@ export class ApplicationConversation {
   private adopt(view: ApplicationView, elsewhere: boolean, origin: "voice" | "screen" | "reconciled" = elsewhere ? "screen" : "voice") {
     const before = new Map(this.ix.view.sections.map((s) => [s.sectionId, s.applicability]));
     const changed = view.revision !== this.ix.view.revision;
+    const waiting = elsewhere && changed ? [...this.ix.fields.values()].filter((f) => f.pending || this.onScreen.has(f.key)) : [];
     this.ix = indexView(view);
     if (!changed) return;
     this.deps.record({ kind: "revision", version: view.revision, origin });
+    for (const f of waiting) if (f.state !== "confirmed" && this.ix.fields.get(f.key)?.state === "confirmed") this.deps.record({ kind: "question", status: "confirmed_on_screen", code: f.pending ? "confirm" : "answer", ...whereIs(f) });
     for (const s of view.sections) {
       if (before.get(s.sectionId) === s.applicability) continue;
       this.deps.record({ kind: "applicability_changed", code: s.sectionId, status: s.applicability });
@@ -645,7 +655,10 @@ export class ApplicationConversation {
     const n = (this.confirmTries.get(step.id) ?? 0) + 1;
     this.confirmTries.set(step.id, n);
     if (n < CONFIRM_TRIES) return false;
-    for (const f of step.kind === "confirm" && step.items ? step.items.map((i) => i.field) : [step.field]) this.onScreen.add(f.key);
+    for (const f of step.kind === "confirm" && step.items ? step.items.map((i) => i.field) : [step.field]) {
+      this.onScreen.add(f.key);
+      this.deps.record({ kind: "question", status: "left_for_screen", code: step.kind, reason: "not_confirmed", retry: n, ...whereIs(f) });
+    }
     this.focusKey = null;
     this.editing = null;
     this.notes.push("Say kindly that this answer was kept but is not confirmed, and that there is a button on the page to confirm it. Then go on.");
@@ -700,22 +713,52 @@ export class ApplicationConversation {
     return r;
   }
 
-  /** Each answer is saved by its own command. Only those the database took are called confirmed. */
-  private async commitGroup(items: readonly ConfirmItem[], turnId: string, action: string) {
+  /**
+   * Each answer is saved by its own command, so a group can be saved in part.
+   * That is safe because every answer has its own evidence, and it stops at the
+   * first doubt: what is left stays pending and is read back again. Only what
+   * the database took is called confirmed (TASK-INT-001).
+   */
+  private async commitGroup(items: readonly ConfirmItem[], turnId: string, action: string): Promise<{ ok: true; replayed: boolean } | { ok: false; code: string }> {
     const saved: string[] = [];
-    let r: Awaited<ReturnType<ApplicationConversation["run"]>> = { ok: false, code: "NOT_SAVED" };
+    let stopped: string | null = null;
+    let replayed = true;
+    /** The revision the user's yes is about, plus this group's own commands. */
+    let known = this.revision;
+    const report = () => this.deps.record({ kind: "group", status: !stopped ? "complete" : saved.length ? "partial" : "refused", ...(stopped ? { code: stopped } : {}), candidates: items.map((i) => i.candidateId).join("+"), saved: saved.length, count: items.length, version: this.revision, fieldId: items[0]!.field.address.fieldId, ...(items[0]!.field.address.recordId ? { recordId: items[0]!.field.address.recordId } : {}) });
     for (const i of items) {
-      // An answer that changed in the meantime was not part of what the user heard.
-      if (this.ix.fields.get(i.field.key)?.pending?.candidateId !== i.candidateId) break;
-      r = await this.run({ type: "confirm", address: i.field.address, candidateId: i.candidateId }, `${action}:confirm:${i.candidateId}`, turnId);
-      if (!r.ok) break;
+      // Changed in the meantime, or somebody changed anything else while the last outcome was being found out:
+      // the read-back was about another state.
+      if (this.revision > known || this.ix.fields.get(i.field.key)?.pending?.candidateId !== i.candidateId) {
+        stopped = "APPLICATION_CHANGED";
+        break;
+      }
+      const before = this.revision;
+      let r: Awaited<ReturnType<ApplicationConversation["run"]>>;
+      try {
+        r = await this.run({ type: "confirm", address: i.field.address, candidateId: i.candidateId }, `${action}:confirm:${i.candidateId}`, turnId);
+      } catch (e) {
+        stopped = "ACCESS_ENDED";
+        report();
+        throw e;
+      }
+      if (!r.ok) {
+        stopped = r.code;
+        break;
+      }
+      known = before + 1;
+      replayed &&= r.replayed;
       saved.push(speakable(i.field, i.display));
       this.failures.delete(i.field.key);
     }
     this.focusKey = null;
-    if (saved.length) this.notes.unshift(`CONFIRMED and saved: ${saved.join("; ")}.`);
-    if (saved.length < items.length && !r.ok) this.reportRefusal(r.code);
-    return r;
+    report();
+    // While it is not known what was saved, nothing is called saved.
+    if (saved.length && stopped !== "UNCLEAR") this.notes.unshift(`CONFIRMED and saved: ${saved.join("; ")}.`);
+    if (!stopped) return { ok: true, replayed };
+    if (stopped === "UNCLEAR" || stopped === "NOT_SAVED" || saved.length === 0) this.reportRefusal(stopped === "APPLICATION_CHANGED" ? "STALE_REVISION" : stopped);
+    else this.notes.push("The rest was not confirmed and is read back again.");
+    return { ok: false, code: stopped };
   }
 
   // -------------------------------------------------------------------------
@@ -727,8 +770,14 @@ export class ApplicationConversation {
       const seed = f.pending?.display ?? f.confirmed ?? null;
       c = new PartsCollector(ADDRESS_PARTS, seed ? partsFromDisplay(seed) : {});
       this.collectors.set(f.key, c);
+      this.deps.record({ kind: "structured", status: "started", parts: c.completion(), ...whereIs(f) });
     }
     return c;
+  }
+  /** An answer in parts that is not finished by voice. */
+  private partsLeft(f: FieldView, status: "deferred" | "declined" | "left_for_screen") {
+    const c = this.collectors.get(f.key);
+    if (c) this.deps.record({ kind: "structured", status, parts: c.completion(), ...whereIs(f) });
   }
   /** Parts whose own words were heard badly are not taken. */
   private withoutDoubt(reading: Reading, t: UtteranceTurn): Reading {
@@ -757,6 +806,7 @@ export class ApplicationConversation {
       this.readBacks.delete(step.candidateId);
       if (this.countFailure(f) >= FAILURES_BEFORE_SCREEN) return true;
       c.asking = named?.key ?? "which";
+      this.deps.record({ kind: "structured", status: "reopened", parts: c.completion(), asked: c.asking, ...whereIs(f) });
       this.editing = f.key;
       this.purpose = "The user said the value is not right, so ask what the right answer is.";
       this.lead = "Sorry about that.";
@@ -804,11 +854,12 @@ export class ApplicationConversation {
   private async takeParts(f: FieldView, c: PartsCollector, reading: Reading, last: UtteranceTurn, turnId: string, action: string): Promise<ToolOutcome> {
     const asked = c.asking;
     c.readUpTo = last.userTurnSeq;
+    const had = new Set([...c.parts.keys()]);
     const { changed, problem } = c.apply(reading, last.userTurnSeq);
     if (changed.length) this.failures.delete(f.key);
     // A part that was just said but not understood is open, also if an older value is still there: that one may be wrong.
     const open = problem ? c.def(problem.key) : c.missing();
-    const complete = () => this.deps.record({ kind: "structured", status: open ? "collecting" : "complete", parts: c.completion(), retry: open ? (c.failures.get(open.key) ?? 0) : 0, fieldId: f.address.fieldId, ...(f.address.recordId ? { recordId: f.address.recordId } : {}) });
+    const complete = () => this.onScreen.has(f.key) || this.deps.record({ kind: "structured", status: open ? "collecting" : "complete", parts: c.completion(), retry: open ? (c.failures.get(open.key) ?? 0) : 0, ...(open ? { asked: open.key } : {}), ...names("accepted", changed.filter((k) => !had.has(k))), ...names("corrected", changed.filter((k) => had.has(k))), ...names("unclear", problem ? [problem.key] : []), ...whereIs(f) });
     if (open) {
       // A part that was read back wrong and could not be understood must not stay in the old candidate.
       if (f.pending) this.editing = f.key;
@@ -942,6 +993,8 @@ export class ApplicationConversation {
     return n;
   }
   private leaveForScreen(f: FieldView) {
+    this.deps.record({ kind: "question", status: "left_for_screen", code: "answer", reason: "not_understood", ...whereIs(f) });
+    this.partsLeft(f, "left_for_screen");
     this.onScreen.add(f.key);
     this.focusKey = null;
     this.editing = null;
@@ -961,6 +1014,7 @@ export class ApplicationConversation {
       this.reportRefusal(r.code);
       return this.refused(r.code, "Follow the new context.");
     }
+    this.partsLeft(f, as);
     this.focusKey = null;
     this.notes.unshift(as === "deferred" ? "Skipped for now. The question stays open and can be answered later." : "Left blank, as the user wished.");
     return { ok: true, code: null, replayed: r.replayed, output: { ok: true, status: as, revision: this.revision } };
@@ -1091,7 +1145,7 @@ export class ApplicationConversation {
       return this.refused(`CONFIRMATION_${v.code}`, "The user's own words do not confirm this. Nothing was confirmed.");
     }
     const r = await this.commitConfirmation(step, turnId, call.callId);
-    return r.ok ? { ok: true, code: null, replayed: r.replayed, output: { ok: true, status: "confirmed and saved", question: step.field.key, revision: this.revision } } : this.refused(r.code, "Nothing was confirmed. Follow the new context.");
+    return r.ok ? { ok: true, code: null, replayed: r.replayed, output: { ok: true, status: "confirmed and saved", question: step.field.key, revision: this.revision } } : this.refused(r.code, step.kind === "confirm" && step.items ? "Not everything was confirmed. Follow the new context." : "Nothing was confirmed. Follow the new context.");
   }
 
   private async correct(key: string, value: unknown, call: ToolCall, turnId: string): Promise<ToolOutcome> {
@@ -1393,6 +1447,10 @@ export class ApplicationConversation {
     };
   }
 }
+
+/** Which question, for diagnostics. */
+const whereIs = (f: FieldView) => ({ fieldId: f.address.fieldId, ...(f.address.recordId ? { recordId: f.address.recordId } : {}) });
+const names = (key: "accepted" | "corrected" | "unclear", parts: readonly string[]) => (parts.length ? { [key]: parts.join(" ") } : {});
 
 /** The speaker says it about themselves. "I think", "I don't know" and "my mother" are not that. */
 const ownAnswer = (said: string): boolean =>

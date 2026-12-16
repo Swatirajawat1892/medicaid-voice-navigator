@@ -36,11 +36,12 @@ interface Response {
   requestedAt: number;
   playback: { op: Operation; since: number } | null;
   hasAudio: boolean;
-  /** The question or read-back this reply was made for. */
-  step: string | null;
+  /** The question or read-back this reply was made for, and which one. */
+  step: { kind: string; key: string } | null;
   omitted: boolean;
 }
 
+const TALK: Readonly<Record<string, string>> = { talk_pressed: "pressed", talk_released: "released", hold_to_talk_on: "on", hold_to_talk_off: "off" };
 const usageStats = (u: TokenUsage): UsageStats => ({
   inputTokens: u.inputTokens, outputTokens: u.outputTokens,
   // Mastra counts cached tokens separately from the rest.
@@ -77,14 +78,15 @@ export class VoiceRecorder implements VoiceTelemetry {
   private requested: Response | null = null;
   private lastDone: Response | null = null;
   private lastPlayed: Response | null = null;
-  private planned: string | null = null;
+  private planned: Response["step"] = null;
+  private lastAsked: string | null = null;
   private stopCause: string | null = null;
   private finished = false;
   private readonly counts = { turns: 0, responses: 0, toolCalls: 0 };
 
   constructor(private readonly signals: Signals, private readonly info: VoiceSessionInfo) {
-    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, transcriptionModel: info.transcriptionModel });
-    this.sessionScope = { signals, at: this.session, channel: "voice", limiter: new LogLimiter(), attempts: new Map() };
+    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, transcriptionModel: info.transcriptionModel, interruptionMode: info.interruptionMode, confirmationMode: info.confirmationMode });
+    this.sessionScope = { signals, at: this.session, channel: "voice", limiter: new LogLimiter(), memory: { planned: null } };
   }
 
   event(e: DiagnosticEvent): void {
@@ -102,12 +104,37 @@ export class VoiceRecorder implements VoiceTelemetry {
       const at = (m.responseId ? this.responses.get(m.responseId)?.turn.op : undefined) ?? this.latest?.op ?? this.session;
       if (m.kind === "first_audible_after_speech_stopped") this.signals.metric("voice_first_audible_ms", m.valueMs, {}, at);
       else if (m.kind === "interruption_to_silence") this.signals.metric("voice_interruption_to_silence_ms", m.valueMs, {}, at);
+      else if (m.kind === "speech_to_silence") this.signals.metric("voice_speech_to_silence_ms", m.valueMs, {}, at);
+      else if (["possible_speech", "sound_held", "sustained_speech", "closing_words"].includes(m.kind)) this.soundFilter(m.kind, m.valueMs);
+      else if (TALK[m.kind]) this.talkButton(TALK[m.kind]!, m.valueMs);
     });
+  }
+
+  /** Decisions of the page's microphone filter. They arrive a moment later and belong to what is going on then. */
+  private soundFilter(decision: string, ms: number): void {
+    const scope = this.scopeOf(this.latest?.closed === false ? this.latest : null);
+    const event = decision === "possible_speech" ? "speech_filter.possible" : decision === "sound_held" ? "speech_filter.held" : "speech_filter.passed";
+    const data = { event, decision, ...(decision === "possible_speech" ? {} : { durationMs: ms }) };
+    scope.at?.moment("audio.speech_filter", data);
+    this.signals.metric("voice_sound_filter", 1, { decision }, scope.at);
+    if (decision !== "possible_speech") {
+      this.signals.metric("voice_sound_filter_ms", ms, { decision }, scope.at);
+      log(scope, "info", event, data);
+    }
+  }
+  private talkButton(status: string, ms: number): void {
+    const scope = this.scopeOf(this.latest?.closed === false ? this.latest : null);
+    const event = status === "pressed" ? "talk_button.pressed" : status === "released" ? "talk_button.released" : "talk_button.mode";
+    const data = { event, status, ...(status === "released" ? { durationMs: ms } : {}) };
+    scope.at?.moment("harness.event", data);
+    this.signals.metric("voice_talk_button", 1, { status }, scope.at);
+    if (status === "released") this.signals.metric("voice_talk_button_ms", ms, {}, scope.at);
+    log(scope, "info", event, data);
   }
 
   /** Times planning and tool calls at the interface between the voice controller and what the conversation is about. */
   backend<T extends object>(backend: T): T {
-    type Any = { planResponse(kind: string, turns: { userTurnSeq: number }[]): unknown; execute(call: { name: string; callId: string; responseId: string }): unknown };
+    type Any = { planResponse(kind: string, turns: { userTurnSeq: number }[]): unknown; execute(call: { name: string; callId: string; responseId: string }): unknown; onApplicationChanged?(): unknown };
     const inner = backend as unknown as Any;
     return intercept(backend, {
       planResponse: ((kind: string, turns: { userTurnSeq: number }[]) => {
@@ -121,6 +148,18 @@ export class VoiceRecorder implements VoiceTelemetry {
         });
         const result = this.within(op, () => inner.planResponse(kind, turns), kind);
         watch(result, () => this.close(turn, op), (e) => this.close(turn, op, (e as { name?: string })?.name === "AccessEndedError" ? "ACCESS_ENDED" : "INTERNAL_ERROR"));
+        return result;
+      }) as never,
+      // The page saved something. It can come at any time and starts no turn of its own.
+      onApplicationChanged: (() => {
+        let op: Operation | null = null;
+        const turn = this.latest?.closed === false ? this.latest : null;
+        quietly(this.signals, () => {
+          op = (turn?.op ?? this.session).child("harness.notice_change");
+          if (turn) this.open(turn, op);
+        });
+        const result = this.within(op, () => inner.onApplicationChanged!());
+        watch(result, (r) => this.close(turn, op, null, { status: r as string }), () => this.close(turn, op, "INTERNAL_ERROR"));
         return result;
       }) as never,
       execute: ((call: { name: string; callId: string; responseId: string }) => {
@@ -234,7 +273,7 @@ export class VoiceRecorder implements VoiceTelemetry {
 
   private on(e: DiagnosticEvent): void {
     if (HARNESS_EVENTS.has(e.kind) || isRegisteredEvent(e.kind)) {
-      if (e.kind === "context_built") this.planned = (e.code as string | undefined) ?? null;
+      if (e.kind === "context_built") this.planned = typeof e.code === "string" ? { kind: e.code, key: `${e.code}/${String(e.recordId ?? "")}/${String(e.fieldId ?? "")}` } : null;
       if (e.status === "not_said" && this.lastDone) this.lastDone.omitted = true;
       // Inside an operation its scope is the parent; otherwise the turn being talked about. How a reply
       // was heard belongs to the turn of that reply, even if the user is already saying something new.
@@ -265,7 +304,7 @@ export class VoiceRecorder implements VoiceTelemetry {
       case "user_speech_started": {
         if (this.speech) this.dropSpeech("not_committed");
         const turn = this.startTurn("speech");
-        this.speech = { turn, op: this.open(turn, turn.op.child("audio.speech_detection")) };
+        this.speech = { turn, op: this.open(turn, turn.op.child("audio.speech_detection", e.status === "assistant_speaking" ? { overlapsAssistant: true } : {})) };
         return;
       }
       case "user_speech_stopped":
@@ -368,23 +407,30 @@ export class VoiceRecorder implements VoiceTelemetry {
         r.turn.heardModel = true;
         return;
       }
-      case "assistant_stopped":
-        this.stopCause = str("reason") ?? "application";
-        return log(this.scopeOf(this.latest), "info", "assistant.stopped", { reason: this.stopCause });
+      case "interruption":
+        // Comes right before the audio is reported as cut off.
+        this.stopCause = str("reason") ?? null;
+        if (this.stopCause !== "speech_detected") log(this.scopeOf(this.latest), "info", "assistant.stopped", { reason: this.stopCause });
+        return;
+      case "application_change_notice":
+        this.signals.metric("form_change_notice", 1, { status: e.status as string }, this.latest?.closed === false ? this.latest.op : this.session);
+        return log(this.scopeOf(this.latest?.closed === false ? this.latest : null), "info", "application.notice", { status: str("status") });
+      case "speech_filter":
+        return log(this.sessionScope, "info", "speech_filter.state", { status: str("status") });
       case "model_audio_delivered":
       case "model_audio_interrupted": {
         const interrupted = e.kind === "model_audio_interrupted";
         const playing = [...this.responses.values()].filter((r) => r.playback && !r.playback.op.ended);
-        const cause = this.stopCause ?? "user_speech";
+        const cause = this.stopCause ?? "unknown";
         this.stopCause = null;
         for (const r of playing) {
           this.lastPlayed = r;
           this.close(r.turn, r.playback!.op, null, { status: interrupted ? "interrupted" : "delivered" });
-          if (!interrupted && r.step === "answer" && !r.omitted) signals.metric("form_question", 1, { status: "asked" }, r.turn.op);
+          if (!interrupted && r.step && !r.omitted) this.wasAsked(r, r.step);
           if (!interrupted) continue;
           r.turn.op.moment("audio.interruption", { ...ids, cause });
           signals.metric("voice_interruption", 1, { cause }, r.turn.op);
-          if (cause === "user_speech" && this.speech) this.speech.turn.interruptedAssistant = true;
+          if (cause === "speech_detected" && this.speech) this.speech.turn.interruptedAssistant = true;
           log(this.scopeOf(r.turn), "info", "assistant.interrupted", { ...ids, cause });
         }
         return;
@@ -440,6 +486,14 @@ export class VoiceRecorder implements VoiceTelemetry {
       default:
         return; // Acknowledgements and duplicates without information of their own.
     }
+  }
+
+  /** A question or read-back was heard to the end. */
+  private wasAsked(r: Response, step: NonNullable<Response["step"]>): void {
+    const again = this.lastAsked === step.key;
+    this.lastAsked = step.key;
+    const status = step.kind === "answer" ? (again ? "asked_again" : "asked") : step.kind === "confirm" || step.kind === "review" ? (again ? "confirmation_asked_again" : "confirmation_asked") : null;
+    if (status) this.signals.metric("form_question", 1, { status }, r.turn.op);
   }
 
   private dropSpeech(reason: string) {
