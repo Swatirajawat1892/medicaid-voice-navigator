@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import pg from "pg";
 import type { DatabaseTarget } from "../../config/database";
 
@@ -25,9 +26,15 @@ export function createPool(target: DatabaseTarget, options: pg.PoolConfig = {}):
   return pool;
 }
 
+/** Durations only, for whoever listens (src/observability). Without a listener this costs nothing. */
+const transactions = channel("navigator.db.transaction");
+
 /** Commits if `work` returns, rolls back if it throws. A connection that cannot be rolled back is discarded. */
 export async function transaction<T>(pool: Pool, work: (c: Client) => Promise<T>): Promise<T> {
+  const asked = performance.now();
   const client = await pool.connect();
+  const began = performance.now();
+  let status: "committed" | "rolled_back" = "rolled_back";
   let broken: Error | undefined;
   // While checked out, the pool's own listener does not cover this connection.
   const onError = (e: Error) => { broken = e; };
@@ -36,6 +43,7 @@ export async function transaction<T>(pool: Pool, work: (c: Client) => Promise<T>
     await client.query("BEGIN");
     const result = await work(client);
     await client.query("COMMIT");
+    status = "committed";
     return result;
   } catch (e) {
     // A connection that stopped answering is closed, which also rolls back.
@@ -45,5 +53,6 @@ export async function transaction<T>(pool: Pool, work: (c: Client) => Promise<T>
   } finally {
     client.off("error", onError);
     client.release(broken);
+    if (transactions.hasSubscribers) transactions.publish({ waitMs: began - asked, durationMs: performance.now() - began, status });
   }
 }

@@ -10,6 +10,7 @@ import type { ApplicationConversation, ConversationEvent } from "../../core/voic
 import { APPLICATION_SESSION_INSTRUCTIONS, ApplicationBackend } from "./application-backend";
 import { buildRealtimeSession, describeAudioConfig, micConstraints, type VoiceConfig } from "./session-config";
 import { VoiceSessionController } from "./voice-session-controller";
+import type { Telemetry, VoiceTelemetry } from "../../observability/types";
 
 export const DEMO_ACTOR_ID = "demo-actor"; // no end-user auth in the demo (documented)
 
@@ -109,6 +110,7 @@ interface VoiceSession {
   controller: VoiceSessionController;
   clientMetrics: ClientMetric[];
   clientAudio: ClientAudio | null;
+  telemetry: VoiceTelemetry | null;
 }
 
 export interface VoiceSessionManagerOptions {
@@ -119,6 +121,8 @@ export interface VoiceSessionManagerOptions {
   applications?: ApplicationAccess;
   /** Called once when a session ends: what happened and how well speech was understood. Never words, values or names. */
   onEnded?: (report: SessionReport) => void;
+  /** Traces, metrics and logs (docs/OBSERVABILITY.md). */
+  telemetry?: Telemetry;
   now?: () => number;
   maxActiveSessions?: number;
   ttlMs?: number;
@@ -230,14 +234,18 @@ export class VoiceSessionManager {
       reconnectAttempts: 0,
       clientMetrics: [],
       clientAudio: null,
+      telemetry: this.opts.telemetry?.voiceSession({ sessionId, savedApplication: saved !== null, model: this.opts.config.model, transcriptionModel: this.opts.config.transcriptionModel }) ?? null,
       controller: undefined as unknown as VoiceSessionController,
     };
+    const { telemetry } = session;
+    const observed = (b: ApplicationBackend) => telemetry?.backend(b) ?? b;
     session.controller = new VoiceSessionController({
       ...(saved
-        ? { backend: new ApplicationBackend({ conversation: saved.conversation, onAccessEnded: () => void this.end(session, "access_ended"), record: (code) => session.controller.record({ kind: "application_error", code }) }) }
+        ? { backend: observed(new ApplicationBackend({ conversation: saved.conversation, onAccessEnded: () => void this.end(session, "access_ended"), record: (code) => session.controller.record({ kind: "application_error", code }) })) }
         : { scope, repo: this.opts.repo, execute: this.opts.execute }),
       clock: () => this.now() - createdAt,
       send: (event) => this.send(session, event),
+      ...(telemetry ? { telemetry } : {}),
       gate: this.opts.config.inputGate ?? "guarded",
       inputMode: this.opts.config.inputMode ?? "audio",
       transcriptWaitMs: this.opts.config.transcriptWaitMs ?? 2500,
@@ -409,6 +417,7 @@ export class VoiceSessionManager {
   recordClientMetric(session: VoiceSession, raw: unknown): void {
     const parsed = ClientMetricSchema.safeParse(raw);
     if (!parsed.success) throw new VoiceError("INVALID_METRIC", 400);
+    session.telemetry?.clientMetric(parsed.data);
     session.clientMetrics.push({ ...parsed.data, atMs: this.now() - session.createdAt });
     if (session.clientMetrics.length > 100) session.clientMetrics.shift();
   }

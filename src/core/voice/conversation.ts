@@ -286,6 +286,7 @@ export class ApplicationConversation {
     const step = this.step;
     const id = step.kind === "confirm" ? step.candidateId : step.kind === "review" ? `review:${step.field.key}` : null;
     const rb = id === null ? undefined : this.readBacks.get(id);
+    const started = this.clock();
     const context = buildContext({
       ix: this.ix, registry: this.deps.registry, step, readBackState: !o.again && rb?.deliveredAtTurn != null && rb.revision === this.revision ? "delivered" : "needed",
       notes: this.notes, instead: this.instead, lead: this.lead, purpose: this.purpose, tools: o.tools ?? this.toolsFor(step, o.said), onScreen: this.onScreen, correcting: this.wantsCorrection(o.said) ? o.said : null, opening: o.opening ?? null, acts: o.acts,
@@ -298,7 +299,7 @@ export class ApplicationConversation {
     this.lead = null;
     this.purpose = null;
     this.asksBasis = false;
-    this.deps.record({ kind: "context_built", code: step.kind, version: this.revision, status: `tools:${context.stats.tools} facts:${context.stats.facts} chars:${context.stats.characters}`, ...("field" in step ? { fieldId: step.field.address.fieldId, ...(step.field.address.recordId ? { recordId: step.field.address.recordId } : {}) } : {}) });
+    this.deps.record({ kind: "context_built", durationMs: Math.round((this.clock() - started) * 100) / 100, code: step.kind, version: this.revision, status: `tools:${context.stats.tools} facts:${context.stats.facts} chars:${context.stats.characters}`, ...("field" in step ? { fieldId: step.field.address.fieldId, ...(step.field.address.recordId ? { recordId: step.field.address.recordId } : {}) } : {}) });
     return context;
   }
   private reply(context: VoiceContext, toolChoice: Reply["toolChoice"], forget = false): Reply {

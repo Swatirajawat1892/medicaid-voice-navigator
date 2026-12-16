@@ -8,6 +8,7 @@ import { InMemoryApplicationStateRepository } from "../core/state/in-memory-repo
 import type { TrustedScope } from "../core/state/types";
 import { createRealtimeCallsApi } from "../integrations/realtime/openai-calls";
 import { type SessionReport, VoiceSessionManager } from "../integrations/realtime/voice-session-manager";
+import { telemetry } from "../observability";
 import { applicationAccess } from "../server/applications/voice-runtime";
 
 /**
@@ -46,5 +47,6 @@ export const voiceSessions = new VoiceSessionManager({
   config: voiceConfigFromEnv(env),
   applications: applicationAccess,
   ...(env.VOICE_DIAGNOSTICS_DIR ? { onEnded: (report: SessionReport) => saveDiagnostics(env.VOICE_DIAGNOSTICS_DIR!, report) } : {}),
+  telemetry,
 });
 voiceSessions.startSweeper();
