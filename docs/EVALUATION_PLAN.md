@@ -22,3 +22,14 @@ Run deterministic domain and harness tests, text-agent tests with shared tools, 
 
 ## Audio checks
 Measure end of user speech to first audible assistant audio for simple turns; interruption start to actual silence; note tool vs non-tool turns, network/device, model. Test genuine interruption, cough/background sound, slow pause, correction, and recovery. Aim <800ms median and <1.5s p95 simple turn, <200ms interruption-to-silence; targets only, report observations and sample size (do not infer p95 reliability from five samples). For demo at least 3 live rehearsals, no critical wrong-person writes, fabricated confirmed values or unauthorized disclosures in tests. No actual PHI.
+
+## Voice on saved applications (TASK-003D)
+Three separate layers. Never report one as evidence for another.
+
+| Layer | Command | Real | Simulated |
+|---|---|---|---|
+| Rules | `npm test` (`tests/voice`) | Form engine, grounding, context, confirmation | Model, audio, database |
+| Server | `npm run test:integration` | Session manager, controller, PostgreSQL, locking | Provider events |
+| End to end | `npm run eval:voice-application` | Chrome, WebRTC, OpenAI Realtime, transcription, Mastra, PostgreSQL | The caller: TTS speech and generated noise |
+
+The end-to-end caller looks at which question is being asked and answers it, so it works with the model's own wording. Every check reads the saved application back through the web API. It covers the ten required scenarios: A = 1, 2, 3, 8; B = 4, 5, 6; C = 7, 9, 10 and a second tab. It is **not** a human-speech test (docs/HUMAN_TESTING.md, V1-V15).

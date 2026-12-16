@@ -96,3 +96,14 @@
 | Voice cannot remove records yet; EMR data can only be proposed | Removal needs its effects shown first; imported data needs the person's confirmation | Done (TASK-003C.1), reviewer to confirm |
 | Trusted origins are configured (`APP_ORIGINS`), not derived from the request | Origin and Host can agree on a rebound domain | Done (TASK-003C.1) |
 | After an unclear failure the browser asks about that command ID, and sends nothing else until it has an answer | Repeating or continuing blindly could apply an action to a state the person has not seen | Done (TASK-003C.1) |
+| TASK-003D: permission is checked again after the application lock (`authorizeLocked`), and ending a binding takes that lock first | A waiting command could commit after its permission had ended; reproduced with PostgreSQL | Done (TASK-003D) |
+| `VoiceSessionController` keeps turn taking; questions and answers sit behind `ConversationBackend` | Reuses the reliability work of TASK-002.x unchanged; the first-name test is one implementation, saved applications the other | Done (TASK-003D) |
+| Plain replies (yes, no, skip, "I don't have one") are handled by the harness without a tool call | Same evidence rules, one model reply instead of two, and the model cannot get it wrong | Done (TASK-003D), reviewer to confirm |
+| The model's value must agree with a deterministic reading of the transcript | Neither the model nor the transcriber is trusted alone. Costs a repeat when they disagree | Done (TASK-003D) |
+| Instructions and tools are sent with every reply, none with the session | The context is always current; nothing has to be revoked or replaced in the model's session | Done (TASK-003D) |
+| Where words matter, the assistant gets one complete sentence to say | Asked to acknowledge and then read back, it sometimes only acknowledged (live evaluation) | Done (TASK-003D) |
+| Such a sentence is requested without the conversation history, and repeated once if the value was left out | With the history in view the model sometimes said only "Okay" (live evaluation) | Done (TASK-003D) |
+| After four failed tries a question is left for the screen and the call goes on | No endless loops; nothing is guessed | Done (TASK-003D) |
+| An amount alone needs "before taxes" to be said, even though the question says it | The form needs gross pay and people often state take-home pay | Done (TASK-003D) |
+| A spoken nine-digit number outside phone, address, date and money questions is dropped and removed from the model's memory | It is probably an ID number, which voice must never collect | Done (TASK-003D) |
+| Server modules use relative imports | The Mastra bundler does not resolve the path aliases | Done (TASK-003D) |

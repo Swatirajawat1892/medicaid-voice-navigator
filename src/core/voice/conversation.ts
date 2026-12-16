@@ -56,6 +56,8 @@ export interface Reply {
   /** The user's last words contain a number that must not be collected: remove them from the model's memory. */
   forget: boolean;
   forced: boolean;
+  /** One given sentence: can be spoken without the conversation so far. */
+  standalone: boolean;
 }
 
 export interface ToolCall {
@@ -285,7 +287,7 @@ export class ApplicationConversation {
     return context;
   }
   private reply(context: VoiceContext, toolChoice: Reply["toolChoice"], forget = false): Reply {
-    return { instructions: context.instructions, tools: toolChoice === "none" ? [] : context.tools, toolChoice, forget, forced: typeof toolChoice === "object" };
+    return { instructions: context.instructions, tools: toolChoice === "none" ? [] : context.tools, toolChoice, forget, forced: typeof toolChoice === "object", standalone: toolChoice === "none" && context.exact };
   }
 
   async greeting(): Promise<Reply> {
@@ -378,7 +380,11 @@ export class ApplicationConversation {
     if (step.kind === "confirm" || step.kind === "review") {
       const verdict = this.confirmationVerdict(step, turns);
       // A yes or no to something that was not read back completely: nothing to act on, read it now.
-      if ((verdict.code === "NOT_READ_BACK" || verdict.code === "APPLICATION_CHANGED") && readPlainYesNo(last.transcript ?? "") !== "unclear") return true;
+      if ((verdict.code === "NOT_READ_BACK" || verdict.code === "APPLICATION_CHANGED") && readPlainYesNo(last.transcript ?? "") !== "unclear") {
+        // The value is not getting across: after a few tries leave it for the screen instead of asking forever.
+        if (verdict.code === "NOT_READ_BACK" && this.asked.has(step.id)) this.countFailure(step.field);
+        return true;
+      }
       if (verdict.code === "AFFIRMED") {
         await this.commitConfirmation(step, turnId, `reply:${last.userTurnSeq}`);
         return true;
@@ -831,8 +837,23 @@ export class ApplicationConversation {
     if (r.readBackId === null || !("field" in r.step)) return null;
     const display = r.step.kind === "confirm" ? r.step.display : r.step.kind === "review" ? r.step.previous : "";
     r.said = saysBack(transcript, buildReadBack(r.step.field, display, this.ix.people.map((p) => p.label), null));
-    if (!r.said) this.deps.record({ kind: "read_back", status: "not_said", fieldId: r.step.field.address.fieldId });
+    if (!r.said) {
+      this.deps.record({ kind: "read_back", status: "not_said", fieldId: r.step.field.address.fieldId });
+      // Say it now, once, instead of waiting for the user to answer something they did not hear.
+      if (this.repeatedFor !== r.readBackId) {
+        this.repeatedFor = r.readBackId;
+        this.mustRepeat = true;
+      }
+    }
     return r.said ? r.readBackId : null;
+  }
+  private repeatedFor: string | null = null;
+  private mustRepeat = false;
+  /** True once after a reply that left out the value it had to read back. */
+  takeRepeat(): boolean {
+    const r = this.mustRepeat;
+    this.mustRepeat = false;
+    return r;
   }
   /** The reply finished playing, or was cut off. Only a complete read-back of the current value counts. */
   onPlayback(replyId: string, outcome: "delivered" | "interrupted", currentTurn: number): boolean {

@@ -114,6 +114,18 @@ describe("answering and confirming", () => {
     expect(t.app.answer(ROLE)).toMatchObject({ status: "proposed", confirmed: null });
     expect(t.now()).toMatch(/Say exactly: "I have Someone helping/);
   });
+  it("a forgotten read-back is asked for again at once, one time, and as a sentence of its own", async () => {
+    const t = await talk();
+    t.speaks();
+    await t.says("I'm helping someone.");
+    await t.calls("propose_answer", { value: "helper" });
+    expect(t.reply.standalone).toBe(true); // nothing said earlier can distract from it
+    t.speaks({ text: "Okay." });
+    expect([t.c.takeRepeat(), t.c.takeRepeat()]).toEqual([true, false]);
+    await t.c.continue(t.turns);
+    t.speaks({ text: "Okay." });
+    expect(t.c.takeRepeat()).toBe(false); // no endless talking
+  });
   it("an interrupted read-back confirms nothing until it was read again completely", async () => {
     const t = await talk();
     t.speaks();

@@ -759,6 +759,7 @@ export class VoiceSessionController {
 
     const calls = (response.output ?? []).filter((i): i is FunctionCallItem => i?.type === "function_call");
     if (calls.length === 0) {
+      if (this.backend.wantsAnotherReply?.() && status === "completed") this.uiFollowUp = true;
       await this.flush();
       return;
     }

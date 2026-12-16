@@ -32,7 +32,10 @@ export class ApplicationBackend implements ConversationBackend {
     return this.exclusive(async () => {
       try {
         const r: Reply = await (kind === "greeting" ? c.greeting() : kind === "clarify" ? c.repeat(UNCLEAR) : kind === "resume" ? c.repeat(NOISE) : kind === "continuation" ? c.continue(turns) : c.respond(turns));
-        return { forced: r.forced, forget: r.forget, response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice, ...(r.toolChoice === "none" ? { max_output_tokens: MAX_SPOKEN_TOKENS } : {}) } };
+        return { forced: r.forced, forget: r.forget, response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice, ...(r.toolChoice === "none" ? { max_output_tokens: MAX_SPOKEN_TOKENS } : {}),
+          // An empty input gives this one reply a fresh start. With the history in view, the model sometimes
+          // answered an earlier yes with "Okay" instead of saying the sentence (live evaluation).
+          ...(r.standalone ? { input: [] } : {}) } };
       } catch (e) {
         if (e instanceof AccessEndedError) {
           this.deps.onAccessEnded();
@@ -51,6 +54,10 @@ export class ApplicationBackend implements ConversationBackend {
   async readBackIds(responseId: string, transcript: string, hasAudio: boolean): Promise<string[]> {
     const id = this.deps.conversation.onReplyText(responseId, transcript, hasAudio);
     return id === null ? [] : [id];
+  }
+
+  wantsAnotherReply(): boolean {
+    return this.deps.conversation.takeRepeat();
   }
 
   async onPlayback(r: ResponseRecord, outcome: "delivered" | "interrupted", currentTurn: number): Promise<boolean> {

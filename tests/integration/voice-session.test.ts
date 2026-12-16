@@ -200,9 +200,14 @@ describe("a conversation, saved in PostgreSQL", () => {
     const d = await call(server(), a); // also a different server process
     const hello = await d.open();
     expect(hello.instructions).toMatch(/welcome back/);
-    await d.replies("Welcome back.");
-    await d.says("Yes, that's correct."); // the old read-back does not count
+    await d.replies("Welcome back."); // leaves out the value: one repeat is requested without waiting for the user
+    expect(d.requests()).toHaveLength(2);
+    const repeat = await d.next();
+    expect(repeat.instructions).toMatch(/Say exactly/);
+    await d.says("Yes, that's correct."); // said before the repeat is heard: the old read-back does not count
     expect(getAnswer(await a.stored(), { fieldId: ROLE, recordId: null }).confirmed).toBeNull();
+    await d.replies(d.line(repeat.instructions));
+    expect(getAnswer(await a.stored(), { fieldId: ROLE, recordId: null }).confirmed).toBeNull(); // nor does that yes count afterwards
     await d.replies(d.line((await d.next()).instructions));
     await d.says("Yes, that's correct.");
     await d.next();

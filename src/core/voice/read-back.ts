@@ -1,6 +1,7 @@
 import type { FieldView } from "../application/view";
 import { normalizeWords } from "../harness/confirmation-evidence";
 import { spellOut } from "../harness/name-evidence";
+import { matchChoices } from "./grounding";
 import { readAmounts, readDates, readDigits, readEmails } from "./speech";
 
 /**
@@ -31,6 +32,8 @@ const VERBS = "Do|Does|Did|Is|Are|Was|Were|Will|Has|Have|Should|Would|Can";
  */
 export function statement(question: string, answer: boolean, names: readonly string[]): string | null {
   const q = question.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  const thing = /^(Is|Are) ((?:your|[\p{L}' ]+?['’]s) [a-z]+(?: [a-z]+)?) (different [^?]+)\?$/u.exec(q);
+  if (thing) return `${thing[2]} ${thing[1]!.toLowerCase()} ${answer ? "" : "not "}${thing[3]}`;
   const subjects = ["you", "the contact person", "the household", "this person", "Person 1", ...names].sort((a, b) => b.length - a.length).map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const m = new RegExp(`^(${VERBS}) (${subjects.join("|")}) ([^?]+)\\?$`).exec(q);
   if (m) return `${m[2]} ${m[1]!.toLowerCase()} ${answer ? "" : "not "}${m[3]}`;
@@ -39,10 +42,13 @@ export function statement(question: string, answer: boolean, names: readonly str
   return null;
 }
 
+/** The question without its list of choices or side remarks. */
+const shortQuestion = (q: string) => q.replace(/\s+Choose all that apply[^.?]*[.?]?/i, "").trim();
+
 export interface ReadBack {
   /** What the assistant has to say. */
   sentence: string;
-  field: Pick<FieldView, "dataType" | "question">;
+  field: Pick<FieldView, "dataType" | "question" | "choices">;
   display: string;
 }
 
@@ -54,6 +60,8 @@ export function buildReadBack(field: FieldView, display: string, names: readonly
     sentence = s ? `I have: ${s}. Is that right?` : `For the question "${field.question.replace(/\?$/, "")}", I have ${display.toLowerCase()}. Is that right?`;
   } else if (field.spellBack) sentence = `I have ${who ? `${who}: ` : ""}${value}, spelled ${spellOut(display)}. Is that right?`;
   else if (field.dataType === "email") sentence = `I have ${value.replace("@", " at ").replace(/\./g, " dot ")}. Is that right?`;
+  // "Husband" alone says nothing: repeat what it answers.
+  else if (["text", "integer"].includes(field.dataType)) sentence = `${shortQuestion(field.question)} I have ${value}. Is that right?`;
   else sentence = `I have ${who ? `for ${who}: ` : ""}${value}. Is that right?`;
   return { sentence, field, display };
 }
@@ -71,6 +79,10 @@ function overlap(a: string, b: string): number {
 /** Did this assistant reply say the value back? `transcript`: the provider's transcript of the reply. */
 export function saysBack(transcript: string, r: ReadBack): boolean {
   const said = normalizeWords(transcript);
+  // The question itself can name every choice: only what follows it counts.
+  const q = shortQuestion(r.field.question);
+  const at = r.field.dataType === "boolean" ? -1 : transcript.toLowerCase().lastIndexOf("i have");
+  if (at > 0 && overlap(q, transcript.slice(0, at)) >= 0.5) return saysBack(transcript.slice(at), r);
   if (said.length === 0) return false;
   switch (r.field.dataType) {
     case "boolean": {
@@ -89,7 +101,13 @@ export function saysBack(transcript: string, r: ReadBack): boolean {
     }
     case "phone": return readDigits(transcript).includes(readDigits(r.display));
     case "email": return readEmails(transcript).includes(r.display.toLowerCase()) || letters(transcript).includes(letters(r.display.replace("@", " at ").replace(/\./g, " dot ")));
-    case "enum": case "multi_select": case "record_refs": return r.display.split("; ").every((x) => overlap(x.replace(/\([^)]*\)/g, ""), transcript) >= 0.7);
+    case "enum": case "multi_select": {
+      // "Male or female?" names the value too, but asks instead of reading back.
+      const shown = r.display.split("; ");
+      const named = matchChoices(transcript, r.field.choices, {}).map((v) => r.field.choices.find((c) => c.value === v)!.label);
+      return named.every((l) => shown.includes(l)) && shown.every((x) => overlap(x.replace(/\([^)]*\)/g, ""), transcript) >= 0.7);
+    }
+    case "record_refs": return r.display.split("; ").every((x) => overlap(x.replace(/\([^)]*\)/g, ""), transcript) >= 0.7);
     case "address": return overlap(r.display, transcript) >= 0.8;
     default: return letters(transcript).includes(letters(r.display));
   }

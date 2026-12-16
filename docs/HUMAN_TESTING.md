@@ -88,3 +88,29 @@ Use your own synthetic test names (or the examples). For each row note: what the
 | N10 | "Yes, that's correct." after a full read-back | Confirmed. |
 
 **A/B:** repeat N1–N6 with `VOICE_INPUT_MODE=text` (restart `dev:mastra`). In text mode the Input turns table should show `text ready` for accepted turns; any `text failed` turn must produce "please repeat", never a reply to the audio.
+
+## TASK-003D: voice on a saved application
+
+**Use made-up information only.** Never say a real name, date of birth, address or ID number.
+
+**Setup:** `npm run db:up`, `npm run db:migrate`, then `npm run dev:mastra` and `npm run dev:web`. Open http://localhost:3000/application in Chrome with headphones. Start a new application or the example family, then press **Start voice**. The page at http://localhost:3000/ is still the isolated first-name test.
+
+For each row note pass or fail, what you said, and what the panel showed under "Heard, not confirmed yet" and "Confirmed answer".
+
+| # | Do / say | Expected |
+|---|---|---|
+| V1 | New application. Answer the first questions, your made-up first and last name, and a phone number with pauses | Each answer is read back and confirmed only after your yes. The form below changes by itself and says "Saved" |
+| V2 | "No, I don't have one" for the middle name; "skip that for now" for the address | Left blank; skipped. The next question follows at once |
+| V3 | At "anyone else?", say "My husband Daniel and my daughter Lucia live with me" | Two people appear. Names are read back one by one. Nothing else about them is filled in |
+| V4 | Answer "no" to health coverage for Daniel | His pregnancy, citizenship and similar questions never come. Income questions still do |
+| V5 | Say a date without the year; an amount without "before taxes" | It asks only for the missing part |
+| V6 | Say "bimonthly" for how often you are paid | It asks which of the two meanings you have in mind |
+| V7 | "Change my pay at ... to 900 dollars before taxes" during another question | The old amount stays until you confirm the new one |
+| V8 | Talk over a read-back, then say "yes" | Not confirmed. It reads the value again |
+| V9 | While it reads a value back, change that answer on screen | It stops, says it sees the change, and goes on. Your screen answer stays |
+| V10 | End voice with a value not confirmed, refresh, start voice again | It reads that value back first. A "yes" before that does nothing |
+| V11 | Start voice for the same application in a second tab | The first tab stops and says why |
+| V12 | "Remove Daniel" | It points to the screen. Nobody is removed |
+| V13 | Say nine made-up digits as if they were a Social Security number | It says such numbers are never taken by voice. Nothing is recorded |
+| V14 | Stay silent for 15 seconds; play background speech or let a child babble | No answer is recorded. Note if it replies to noise |
+| V15 | An unusual first name, spoken and then spelled | The spelled letters win, as in TASK-002.3 |

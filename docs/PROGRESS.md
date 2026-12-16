@@ -799,3 +799,72 @@ Test 14 makes PostgreSQL itself fail with a trigger, once per table. Tests 11 an
 - A request still on its way to the server when the page asks is not seen by that check. If it arrives later, the revision check stops the next action and shows the latest state.
 - Ended bindings and unused grants are not cleaned up.
 - The limitations of TASK-003C still apply, except the unreachable duplicate application, which is fixed.
+
+## 2026-12-16 — TASK-003D Persistent voice-assisted application — implemented, awaiting owner microphone test and review
+
+**Commits:** on `main`, after `48e30e1`. SHAs reported in the review handoff. TASK-004 not started.
+
+**Completed**
+- D1, D1.1: voice calls on saved applications through single-use grants. The race in which a command could commit after its voice permission had ended is reproduced and closed: 7 of the 9 tests in `tests/integration/revocation.test.ts` failed on `48e30e1`.
+- D2–D4.1: one tool layer for Realtime and the Mastra text agent, context built for each reply, grounding per answer type, and confirmation only after a read-back heard in the same call.
+- D5, D6: household members and repeatable entries, conditional navigation, the voice panel in `/application`, and sync between voice and screen.
+- D7: deterministic, PostgreSQL and live evaluations.
+- Design: ARCHITECTURE.md, "Voice on a saved application". Duties and confirmation rules: INTEGRATION_CONTRACT.md.
+
+**Voice support by answer type**
+| Type | Voice | Evidence |
+|---|---|---|
+| Names, yes/no, single choice, several choices, dates, numbers, money before taxes, references to people, short text, phone, address | Yes | Deterministic tests. Not every type has its own live scenario |
+| Email | Yes | Deterministic tests only; **no live scenario covers it** |
+| Social Security, immigration document, Medicare and account numbers; signatures | No | Screen only, by rule |
+| Employer questions, Appendix A/B/C/E details, voter choice | No | Screen only |
+| Removing a person or entry | No | Screen only, where the effects are shown first |
+
+**Commands and results on the final code** (Linux, Node 24)
+| Command | Result |
+|---|---|
+| `npm test` | 34 files, **773/773 passed** |
+| `npm run test:integration` | 6 files, **93/93 passed** on PostgreSQL 17.12 (72 existing + 21 new) |
+| `npm run typecheck` / `lint` / `build:web` | exit 0 / 0 / 0 |
+| `npm run test:walkthrough` | Both passed |
+| `npm run eval:voice-application -- --only=A` (scenarios 1, 2, 3, 8) | **20/20 checks** |
+| `npm run eval:voice-application -- --only=B,C` (scenarios 4, 5, 6, 7, 9, 10, second tab) | **21/21 checks** |
+| `voice-smoke.mjs`, scenarios `main`, `silence`, `noise`, `negative` | 4/4 passed, 1 run each |
+| `name-eval.mjs` (15 cases) | 13/15 correct, **no false name recorded**. See below |
+
+The live evaluations use real Chrome, WebRTC, OpenAI Realtime, Mastra and PostgreSQL. **The caller is synthetic TTS and generated noise, not a person.** Each group ran once on the final code.
+
+**Failures on the way**
+- Group A passed once early, then failed in three runs (`final3A`, `final4A`, `final5A`) before the final pass: a phone number split by a pause was never accepted, a read-back was skipped, and a correct read-back was not recognized. All three are fixed and have tests. One other run failed because the network was down.
+- Final integration run: 1 of 93 failed first. The assistant now repeats a skipped read-back by itself, and a TASK-003D test still expected the old order of events. The test now follows the new order and keeps all its checks. If a caller says "yes" just before that repeat, nothing is confirmed, and the value is read once more than needed.
+- `name-eval.mjs`: "My first name is Surbhi" without spelling fails as it did in TASK-002.3 (heard as "Serpi"; the app asks for the spelling). "S U R B H I" failed in this run, because the transcriber was unsure of the letters and the app asked again. It passed in TASK-002.3 and in 5 of 5 repeats on this code.
+
+**Latency** (ms; observations, not targets)
+| Measurement | Group A | Groups B, C |
+|---|---|---|
+| Speech stopped to first audible reply, browser | median **1909**, p90 2979, n=70 | median **2329**, p90 2803, n=21 |
+| Same, TASK-002.3 baseline (first-name flow) | median 2078, range 1284–3457, n=14 | |
+| Speech committed to transcript | 513, n=74 | 684, n=22 |
+| Accepted turn to reply requested (context, saving) | 21, n=73 | 32, n=21 |
+| Tool execution | 21, n=18 | 33, n=5 |
+| Database command | 18, n=71 | 30, n=18 |
+| First audio, reply without a tool, server | 1455, n=56 | 1792, n=17 |
+| First audio, reply with a tool, server | 2134, n=15 | 2806, n=4 |
+| Interruption to silence, browser | not measured | 413 and 616, n=2 |
+
+- The first-name flow measured with the same script as the baseline: median 2401, range 1492–3906, n=16. That is slower than 2078. With samples this small the cause is unknown.
+- Application context, tools and PostgreSQL add tens of milliseconds. Most of the wait is transcription and the model.
+- Interruption to silence over all runs of this task: 79–672 ms, n=8. The targets (below 800 ms first audio, below 200 ms interruption) are **not met**.
+
+**Change to existing tests:** only `tests/application/boundary.test.ts`: `voice-port.ts` was added to the files that may create a trusted context.
+
+**Limitations**
+- Not tested with a human voice. Run V1–V15 in HUMAN_TESTING.md.
+- English only. Unusual names often need spelling.
+- One answer is recorded per reply; further answers in the same sentence are asked for again.
+- After four failed tries a question is left for the screen.
+- If the voice server crashes, the permission is not returned at once; it expires within 60 minutes. A new call replaces it.
+- A real voice in the background can still be taken for the caller. Nothing is confirmed without a read-back and a yes, but that yes is not tied to a particular voice.
+- The limitations of TASK-003C still apply. Not production-ready and no HIPAA claim.
+
+**Review status:** awaiting owner and independent review. Still open: the 14 form ambiguities and the microphone tests for TASK-002.2 and TASK-002.3.

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { buildReadBack, saysBack, speakable, statement } from "@/core/voice/read-back";
-import { fieldOf, household } from "./fixtures";
+import { type FieldView, projectApplication } from "@/core/application/view";
+import { voiceSupport } from "@/core/voice/grounding";
+import { ohioMedicaidRegistry as reg } from "@forms/ohio-medicaid/2025-11";
+import { scenario } from "@forms/ohio-medicaid/2025-11/synthetic-application";
+import { everyBranchOpen } from "../application/every-field";
+import { fieldOf, household, type view } from "./fixtures";
 
 const { ids } = household;
 const names = ["Maria", "Daniel", "Lucia"];
@@ -12,7 +17,34 @@ describe("read-back sentences", () => {
   it("names are spelled; dates and money are spoken naturally", () => {
     expect(back("person.first_name", ids.lucia, "Lucia").sentence).toBe("I have Lucia, spelled L-U-C-I-A. Is that right?");
     expect(back("person.date_of_birth", ids.lucia, "11/20/2016", "Lucia").sentence).toBe("I have for Lucia: November 20, 2016. Is that right?");
+    expect(back("person.relationship_to_person_1", ids.daniel, "husband", "Daniel").sentence).toBe("How is Daniel related to you? I have husband. Is that right?");
     expect(speakable(fieldOf("employment.gross_pay", ids.job1), "$1,200.00 gross")).toBe("$1,200 before taxes");
+  });
+});
+
+describe("every question of the form", () => {
+  const shown = (v: typeof view) => v.sections.flatMap((s) => [...s.fields, ...s.groups.flatMap((g) => g.records.flatMap((r) => r.fields))]).filter((f) => voiceSupport(f) === "voice");
+  const helper = projectApplication(reg, scenario(reg, everyBranchOpen().state).set("parties.respondent_role", "helper").state);
+  const own = projectApplication(reg, everyBranchOpen().state);
+  const SAMPLE: Partial<Record<FieldView["dataType"], string>> = { person_name: "Surbhi", date: "03/14/1988", integer: "2", money: "$1,250.50", phone: "(614) 555-0100", email: "maria@example.org", address: "100 Sample Street, Columbus, OH 43004", text: "Blue River Cafe", record_refs: "Maria; Daniel" };
+  const displays = (f: FieldView) => (f.dataType === "boolean" ? ["Yes", "No"] : f.choices.length && f.dataType !== "record_refs" ? f.choices.map((c) => c.label) : [SAMPLE[f.dataType]!]);
+  it.each([["the applicant answers", own], ["a helper answers", helper]] as const)("the sentence for it is recognized as a read-back, also with a word of thanks before it: %s", (_, v) => {
+    const people = v.people.map((p) => p.label);
+    const missed: string[] = [];
+    for (const f of shown(v)) for (const d of displays(f)) {
+      const r = buildReadBack(f, d, people, f.aboutSpeaker ? null : "Daniel");
+      for (const said of [r.sentence, `Got it. ${r.sentence}`, `Thank you. ${r.sentence}`]) if (!saysBack(said, r)) missed.push(`${f.key}: ${said}`);
+    }
+    expect(missed).toEqual([]);
+    expect(shown(v).length).toBeGreaterThan(90);
+  });
+  it.each([["the applicant answers", own], ["a helper answers", helper]] as const)("a yes/no read-back is never taken for its opposite, nor the bare question for a read-back: %s", (_, v) => {
+    const people = v.people.map((p) => p.label);
+    for (const f of shown(v).filter((x) => x.dataType === "boolean")) {
+      const [a, b] = [buildReadBack(f, "Yes", people, null), buildReadBack(f, "No", people, null)];
+      expect([saysBack(a.sentence, b), saysBack(b.sentence, a)], f.question).toEqual([false, false]);
+    }
+    for (const f of shown(v).filter((x) => x.dataType !== "boolean")) expect(saysBack(`${f.question} Is that right?`, buildReadBack(f, SAMPLE[f.dataType] ?? "Blue River Cafe", people, null)), f.question).toBe(false);
   });
 });
 
@@ -24,6 +56,8 @@ describe("whether the reply really said it", () => {
     ["employment.gross_pay", "job1", "$850.00 gross", "I have eight hundred fifty dollars before taxes. Is that right?", true], ["employment.gross_pay", "job1", "$850.00 gross", "I have $815 before taxes.", false],
     ["employment.pay_frequency", "job1", "Biweekly", "So you're paid biweekly. Is that right?", true], ["applicant.phone", null, "(614) 555-0100", "I have 614-555-0100. Right?", true],
     ["income.employment_statuses", null, "Employed; Self-Employed", "I have employed, and self-employed. Is that right?", true], ["income.employment_statuses", null, "Employed; Self-Employed", "I have employed. Is that right?", false],
+    ["person.sex", "lucia", "Female", "Is Lucia's sex male or female?", false], ["person.sex", "lucia", "Female", "Is Lucia's sex male or female? I have Female. Is that right?", true], ["income.employment_statuses", null, "Employed", "I have employed, and self-employed. Is that right?", false],
+    ["person.relationship_to_person_1", "lucia", "Daughter", "How is Lucia related to you? I have daughter. Is that right?", true], ["person.relationship_to_person_1", "lucia", "Daughter", "How is Lucia related to you? Is that right?", false],
     ["applicant.home_address", null, "100 Sample Street, 2B, Columbus, OH 43004, Franklin County", "I have 100 Sample Street, 2B, Columbus, Ohio 43004, Franklin County. Is that right?", true],
   ] as [string, "lucia" | "job1" | null, string, string, boolean][])("%s %s %s: %s", (f, r, display, said, yes) => expect(saysBack(said, back(f, r && ids[r], display))).toBe(yes));
 });

@@ -23,6 +23,7 @@ src/core/state/
 src/integrations/realtime/
 src/integrations/emr/
 src/observability/
+src/core/voice/              # conversation about a saved application: grounding, context, tools
 src/core/application/        # commands, view, store and repository interfaces
 src/server/applications/     # PostgreSQL repository, sessions, HTTP layer (server only)
 src/server/db/               # connection pool, migration runner
@@ -53,6 +54,25 @@ PostgreSQL holds the canonical state. `applications.state` is the whole `FormSta
 **Where it runs:** the repository has no Next.js or Mastra dependency. Route handlers in Next.js use it now. The HTTP API stays in Next.js (reviewer decision); TASK-003D constructs the same repository in the Mastra process; the row lock and revision check make that safe across processes. A restored pending answer is never consent: confirming always needs a new command naming the candidate.
 
 **Other channels:** voice and EMR access, trusted provenance and recovery after unclear failures are defined in [INTEGRATION_CONTRACT.md](INTEGRATION_CONTRACT.md).
+
+### Voice on a saved application (TASK-003D)
+```
+Microphone -> WebRTC -> OpenAI Realtime -> sideband -> VoiceSessionController   turn taking, input gate, interruption, playback
+                                                        | ConversationBackend
+                              FirstNameBackend (isolated test)   ApplicationBackend
+                                                                   -> ApplicationConversation   what was asked, read back, answered
+                                                                        -> steps.ts      current question, from the form engine's plan
+                                                                        -> context.ts    instructions and tools for this one reply
+                                                                        -> grounding.ts  is the value what the user said? (per type)
+                                                                        -> read-back.ts  was the value really said?
+                                                                        -> ApplicationPort -> ApplicationRepository -> PostgreSQL
+Mastra text agent -> the same ApplicationConversation and tools, on a sandbox application
+```
+- **The plan decides, the model talks.** The form engine chooses the question and what applies. The model words it and passes what it understood to a tool.
+- **Context per reply.** Every `response.create` carries its own instructions (about 2,000 characters) and only the tools that fit. The session itself has neither answers nor tools.
+- **Two hearings.** The model's value must agree with a deterministic reading of the accepted transcript. If not, the assistant asks again.
+- **Plain replies skip a step.** A bare yes, no, "skip that" or "I don't have one" is handled by the harness with the same evidence rules. That needs one model reply instead of two.
+- **Screen and voice share the revision.** The page reloads when the voice session reports a newer revision, and tells the voice session when it saved something. Both are only hints: each side reads PostgreSQL itself.
 
 **Lifecycle:** `draft`, `archived`, and `in_review`, which is reserved and not set by anything yet. No submitted or approved status exists. An application does not depend on a browser or voice session.
 

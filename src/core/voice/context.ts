@@ -18,6 +18,8 @@ export interface VoiceContext {
   readBack: ReadBack | null;
   tools: FunctionTool[];
   instructions: string;
+  /** The reply is one given sentence; nothing said before matters for it. */
+  exact: boolean;
   /** Metadata for diagnostics: sizes and names only. */
   stats: { facts: number; tools: number; characters: number };
 }
@@ -161,5 +163,5 @@ export function buildContext(i: ContextInput): VoiceContext {
     ...(i.notes.length ? ["Just happened:", ...i.notes.map((n) => `- ${n}`)] : []),
     `\nNOW: ${opening}${i.instead ?? `${i.notes.length && !i.opening && !exact ? "Acknowledge what just happened in a few words, and in the same reply: " : ""}${now}`}`,
   ].join("\n");
-  return { step, revision: ix.view.revision, subject, readBack, tools, instructions, stats: { facts: facts.length, tools: tools.length, characters: instructions.length } };
+  return { step, revision: ix.view.revision, subject, readBack, tools, instructions, exact: exact && i.instead === null, stats: { facts: facts.length, tools: tools.length, characters: instructions.length } };
 }

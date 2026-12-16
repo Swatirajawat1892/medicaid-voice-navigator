@@ -68,9 +68,16 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Session before creation; conflicting creation request IDs refused; exact trusted origins; fixed clarification codes.
 - [x] Canonical state is reconciled after an unclear failure before anything else is sent.
 
-## TASK-003D — Voice and Mastra integration (P0) — not started
-- [ ] Follow docs/INTEGRATION_CONTRACT.md, "What TASK-003D must do".
-- [ ] Voice harness and Mastra tools use the form engine; replace the temporary `field-catalog.ts`.
+## TASK-003D — Persistent voice-assisted application (P0) — implemented 2026-12-16, awaiting owner microphone test and review
+- [x] D1 Grant-based voice sessions on saved applications; permission returned in every exit path.
+- [x] D1.1 Revocation race reproduced and closed, with PostgreSQL tests.
+- [x] D2 One shared tool layer for Realtime and Mastra. No tool removes, creates, archives, signs or submits.
+- [x] D3 Deterministic context per reply.
+- [x] D4 Grounding per answer type; D4.1 confirmation bound to a read-back heard in this session.
+- [x] D5 Household members and repeatable records by voice.
+- [x] D6 Conditional navigation, voice panel in `/application`, two-way sync with the form.
+- [x] D7 Deterministic, PostgreSQL and live end-to-end evaluation (synthetic speech).
+- [ ] **Owner microphone test: docs/HUMAN_TESTING.md, V1-V15.**
 
 ## TASK-004 — Context and EMR (P0)
 - [ ] Dynamic ContextBuilder, typed synthetic EmrPrefillAdapter, source provenance, approved explanations, scoped tool registry. Show context inspector, rejected stale call, timeout fallback. Test E01/E02/E15. No live EMR.

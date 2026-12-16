@@ -1,6 +1,6 @@
 # Integration contract: voice and EMR with saved applications
 
-For whoever implements TASK-003D (voice, Mastra) and later the EMR adapter. The database, repository and HTTP parts below exist and are tested. **Nothing in the voice runtime uses them yet, and no EMR adapter exists.** Synthetic data only.
+How voice and, later, the EMR adapter work with saved applications. Voice follows this contract since TASK-003D. **No EMR adapter exists.** Synthetic data only.
 
 ## One way in
 
@@ -26,7 +26,7 @@ A language model may choose the command. It never supplies the actor, applicatio
 
 - The channel must match the actor. A voice binding without a context is refused, never treated as typed.
 - `turnId` and `recordRef` must be opaque IDs (letters, digits, `_`, `-`, at most 64). Never pass words the person said.
-- Removing a person by voice is blocked until TASK-003D defines how the effects are read out and confirmed.
+- Removing a person or entry by voice is not possible (owner decision, TASK-003D). The assistant points to the screen, which shows the effects and asks first.
 - The audit event records the channel and reference. After a confirmation, the answer keeps the provenance of the proposed value; the `answer.confirmed` event shows which channel confirmed it.
 
 ## Giving a voice session access
@@ -34,7 +34,7 @@ A language model may choose the command. It never supplies the actor, applicatio
 The session cookie has `Path=/api/applications`, so the browser never sends it to `/voice-api` or Mastra. **Keep it that way.** The browser exchanges it for a grant instead:
 
 ```
-Browser                     Next.js /api/applications            Voice backend (TASK-003D)
+Browser                     Next.js /api/applications            Voice backend (Mastra)
   | POST /:id/voice-grant  ->| cookie, origin and access checked
   |<- { grant, 60 seconds }  |
   | start voice session, grant in the request body ------------->| voiceAccess.redeem(grant)
@@ -48,14 +48,38 @@ Browser                     Next.js /api/applications            Voice backend (
 - **One voice session per application:** a new binding ends the previous one. A voice session cannot issue grants, create or archive applications, or reach the person's other applications.
 - Keep the `VoiceActor` in server memory. Do not send it to the browser or put it into model instructions.
 
-### What TASK-003D must do
+### When a permission ends: the authorization point
 
-1. Mount a start route that takes the grant in the body, redeems it and refuses to start without it. Return one generic error for every bad grant.
-2. Create the voice context only after the input gate accepted the turn.
-3. **Never confirm from an old prompt.** A pending answer can survive from an earlier call or the screen. Before sending `confirm`, read the value back in the current call and get a clear yes in a later accepted turn. The repository cannot check this; today's rules for spoken confirmation stay in force.
-4. Use a new `commandId` for each intended action and repeat the same one only when retrying without an answer. On `STALE_REVISION`, look at the returned view and ask again instead of repeating.
-5. After an unclear failure, call `reconcile(actor, applicationId, commandId)` before doing anything else.
-6. Call `end` when the call ends for any reason.
+A command can wait for the application's row lock. PostgreSQL then re-reads only that row, so what the command saw of the permission tables can be outdated. Before TASK-003D such a command could still commit after its voice binding was replaced, ended or expired. `tests/integration/revocation.test.ts` reproduces this; 7 of its 9 tests failed on `48e30e1`.
+
+Now `authorizeLocked` runs **after** the lock is held: a new statement, compared with the real current time, share-locking the permission rows until commit. That statement is the authorization point.
+
+- Lock order everywhere: application, then access, session and binding.
+- Ending or replacing a binding takes the application lock first. It waits for a command that has passed the authorization point. When it returns, nothing from that binding can commit any more.
+- Expiry takes no lock: a command that passes just before the expiry time may commit a few milliseconds after it.
+
+### How the voice backend meets its duties
+
+| Duty | Where |
+|---|---|
+| Start only with a grant from the request body; one answer for every bad grant | `POST /voice/application-sessions`, `VoiceSessionManager.createForApplication` |
+| Give the permission back after a failed start, an unused session (90 s) or the end of a call. After a server crash it expires by itself, at most 60 minutes later | `VoiceSessionManager.end` / `release` |
+| Stop the previous call's audio and tools | Same server: at once. Another server: at its next step, which is refused |
+| Voice context only from an accepted turn | `ApplicationConversation` gets accepted turns only; `createVoicePort` adds the context |
+| Never confirm from an old prompt | Read-backs live in memory, per conversation and revision; see "Confirming" |
+| New command ID per intended action, the same one for a doubled call | `commandIdFor(binding, action)` |
+| Reconcile before anything else after an unclear failure | `ApplicationConversation.run` / `settle` |
+
+## Confirming by voice
+
+`ApplicationConversation.confirmationVerdict` is the only place that decides it, for plain replies and for the `confirm_answer` tool. All of this must hold:
+
+1. The value is the current candidate of the current question, for that person or record.
+2. A reply in **this** conversation really contained the value (`saysBack`) and finished playing without interruption.
+3. The application still has the revision of that reply.
+4. Everything the user said after it, in accepted turns, is a clear yes.
+
+The model's call to `confirm_answer` is only a request to check this. A change on screen clears all read-backs.
 
 ### What the EMR adapter must do
 
