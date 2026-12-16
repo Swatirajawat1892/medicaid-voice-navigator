@@ -54,7 +54,7 @@ describe("guided questions", () => {
     expect((await store.load()).revision).toBe(0); // selecting is not answering
     await click("Confirm: The contact person");
     expect((await store.load()).sections[0]!.fields[0]).toMatchObject({ state: "confirmed", confirmed: "The contact person" });
-    expect(asked()).toMatch(/^Is the contact person also the first person/);
+    expect(asked()).toMatch(/^Should (?:you|the contact person) be listed first in the household/);
   });
 
   it("reads typed answers back, with spelling for names, before confirming; then lets the person go back and correct", async () => {

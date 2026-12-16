@@ -72,10 +72,14 @@ export async function talk(app: MemoryApplication = memoryApplication()) {
     speaks: (o: { text?: string; outcome?: "delivered" | "interrupted" | "none" } = {}) => {
       const id = `r${++replies}`;
       c.onReplyStarted(id, turns.at(-1)?.userTurnSeq ?? 0);
-      c.onReplyText(id, o.text ?? `${now().includes("before taxes?") ? "Is that amount before taxes?" : line()}`, true);
+      c.onReplyText(id, o.text ?? `${now().includes("is that amount before taxes?") ? "Is that amount before taxes?" : line()}`, true);
       if (o.outcome !== "none") c.onPlayback(id, o.outcome ?? "delivered", turns.at(-1)?.userTurnSeq ?? 0);
       return self;
     },
+    /** The assistant is asked to say the current question (again). */
+    repeats: async (lead = "") => { reply = await c.repeat(lead); return self; },
+    /** The reply after one that left something out, if the conversation asks for it. Returns whether it did. */
+    recovers: async () => { const again = c.takeRepeat(); if (again) reply = await c.continue(turns); return again; },
     /** The user says something that the input gate accepted. */
     says: async (text: string, low?: Record<string, number>) => {
       turns.push(turn(text, (turns.at(-1)?.userTurnSeq ?? 0) + 1, low));

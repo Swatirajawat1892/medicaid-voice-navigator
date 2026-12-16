@@ -868,3 +868,67 @@ The live evaluations use real Chrome, WebRTC, OpenAI Realtime, Mastra and Postgr
 - The limitations of TASK-003C still apply. Not production-ready and no HIPAA claim.
 
 **Review status:** awaiting owner and independent review. Still open: the 14 form ambiguities and the microphone tests for TASK-002.2 and TASK-002.3.
+
+## 2026-12-16 — TASK-003D.1 Human testing failures and conversation reliability — implemented, awaiting owner microphone retest and review
+
+**Commit:** on `main`, after `35a8d7e`. SHA reported in the review handoff. **Human acceptance is not complete.** TASK-004 not started; no knowledge base.
+
+**What happened in the owner's test call**
+The audit events of that application (no answers in them) show: Emily was confirmed at revision **8**. Revision **9** was the middle name being marked **skipped**, one turn later. Causes, the first two reproduced on `35a8d7e`:
+
+| # | Cause | Fix |
+|---|---|---|
+| 1 | Only yes/no questions and read-backs were checked after being spoken. All other questions were sent as "ask this in your own words" and counted as asked whatever was said | The server writes every question; the spoken text is checked for the question, person and entry |
+| 2 | "What's the next question?" contains "next question", which was on the list of skip phrases. It skipped a question nobody had heard | Such requests repeat the current step and change nothing |
+| 3 | A left-out question was not repeated; only read-backs were | One automatic repeat, then a message and a button on the page |
+| 4 | Speech starting while a reply was being prepared could produce a second, unneeded reply | Any newer reply replaces the pending one. Found in code and covered by a test; not proven to have occurred in the owner's call |
+| 5 | Interrupted yes/no and list questions counted as asked | They no longer do |
+
+**The phrases "Hello, who's on the way?" and "He is abstract."** It remains unknown whether they were spoken. The quality data of a call was kept in memory only and is gone. They recorded nothing: the first saved answer came at turn 8. From now on `VOICE_DIAGNOSTICS_DIR` writes one file per ended call with timings and confidence, never words.
+
+**Read-backs:** the three reviewer findings are fixed. Checks are now per answer type (INTEGRATION_CONTRACT.md). Corrections and answers about another person or job are refused, also when only one has a confirmed answer.
+
+**Respondent paths:** relatives and healthcare staff are recorded as "Someone helping" and an authorized representative as such. "I'm a hospital representative" was read as *authorized* representative before. Appendix C, wording and attribution: table in FORM_ANALYSIS.md. Two engine questions changed ("Should you / the contact person be listed first in the household?", and representatives are not asked whether to name one). No official question, field ID or branch changed.
+
+**Commands and results on the final code** (Linux, Node 24)
+| Command | Result |
+|---|---|
+| `npm test` | 38 files, **905/905 passed** (773 existing + 132 new) |
+| `npm run test:integration` | 6 files, **96/96 passed** (93 existing + 3 new) |
+| `npm run typecheck` / `lint` / `build:web` | exit 0 / 0 / 0 |
+| `npm run test:walkthrough` | Both passed. First run failed on the old question text in the script |
+| Live D, the owner's call: helper, empty application, 24 different questions in a row | **5 of 5 runs passed**, 11/11 checks each. Four of them before the last small fixes |
+| Live E, staff naming a representative; authorized representative | **2 of 2 runs**, 8/8 each |
+| Live A / B, C | 20/20 / 21/21, 1 run each |
+| `voice-smoke.mjs`: `silence`, `noise`, `negative` | passed, 1 run each |
+| `voice-smoke.mjs`: `main` | **4 of 5 runs.** In the failed one the transcriber was unsure of a clip (0.037), the gate asked to repeat, and the script does not handle that |
+
+In the 8 live application runs after the first, no question or read-back was left out, so the automatic repeat is proven by tests only, not live. In the first run 5 short phrases before a tool call were counted as omissions by mistake; those replies are now silent.
+
+The live caller is **synthetic TTS**, not a person.
+
+**Latency** (ms, live application runs on the final code: A, B, C, D, E twice)
+| Measurement | Now | TASK-003D |
+|---|---|---|
+| Speech stopped to first audible reply, browser, median per run | 1406–1660 | 1909 and 2329 |
+| First audio without a tool, server | 1181–1454 | 1455 and 1792 |
+| First audio with a tool, server | 2100–2538 | 2134 and 2806 |
+| Accepted turn to reply requested | 16–29 | 21 and 32 |
+| Interruption to silence | 118 and 136, n=2 | 79–672, n=8 |
+
+Other days and network conditions, so not a controlled comparison. The target of 800 ms is still not met.
+
+**Changes to existing tests**
+- Four wording checks in `tests/application` (`reconcile-ui`, `saved-ui`, `ui`) expect the new "listed first" question.
+- `tests/voice/conversation.test.ts`: two lines of the scripted assistant use the new wording, and its positioning helper now says the question it moved to instead of the previous one. No expectation changed.
+- Test helpers: `talk.ts` got two methods and a narrower "before taxes" check. The `voice-panel` and `voice-session` setups got the new callbacks.
+
+**Limitations**
+- An address often needs a second try: the synthetic ZIP code was split or lost a digit in most runs. It was never saved wrong.
+- Exact sentences sound less varied. If the model changes a short question noticeably, the user hears it twice.
+- If a yes/no question is answered over its last words, it is asked again.
+- Attribution works on words ("I was born", "Daniel's is"). A helper who answers about themselves without such words is only caught by the read-back.
+- The first person's name is asked even if the contact person is listed first; nothing is copied between the two (existing decision).
+- The limitations of TASK-003D still apply.
+
+**Review status:** awaiting the owner's microphone retest (HUMAN_TESTING.md, R1–R10, then V1–V15) and independent review.

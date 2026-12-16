@@ -49,6 +49,9 @@ const EnvSchema = z.object({
   VOICE_INPUT_MODE: z.enum(["audio", "text"]).default("audio"),
   // Max wait for a committed turn's transcript before the gate rejects it.
   VOICE_TRANSCRIPT_WAIT_MS: z.coerce.number().int().min(500).max(8000).default(2500),
+  // Local diagnostics: a folder for one file per ended voice session (timings,
+  // gate decisions, token probabilities). Never words, answers or names. Unset: none.
+  VOICE_DIAGNOSTICS_DIR: z.string().min(1).optional(),
   // Mastra model-router ID for the Studio text agent.
   MASTRA_AGENT_MODEL: z.string().regex(/^openai\/[a-z0-9.-]+$/).default("openai/gpt-5.4-mini"),
 }).refine((e) => !(e.VOICE_INPUT_GATE === "guarded" && e.OPENAI_TRANSCRIPTION_MODEL === "off"), {

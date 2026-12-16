@@ -74,6 +74,7 @@ export function VoicePanel({ app, applicationId, onEdit }: { app: Application; a
       {!live && !busy && !v.error && (reason === "expired" || reason === "access_ended") && <p className="notice">The voice session ended. Your saved answers are still here.</p>}
       {!live && !busy && v.phase === "idle" && <p className="hint">You can answer by speaking, on screen, or both. Use made-up information only. Please don&apos;t say Social Security or other ID numbers.</p>}
       {c?.saving === "unclear" && <p className="problem" role="alert">It is not known yet whether the last spoken answer was saved. Checking…</p>}
+      {live && c?.delivery === "failed" && <p className="problem" role="alert">The assistant didn&apos;t manage to ask the current question. Press &quot;Repeat the question&quot;, say &quot;ask me again&quot;, or answer it on screen.</p>}
       {live && c && (
         <dl className="voice-now">
           <div><dt>Current question</dt><dd>{c.prompt ?? "No more questions by voice"}</dd></div>
@@ -82,7 +83,12 @@ export function VoicePanel({ app, applicationId, onEdit }: { app: Application; a
           {field && field.confirmed !== null && <div><dt>Confirmed answer</dt><dd><strong>{field.confirmed}</strong></dd></div>}
         </dl>
       )}
-      {live && field && <div className="quiet"><button type="button" className="link" onClick={() => onEdit(field)}>Answer this on screen</button></div>}
+      {live && c && c.kind !== "done" && (
+        <div className="quiet">
+          <button type="button" className="link" onClick={() => void v.repeatQuestion()}>Repeat the question</button>
+          {field && <button type="button" className="link" onClick={() => onEdit(field)}>Answer this on screen</button>}
+        </div>
+      )}
       {captions.length > 0 && (
         <div className="voice-transcript">
           <h3>Transcript</h3>

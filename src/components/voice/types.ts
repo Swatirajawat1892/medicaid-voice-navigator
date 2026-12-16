@@ -117,6 +117,8 @@ export interface SessionSnapshot {
     prompt: string | null;
     personId: string | null;
     readBack: "needed" | "delivered" | null;
+    /** "failed": the assistant did not manage to ask the question. */
+    delivery?: "ok" | "failed";
     saving: "ok" | "unclear";
     started: boolean;
   } | null;

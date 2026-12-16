@@ -53,8 +53,8 @@ function groupStep(ix: ViewIndex, s: Extract<StepView, { groupId: string }>): St
   const missing = s.missingOptions.length ? ` Still to list: ${s.missingOptions.join(", ")}.` : "";
   if (s.kind === "more_records") return { id: `more:${g.groupId}`, kind: "more", group: g, prompt: g.morePrompt, yesAdds: null };
   if (g.isPeople) {
-    if (s.tag && ix.view.speakerIsPrimary) return { id: `add:${g.groupId}:${s.tag}`, kind: "add", group: g, prompt: "The first person on the form is called Person 1. Shall I list you as Person 1?", yesAdds: { parentId: null, tag: s.tag } };
-    return { id: `add:${g.groupId}:${s.tag}`, kind: "add", group: g, prompt: s.tag ? "Who should be listed first on the application, as Person 1?" : g.morePrompt, yesAdds: null };
+    if (s.tag && ix.view.speakerIsPrimary) return { id: `add:${g.groupId}:${s.tag}`, kind: "add", group: g, prompt: "Shall I list you first in the household?", yesAdds: { parentId: null, tag: s.tag } };
+    return { id: `add:${g.groupId}:${s.tag}`, kind: "add", group: g, prompt: s.tag ? "Who should be listed first in the household?" : g.morePrompt, yesAdds: null };
   }
   const people = g.people.map((id) => ix.people.find((p) => p.recordId === id)!);
   if (!g.needsPerson) return { id: `add:${g.groupId}`, kind: "add", group: g, prompt: `Shall I add ${g.itemLabel} now?${missing}`, yesAdds: { parentId: null, tag } };

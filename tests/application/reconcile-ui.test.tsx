@@ -43,7 +43,7 @@ describe("after an unclear network failure", () => {
     await open(store);
     s.lose = "after";
     skip();
-    await waitFor(() => expect(heading()).toMatch(/^Is the contact person also/));
+    await waitFor(() => expect(heading()).toMatch(/^Should (?:you|the contact person) be listed first/));
     expect(status()).toBe("Saved");
     expect(s.log).toEqual(["set_aside", "reconcile"]);
   });
@@ -73,7 +73,7 @@ describe("after an unclear network failure", () => {
     await screen.findByText(/Your earlier change was saved after all/);
     expect(s.log).toEqual(["set_aside", "reconcile", "reconcile", "reconcile"]); // the new action was not sent
     expect((await s.inner.load()).revision).toBe(1);
-    expect(heading()).toMatch(/^Is the contact person also/);
+    expect(heading()).toMatch(/^Should (?:you|the contact person) be listed first/);
     skip();
     await waitFor(() => expect(screen.queryByText(/saved after all/)).toBeNull());
     expect((await s.inner.load()).revision).toBe(2);

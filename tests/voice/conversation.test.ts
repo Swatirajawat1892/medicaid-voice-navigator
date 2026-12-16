@@ -21,7 +21,7 @@ async function at(t: Awaited<ReturnType<typeof talk>>, k: string) {
     await t.c.refresh();
   }
   // As if the assistant now asks it.
-  await t.c.repeat("").then(() => undefined);
+  await t.repeats();
   return t;
 }
 
@@ -362,10 +362,10 @@ describe("the household", () => {
       await t.c.refresh();
     }
     await t.c.repeat("");
-    t.speaks({ text: "The first person on the form is called Person 1. Shall I list you as Person 1?" });
+    t.speaks({ text: "Shall I list you first in the household?" });
     await t.says("My husband Daniel.");
     expect(await t.calls("add_record", { list: "household_member", name: "Daniel", relationship: "husband" })).toMatchObject({ code: "PERSON_1_FIRST" });
-    t.speaks({ text: "Shall I list you as Person 1?" });
+    t.speaks({ text: "Shall I list you first in the household?" });
     await t.says("Yes.");
     expect(t.view().people).toMatchObject([{ isPrimary: true, name: null }]);
   });

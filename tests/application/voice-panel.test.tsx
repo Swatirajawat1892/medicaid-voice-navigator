@@ -14,7 +14,7 @@ vi.mock("@/components/voice/use-voice-session", () => ({
 }));
 const conversation = (o: object) => ({ revision: 0, kind: "answer", key: "parties.respondent_role", listId: null, prompt: "Who are you?", personId: null, readBack: null, saving: "ok", started: true, ...o });
 const session = (o: { phase?: string; conversation?: object | null; status?: string; endReason?: string | null; error?: string | null }) => ({
-  bindAudio: () => undefined, phase: o.phase ?? "connected", error: o.error ?? null, muted: false, userSpeaking: false, playbackAudible: false, captions: { captions: [] }, start: vi.fn(), stop: vi.fn(() => Promise.resolve()), toggleMute: vi.fn(), applicationChanged: vi.fn(() => Promise.resolve()),
+  bindAudio: () => undefined, phase: o.phase ?? "connected", error: o.error ?? null, muted: false, userSpeaking: false, playbackAudible: false, captions: { captions: [] }, start: vi.fn(), stop: vi.fn(() => Promise.resolve()), toggleMute: vi.fn(), applicationChanged: vi.fn(() => Promise.resolve()), repeatQuestion: vi.fn(() => Promise.resolve()),
   snapshot: o.conversation === null ? null : { session: { status: o.status ?? "connected", endReason: o.endReason ?? null }, inputTurns: [], conversation: conversation(o.conversation ?? {}) },
 });
 let store: ApplicationStore;
@@ -75,6 +75,15 @@ describe("voice panel", () => {
     await show();
     expect(screen.getByText(/microphone is blocked/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Confirm" })).toBeTruthy();
+  });
+  it("says when the assistant could not ask the question, and repeats it only when asked to", async () => {
+    voice.current = session({ conversation: { delivery: "failed" } });
+    await show();
+    expect(screen.getByRole("alert").textContent).toMatch(/didn't manage to ask the current question/);
+    expect(voice.current.repeatQuestion).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Repeat the question" }));
+    expect(voice.current.repeatQuestion).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Answer this on screen" })).toBeTruthy();
   });
   it("is not offered for an application that is not saved", async () => {
     render(<ApplicationShell store={store} />);

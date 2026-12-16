@@ -57,7 +57,7 @@ export function readPlainYesNo(text: string): Polarity {
 // ---------------------------------------------------------------------------
 // Wanting to postpone or not answer
 
-const LATER = ["skip it", "skip that", "skip this", "skip the", "skip for", "lets skip", "can we skip", "later", "come back", "dont know", "do not know", "not sure", "dont remember", "do not remember", "no idea", "next question", "unsure", "id have to check", "have to look", "need to check", "cant remember"];
+const LATER = ["skip it", "skip that", "skip this", "skip the", "skip for", "lets skip", "can we skip", "later", "come back", "dont know", "do not know", "not sure", "dont remember", "do not remember", "no idea", "skip to", "unsure", "id have to check", "have to look", "need to check", "cant remember"];
 const BLANK = ["prefer not", "rather not", "dont want to say", "do not want to say", "dont want to answer", "do not want to answer", "leave it blank", "leave that blank", "leave blank", "dont have one", "do not have one", "doesnt have one", "does not have one", "dont have a", "doesnt have a", "there isnt one", "there is none", "none"];
 export function readPostpone(text: string): { later: boolean; blank: boolean } {
   const words = normalizeWords(text);
@@ -66,11 +66,33 @@ export function readPostpone(text: string): { later: boolean; blank: boolean } {
   return { later: hasAny(words, LATER) || ["skip", "pass", "i pass"].includes(alone), blank: hasAny(words, BLANK) };
 }
 
+/**
+ * The user wants to hear the current question (again): "What's the next
+ * question?", "Continue.", "Ask me again." Only when that is all they said.
+ * It is never an answer and never a wish to skip.
+ */
+const COURTESY = new Set(["um", "uh", "so", "okay", "ok", "well", "hey", "hello", "hi", "please", "sorry", "now", "and", "then", "just", "thanks", "thank", "alright", "excuse", "me"]);
+const REPEAT = [
+  /^(?:(?:so )?(?:what|whats|what is|what was|tell me|give me|ask me|read me|go to|lets go to|move to|move on to|i need|im waiting for|and) )?(?:the |my |your |that )?(?:next|last|current) (?:question|one|step|thing)$/,
+  /^(?:what|whats|what is|what was|tell me|read me) (?:the|your|that) question(?: again)?$/,
+  /^whats? (?:is )?next$/, /^what (?:do|did) you (?:need|want|ask)(?: to know| from me)?(?: next| now| again| me)?$/, /^what (?:comes|happens|should i answer) next$/, /^what else(?: do you need)?$/,
+  /^(?:can|could|would|will) (?:you|we) (?:please )?(?:continue|go on|go ahead|move on|keep going|repeat(?: (?:that|it|the question|the last question|yourself))?|say (?:that|it) again|ask (?:me |that |it |the question )?again|read (?:that|it) again)$/,
+  /^(?:continue|go on|go ahead|keep going|move on|lets continue|lets go on|lets move on|lets keep going|proceed|carry on|next|im ready|ready)$/,
+  /^(?:repeat|repeat (?:that|it|the question|the last question)|say (?:that|it|the question) again|ask (?:me |that |it |the question |me that |me the question )?again|come again|once more|one more time|pardon|what did you say|what was that|i (?:didnt|did not) (?:hear|catch|get) (?:that|it|you|the question))$/,
+];
+export function asksToHearQuestion(text: string): boolean {
+  const w = normalizeWords(text);
+  while (w.length > 1 && COURTESY.has(w[0]!)) w.shift();
+  while (w.length > 1 && COURTESY.has(w.at(-1)!) && w.at(-1) !== "me") w.pop();
+  const t = w.join(" ");
+  return REPEAT.some((r) => r.test(t));
+}
+
 // ---------------------------------------------------------------------------
 // Numbers and amounts
 
 /** Reads one spoken whole number starting at i: "twelve hundred", "two thousand five hundred", "twenty five". */
-function spokenNumber(w: readonly string[], i: number): { value: number; next: number } | null {
+export function spokenNumber(w: readonly string[], i: number): { value: number; next: number } | null {
   let total = 0;
   let part: number | null = null;
   let k = i;
@@ -287,6 +309,26 @@ export function readDigits(text: string): string {
     else if (x === "o") out += "0".repeat(times);
   }
   return out;
+}
+
+/** Digits the way people say phone numbers: "six fourteen, five fifty-five, oh one hundred" -> 614 555 0100. */
+export function readPhoneDigits(text: string): string {
+  const w = wordsWithHyphens(text.replace(/[().]/g, " "));
+  const out: string[] = [];
+  for (let i = 0; i < w.length; i++) {
+    const t = w[i]!;
+    const unit = (x: string | undefined) => (x !== undefined && Object.hasOwn(UNITS, x) && x !== "oh" && UNITS[x]! > 0 && UNITS[x]! < 10 ? UNITS[x]! : null);
+    if (unit(t) !== null && w[i + 1] === "hundred") {
+      out.push(`${unit(t)}00`);
+      i++;
+    } else if (Object.hasOwn(TENS, t)) {
+      const u = unit(w[i + 1]);
+      out.push(String(TENS[t]! + (u ?? 0)));
+      if (u !== null) i++;
+    } else if (Object.hasOwn(UNITS, t) && UNITS[t]! >= 10) out.push(String(UNITS[t]));
+    else out.push(t);
+  }
+  return readDigits(out.join(" "));
 }
 
 /** An address as written ("a.b@example.org") or spoken ("a dot b at example dot org"). */

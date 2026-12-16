@@ -5,8 +5,9 @@ import type { BackendCall, BackendResult, ConversationBackend, ResponseKind, Res
 
 /** Far more than one or two sentences: only stops a reply that does not end. */
 const MAX_SPOKEN_TOKENS = 900;
-const UNCLEAR = "The user's last audio was unclear and was discarded: you did not hear any words from it. Say briefly that you did not catch that, and ask for the answer again. Do not guess what was said.";
-const NOISE = "Background noise, not the user, cut off your last sentence. Briefly repeat your last question. The noise was not an answer.";
+/** Said before the question again: unclear audio was discarded, or noise cut the assistant off. */
+const UNCLEAR = "Sorry, I didn't catch that.";
+const NOISE = "Let me say that again.";
 /** Session defaults. Every reply carries its own instructions and tools; without them the assistant must not act. */
 export const APPLICATION_SESSION_INSTRUCTIONS = "You are the Medicaid Application Navigator, an AI assistant in a synthetic demo. Follow the instructions that come with each reply. Without them, only say that you are getting ready. Never ask for Social Security or other ID numbers.";
 const TROUBLE = `${APPLICATION_SESSION_INSTRUCTIONS}\n\nNOW: The saved application can't be reached right now, so nothing can be recorded. Say so in one sentence, say that answers already saved are safe, and ask the user to wait a moment and try again, or to continue on screen. Do not ask a form question.`;
@@ -33,6 +34,8 @@ export class ApplicationBackend implements ConversationBackend {
       try {
         const r: Reply = await (kind === "greeting" ? c.greeting() : kind === "clarify" ? c.repeat(UNCLEAR) : kind === "resume" ? c.repeat(NOISE) : kind === "continuation" ? c.continue(turns) : c.respond(turns));
         return { forced: r.forced, forget: r.forget, response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice, ...(r.toolChoice === "none" ? { max_output_tokens: MAX_SPOKEN_TOKENS } : {}),
+          // The reply is a tool call: words in front of it would only be filler, so they are not spoken.
+          ...(r.forced ? { output_modalities: ["text"] } : {}),
           // An empty input gives this one reply a fresh start. With the history in view, the model sometimes
           // answered an earlier yes with "Okay" instead of saying the sentence (live evaluation).
           ...(r.standalone ? { input: [] } : {}) } };
@@ -56,8 +59,14 @@ export class ApplicationBackend implements ConversationBackend {
     return id === null ? [] : [id];
   }
 
-  wantsAnotherReply(): boolean {
-    return this.deps.conversation.takeRepeat();
+  wantsAnotherReply(r: { responseId: string; status: ResponseRecord["status"]; hasAudio: boolean; toolCalls: boolean }): boolean {
+    const c = this.deps.conversation;
+    if (r.toolCalls || r.status === "cancelled") {
+      c.dropRepeat();
+      return false;
+    }
+    if (!r.hasAudio) c.onReplyMissing(r.responseId);
+    return c.takeRepeat();
   }
 
   async onPlayback(r: ResponseRecord, outcome: "delivered" | "interrupted", currentTurn: number): Promise<boolean> {

@@ -65,7 +65,7 @@ function ListStep({ app, step, onDone }: { app: Application; step: Extract<StepV
     <div className="question">
       <p className="subject">{group.label}</p>
       <h2 className="ask">{heading}</h2>
-      {step.tag && <p className="hint">The form calls this person “Person 1”. Other people are listed by how they are related to Person 1. Add Person 1 now, and their name comes next.</p>}
+      {step.tag && <p className="hint">The form calls this person “Person 1”. Everyone else is listed by how they are related to them. Add them now; their name comes next.</p>}
       {step.missingOptions.length > 0 && <p className="notice">You chose these, but they aren&apos;t listed yet: <strong>{step.missingOptions.join(", ")}</strong></p>}
       {group.records.length > 0 && (
         <ul className="listed">

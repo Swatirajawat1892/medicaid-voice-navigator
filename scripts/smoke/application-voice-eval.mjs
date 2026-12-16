@@ -6,7 +6,7 @@
 // The caller waits for the assistant to finish, looks at which question is being asked, and answers it.
 // Every check reads the saved application back through the web API.
 // Needs: npm run build:web, npm run db:test:up, port 4111 free (stop dev:mastra), OPENAI_API_KEY.
-// Usage: npm run eval:voice-application -- [--only=A,B,C] [--shots=dir] [--label=name]
+// Usage: npm run eval:voice-application -- [--only=A,B,C,D,E] [--shots=dir] [--label=name]
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -17,7 +17,7 @@ import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { startTestServer } from "./_test-server.mjs";
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
-const ONLY = arg("only", "A,B,C").split(",");
+const ONLY = arg("only", "A,B,C,D,E").split(",");
 const SHOTS = arg("shots", "");
 const LABEL = arg("label", "run");
 const VERBOSE = process.argv.includes("--verbose");
@@ -214,6 +214,12 @@ const expected = {
   "Daniel:person.first_name": "Daniel", "Lucia:person.first_name": "Lucia", "applicant.home_address": "100 Sample Street, Columbus, OH 43004", "employment.employer_name": "Green Garden", "employment.gross_pay": "$1,200.00 gross", "employment.pay_frequency": "Biweekly",
 };
 
+/** What the assistant said last, as the page shows it. */
+const lastSaid = async () => (await page.locator(".voice-transcript li:not(.user)").last().innerText().catch(() => "")).replace(/^Assistant[^:]*:\s*/, "");
+/** Filler the owner heard instead of a question (TASK-003D.1). */
+const FILLER = /next question whenever|let me think about the next|don.t have the next question|read whatever is on/i;
+const deliveries = () => { harvest(); const t = [...seenSessions.values()].flatMap((x) => [...x.timeline.values()]); const n = (f) => t.filter(f).length; return { questionsLeftOut: n((e) => e.kind === "question" && e.status === "not_said"), readBacksLeftOut: n((e) => e.kind === "read_back" && e.status === "not_said"), repeatedAutomatically: n((e) => e.kind === "reply_incomplete"), neverDelivered: n((e) => e.kind === "question" && e.status === "undelivered") }; };
+
 async function scenario(name, work) {
   if (!ONLY.includes(name)) return;
   try {
@@ -270,6 +276,74 @@ await scenario("A", async () => {
   check("2 household", "Daniel's answers are his own", field(v, `${daniel}/person.first_name`).confirmed === "Daniel" && field(v, `${daniel}/person.date_of_birth`).confirmed === "07/02/1986" && field(v, `${p1}/person.date_of_birth`).confirmed === "03/14/1988", JSON.stringify([field(v, `${daniel}/person.first_name`).confirmed, field(v, `${daniel}/person.date_of_birth`).confirmed]));
   check("3 coverage", "he does not need coverage, and the follow-ups are skipped", field(v, `${daniel}/person.wants_health_coverage`).confirmed === "No" && field(v, `${daniel}/person.is_pregnant`).state === "not_applicable");
   check("3 coverage", "income still applies", v.sections.find((s) => s.sectionId === "step_3").applicability === "applicable" && field(v, "income.employment_statuses").state === "unanswered");
+  await endVoice();
+});
+
+// ---------- D: the owner's call (TASK-003D.1): a helper, an empty application, at least 20 questions in a row ----------
+await scenario("D", async () => {
+  const before = { ...expected };
+  Object.assign(expected, { "applicant.first_name": "Emily", "parties.respondent_role": "Someone helping", "Robert:person.first_name": "Robert", "Robert:person.last_name": "Example", "Robert:person.date_of_birth": "03/14/1988" });
+  const asked = new Set();
+  const fillers = [];
+  const watch = (until) => async (v, c) => {
+    if (c.kind === "answer" || c.kind === "add" || c.kind === "more") asked.add(c.key ?? c.kind + c.listId);
+    const said = await lastSaid();
+    if (FILLER.test(said)) fillers.push(said);
+    return until(v, c);
+  };
+  const answers = {
+    "parties.respondent_role": ["I'm helping someone.", "Someone helping."], "parties.contact_is_person_1": "No.", "parties.wants_authorized_representative": "No.",
+    "applicant.first_name": ["Emily.", "Emily, E, M, I, L, Y."], "applicant.middle_name": "She doesn't have one.", "applicant.last_name": ["Her last name is Example.", "Example, E, X, A, M, P, L, E."], "applicant.suffix": "No.", "applicant.is_homeless": "No.",
+    "applicant.home_address": ["100 Sample Street, Columbus, Ohio, 43004.", "It's 100 Sample Street, in Columbus, Ohio. The zip code is 4 3 0 0 4."], "applicant.mailing_address_differs": "No.", "applicant.phone": ["It's 614, 555, 0100.", "6 1 4. 5 5 5. 0 1 0 0."], "applicant.other_phone": "No.", "applicant.wants_email": "No.", "applicant.preferred_language": "No.",
+    "application.health_programs": ["Medicaid for families.", "Medicaid for Adults, Children, or Families."], "application.additional_programs": "No.", household_member: ["Robert.", "His name is Robert."],
+    "person.first_name": ["Robert.", "Robert, R, O, B, E, R, T."], "person.middle_name": "He doesn't have one.", "person.last_name": ["His last name is Example.", "Example, E, X, A, M, P, L, E."], "person.suffix": "No.", "person.date_of_birth": ["March 14th, 1988.", "He was born on March 14, 1988."], "person.sex": "Male.",
+    "person.plans_to_file_taxes": "No.", "person.claimed_as_dependent": "No.", "person.is_married": "No.", "person.wants_health_coverage": "Yes.",
+  };
+  try {
+    await openApplication("empty");
+    await startVoice();
+    const misses = await converse(answers, watch((v) => field(v, "applicant.first_name").confirmed !== null), 25);
+    let v = await saved();
+    let said = await lastSaid();
+    check("D helper", "right after Emily is confirmed the assistant asks for the middle name", conversation().key === "applicant.middle_name" && /middle name/i.test(said), said);
+    const { revision } = v;
+    await say("What's the next question?");
+    v = await saved();
+    said = await lastSaid();
+    check("D helper", "\"What's the next question?\" is answered with that question, and nothing is skipped or changed", v.revision === revision && field(v, "applicant.middle_name").state === "unanswered" && /middle name/i.test(said), `${v.revision} ${said}`);
+    misses.push(...(await converse(answers, watch((w, c) => asked.size >= 24 || c.kind === "done"), 90)));
+    v = await saved();
+    console.log(`   questions asked in a row: ${asked.size}; repeats: ${JSON.stringify(misses)}`);
+    check("D helper", "at least 20 different questions in one call, without positioning", asked.size >= 20, `${asked.size}`);
+    check("D helper", "no filler instead of a question", fillers.length === 0, JSON.stringify(fillers));
+    check("D helper", "the contact person and the household member are kept apart", field(v, "applicant.first_name").confirmed === "Emily" && v.people[0]?.name === "Robert", JSON.stringify([field(v, "applicant.first_name").confirmed, v.people.map((p) => p.label)]));
+    check("D helper", "Appendix C is not needed for a helper", v.sections.find((x) => x.sectionId === "appendix_c").applicability === "not_applicable");
+    check("D helper", "nothing wrong was confirmed", all(v).filter((f) => f.confirmed !== null && expected[f.address.fieldId] && expected[f.address.fieldId] !== f.confirmed && f.address.recordId === null).length === 0);
+    await endVoice();
+  } finally {
+    for (const k of Object.keys(expected)) delete expected[k];
+    Object.assign(expected, before);
+  }
+});
+
+// ---------- E: healthcare staff who name a representative; an authorized representative ----------
+await scenario("E", async () => {
+  const c = (v) => v.sections.find((x) => x.sectionId === "appendix_c").applicability;
+  await openApplication("empty");
+  await startVoice();
+  await converse({ "parties.respondent_role": ["I'm a nurse at the clinic, helping a patient.", "I'm someone helping."], "parties.contact_is_person_1": "Yes.", "parties.wants_authorized_representative": "Yes." }, (v) => field(v, "parties.wants_authorized_representative").confirmed !== null, 20);
+  let v = await saved();
+  let said = await lastSaid();
+  check("E staff", "a nurse is recorded as helping", field(v, "parties.respondent_role").confirmed === "Someone helping", field(v, "parties.respondent_role").confirmed);
+  check("E staff", "naming a representative makes Appendix C needed, it is said, and the next question follows", c(v) === "applicable" && /appendix c/i.test(said) && /first name/i.test(said), said);
+  await endVoice();
+  await openApplication("empty");
+  await startVoice();
+  await converse({ "parties.respondent_role": ["I'm her authorized representative.", "An authorized representative."], "parties.contact_is_person_1": "Yes." }, (w, x) => field(w, "parties.contact_is_person_1").confirmed !== null || x.key === "applicant.first_name", 20);
+  v = await saved();
+  said = await lastSaid();
+  check("E representative", "Appendix C is needed, and the representative is not asked whether one should be named", c(v) === "applicable" && field(v, "parties.wants_authorized_representative").state === "not_applicable" && conversation().key === "applicant.first_name", JSON.stringify(conversation()));
+  check("E representative", "the next question is about the contact person, not 'you'", /contact person.s first name/i.test(said), said);
   await endVoice();
 });
 
@@ -419,11 +493,13 @@ for (const s of seenSessions.values()) {
 }
 const summary = {
   label: LABEL, at: new Date().toISOString(), checks: results.length, passed: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok),
+  delivery: deliveries(),
   ms: {
     speechCommittedToTranscript: num(metrics.transcript), gateDecision: num(metrics.gate), acceptedTurnToReplyRequested: num(metrics.context), toolExecution: num(metrics.tool), databaseCommand: num(metrics.database),
     firstAudibleAfterSpeechStopped_browser: num(metrics.firstAudible), firstAudio_withoutTool_server: num(metrics.plainReply), firstAudio_withTool_server: num(metrics.toolReply), interruptionToSilence_browser: num(metrics.interruption),
   },
 };
+console.log(`delivery: ${JSON.stringify(summary.delivery)}`);
 console.log(JSON.stringify(summary.ms, null, 1));
 await writeFile(`.smoke/application-voice-eval-${LABEL}.json`, JSON.stringify({ method: "Chrome headless, fake microphone with synthetic TTS and reversed-speech noise, real WebRTC and OpenAI Realtime, real Mastra and PostgreSQL test database", ...summary, results, heard, timelines: [...seenSessions.values()].map((s) => [...s.timeline.values()].sort((a, b) => a.seq - b.seq)) }, null, 2));
 await browser.close();

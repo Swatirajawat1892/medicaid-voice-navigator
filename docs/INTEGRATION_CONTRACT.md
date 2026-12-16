@@ -75,9 +75,11 @@ Now `authorizeLocked` runs **after** the lock is held: a new statement, compared
 `ApplicationConversation.confirmationVerdict` is the only place that decides it, for plain replies and for the `confirm_answer` tool. All of this must hold:
 
 1. The value is the current candidate of the current question, for that person or record.
-2. A reply in **this** conversation really contained the value (`saysBack`) and finished playing without interruption.
+2. A reply in **this** conversation said exactly this value, for the right person and entry (`saysBack`), and finished playing without interruption. Checked per type: every address part and number, the required spelling, the date, the amount with "before taxes", exactly the chosen options. Another person, another number or a second value makes it invalid.
 3. The application still has the revision of that reply.
 4. Everything the user said after it, in accepted turns, is a clear yes.
+
+Speech the transcriber was unsure about changes nothing: no answer, skip, correction, change of person, finished list or rejection.
 
 The model's call to `confirm_answer` is only a request to check this. A change on screen clears all read-backs.
 

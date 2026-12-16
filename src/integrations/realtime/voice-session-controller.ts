@@ -151,6 +151,8 @@ export class VoiceSessionController {
   private readonly backend: ConversationBackend;
   /** The user typed a value on screen; the model should read it back. */
   private uiFollowUp = false;
+  /** Say the current question (again). Any reply requested in the meantime takes care of it, so there is never one too many. */
+  private retryReply = false;
   private eventCounter = 0;
   /** Provider-reported effective input config (from session.created/updated). */
   providerAudio: Record<string, unknown> | null = null;
@@ -201,19 +203,20 @@ export class VoiceSessionController {
   }
 
   /** After on-screen input: one response so the model reads the value back. */
-  requestUiFollowUp(o: { interrupt?: boolean } = {}): void {
+  requestUiFollowUp(o: { interrupt?: boolean; reason?: string } = {}): void {
     if (this.closed) return;
     if (o.interrupt) {
       // What is being said may be out of date: stop it, like an interruption by the user.
       if (this.responseActive) this.deps.send({ type: "response.cancel" });
       this.deps.send({ type: "output_audio_buffer.clear" });
-      this.record({ kind: "assistant_stopped", reason: "application_changed" });
+      this.record({ kind: "assistant_stopped", reason: o.reason ?? "application_changed" });
     }
     if (!this.guarded) {
       if (this.deps.send({ type: "response.create" }) !== false) this.record({ kind: "response_requested", reason: "ui_follow_up" });
       return;
     }
-    this.uiFollowUp = true;
+    if (o.interrupt) this.retryReply = true;
+    else this.uiFollowUp = true;
     void this.handle({ type: "gate.flush" });
   }
 
@@ -608,7 +611,7 @@ export class VoiceSessionController {
         return;
       }
     }
-    if (this.uiFollowUp) {
+    if (this.uiFollowUp || this.retryReply) {
       this.uiFollowUp = false;
       this.pendingContinuation = null;
       await this.requestResponse("continuation", null);
@@ -627,6 +630,7 @@ export class VoiceSessionController {
 
   private async requestResponse(kind: ResponseKind, candidate: Candidate | null, forResponseId?: string): Promise<void> {
     if (this.closed) return;
+    this.retryReply = false;
     const eventId = `gate_resp_${++this.eventCounter}`;
     // Building the reply may take a moment (saving an answer): nothing else may be requested meanwhile.
     if (this.guarded) this.responsePending = { kind, candidate, eventId };
@@ -646,7 +650,7 @@ export class VoiceSessionController {
       // The user started talking while the reply was being prepared: do not talk over them.
       // Their words, or the follow-up if it was only noise, get a fresh reply.
       this.responsePending = null;
-      this.uiFollowUp = true;
+      this.retryReply = true;
       this.record({ kind: "response_withheld", code: "USER_SPEAKING" });
       return;
     }
@@ -758,8 +762,12 @@ export class VoiceSessionController {
     });
 
     const calls = (response.output ?? []).filter((i): i is FunctionCallItem => i?.type === "function_call");
+    const again = this.backend.wantsAnotherReply?.({ responseId: response.id, status, hasAudio, toolCalls: calls.length > 0 }) ?? false;
     if (calls.length === 0) {
-      if (this.backend.wantsAnotherReply?.() && status === "completed") this.uiFollowUp = true;
+      if (again) {
+        this.retryReply = true;
+        this.record({ kind: "reply_incomplete", responseId: response.id, status });
+      }
       await this.flush();
       return;
     }

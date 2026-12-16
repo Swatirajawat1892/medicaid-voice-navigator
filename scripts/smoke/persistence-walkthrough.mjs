@@ -74,7 +74,7 @@ try {
     await route.abort();
   });
   await page.getByRole("button", { name: "Skip for now" }).click();
-  await ui.ask("Is the contact person also");
+  await ui.ask("Should the contact person be listed first");
   await ui.saved();
   await page.unroute(isCommand);
   check(sent === 2, "one action should be sent once and repeated once");
@@ -83,7 +83,7 @@ try {
   await ui.main.getByRole("button", { name: /^Answer: Are you the contact person/ }).click();
   await ui.choose("The contact person");
   await page.getByRole("button", { name: "One question at a time" }).click();
-  await ui.ask("Is the contact person also");
+  await ui.ask("Should you be listed first");
   await ui.choose("Yes");
   await ui.choose("No");
   await ui.ask("What is your first name?");

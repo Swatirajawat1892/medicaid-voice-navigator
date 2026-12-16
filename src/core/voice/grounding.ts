@@ -3,7 +3,7 @@ import { US_STATES } from "../form-engine/value-normalizer";
 import { evaluateProposalSupport, normalizeWords, type UtteranceTurn } from "../harness/confirmation-evidence";
 import { resolveNameEvidence, sameName } from "../harness/name-evidence";
 import { valueTokenMinProb } from "../transcript/quality";
-import { hasPhrase, readAmounts, readDates, readDigits, readEmails, readFrequencies, readPayBasis, readPlainYesNo, readPostpone, readsAsZero, readYesNo } from "./speech";
+import { hasPhrase, readAmounts, readDates, readDigits, readEmails, readFrequencies, readPayBasis, readPhoneDigits, readPlainYesNo, readPostpone, readsAsZero, readYesNo } from "./speech";
 
 /**
  * Grounding: is the value the model wants to record what the user actually
@@ -82,6 +82,8 @@ export function ground(given: GroundingInput): Grounding {
   if (i.turns.some((t) => t.status !== "completed" || t.transcript === null)) return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that and ask again.");
   if (last.quality?.unexpectedScripts.length || last.quality?.empty) return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that and ask again.");
   const latest = last.transcript!;
+  // Names and free text are checked word by word below. Elsewhere one doubtful word can change the whole answer.
+  if (last.quality?.uncertain && !["person_name", "text"].includes(i.field.dataType) && doubtfulWords(last)) return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that clearly and ask again.");
   const postponed = readPostpone(latest);
   if ((postponed.later || (postponed.blank && i.field.dataType !== "multi_select")) && i.field.dataType !== "money") return no("USER_POSTPONED", "The user does not know or does not want to answer. Use defer_question.");
 
@@ -104,6 +106,23 @@ export function ground(given: GroundingInput): Grounding {
 
 /** The words that spell `value` were transcribed with confidence. Unknown confidence passes: the read-back still follows. */
 const confident = (turns: readonly UtteranceTurn[], value: string) => turns.every((t) => (valueTokenMinProb(t.logprobs, value) ?? 1) >= MIN_VALUE_TOKEN_PROB);
+
+/** Words that carry no answer: whether these were heard well does not matter. */
+const NO_ANSWER = new Set("a an the um uh well so hi hello there please okay ok its it is thats that this was i im my me we our he shes hes she her his they their them born on in at and of number phone address date birthday zip code think".split(" "));
+/** A word that can be part of the answer was transcribed with little confidence. Without word-level data the doubt stands. */
+function doubtfulWords(t: UtteranceTurn): boolean {
+  if (!t.logprobs?.length || t.logprobs.some((l) => typeof l.token !== "string")) return true;
+  const words: { text: string; p: number }[] = [];
+  for (const { token, logprob } of t.logprobs as { token: string; logprob: number }[]) {
+    // A token that starts with a space starts a new word; the others continue it.
+    if (words.length === 0 || /^\s/.test(token)) words.push({ text: "", p: 1 });
+    const w = words.at(-1)!;
+    w.text += token;
+    // A doubtful comma is not a doubtful word.
+    if (/[\p{L}\p{N}]/u.test(token)) w.p = Math.min(w.p, Math.exp(logprob));
+  }
+  return words.some((w) => w.p < MIN_VALUE_TOKEN_PROB && normalizeWords(w.text).some((x) => !NO_ANSWER.has(x)));
+}
 
 function groundName(i: GroundingInput): Grounding {
   if (typeof i.value !== "string") return no("INVALID_VALUE", "Ask for the name again.");
@@ -287,7 +306,7 @@ const LEAD_INS = [
   /^(?:i|we|he|she|they)(?:['’]m| am| is| are|['’]s|['’]re)?\s+(?:currently\s+)?(?:work|works|working|employed)(?:\s+(?:at|for|in|by|with|as))?\s+/i,
   /^(?:i|we|he|she|they)\s+(?:do|does)\s+(?=\S)/i,
   /^(?:(?:my|his|her|their|our|the)\s+(?:\w+\s+){0,2}(?:name\s+)?(?:is|are)|(?:it|that|this)(?:['’]s|\s+is)|(?:he|she)(?:['’]s|\s+is)|(?:it|that)(?:['’]s| is)\s+called|it(?:['’]s)?\s+called|called|named)\s+/i,
-  /^my\s+(?=(?:husband|wife|spouse|partner|son|daughter|mother|father|mom|dad|brother|sister|step\w+|grand\w+|niece|nephew|child|uncle|aunt|cousin)\b)/i,
+  /^(?:my|his|her|their|[\p{L}]+['’]s)\s+(?=(?:husband|wife|spouse|partner|son|daughter|mother|father|mom|dad|brother|sister|step\w+|grand\w+|niece|nephew|child|uncle|aunt|cousin)\b)/iu,
 ];
 export function answerOnly(value: string): string {
   let s = value.trim();
@@ -306,6 +325,8 @@ export function answerOnly(value: string): string {
 
 function groundText(i: GroundingInput): Grounding {
   const value = typeof i.value === "string" ? answerOnly(i.value) : "";
+  // "Hello, who's on the way?" answers nothing.
+  if (i.turns.at(-1)!.transcript!.includes("?")) return no("NOT_WHAT_WAS_SAID", "The user asked something instead of answering. Respond to it and ask the question again.");
   if (!value) return no("INVALID_VALUE", "Ask the question again.");
   const turns = i.turns.slice(-2);
   const t = [...turns].reverse().find((x) => saidTogether(x.transcript!, value));
@@ -319,7 +340,7 @@ const windows = (turns: readonly UtteranceTurn[]) => turns.map((_, n) => text(tu
 
 function groundPhone(i: GroundingInput): Grounding {
   const want = String(i.value).replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
-  const clean = (t: string) => readDigits(t).replace(/^1(?=\d{10}$)/, "");
+  const clean = (t: string) => readPhoneDigits(t).replace(/^1(?=\d{10}$)/, "");
   const heard = windows(i.turns).map(clean).find((d) => d.length === 10);
   if (heard === undefined) return no("PART_MISSING", "The number needs ten digits. Ask for the whole number, digit by digit.");
   return heard === want ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask for the whole number again, digit by digit.");
@@ -331,7 +352,7 @@ function groundEmail(i: GroundingInput): Grounding {
   return heard[0] === String(i.value).toLowerCase() ? yes(heard[0]) : no("NOT_WHAT_WAS_SAID", "Ask the user to repeat the email address slowly, or suggest typing it on screen.");
 }
 
-const STREET: Record<string, string> = { st: "street", ave: "avenue", av: "avenue", rd: "road", dr: "drive", ln: "lane", blvd: "boulevard", ct: "court", pl: "place", hwy: "highway", pkwy: "parkway", cir: "circle", ter: "terrace", n: "north", s: "south", e: "east", w: "west", apt: "apartment", ste: "suite" };
+export const STREET: Record<string, string> = { st: "street", ave: "avenue", av: "avenue", rd: "road", dr: "drive", ln: "lane", blvd: "boulevard", ct: "court", pl: "place", hwy: "highway", pkwy: "parkway", cir: "circle", ter: "terrace", n: "north", s: "south", e: "east", w: "west", apt: "apartment", ste: "suite" };
 const expand = (s: string) => normalizeWords(s).map((w) => STREET[w] ?? w);
 
 function groundAddress(i: GroundingInput): Grounding {
@@ -375,7 +396,7 @@ export function soundsLikeAnswer(i: Omit<GroundingInput, "value">): boolean {
     case "date": return readDates(latest).length > 0;
     case "integer": case "money": return readAmounts(latest).length > 0 || readsAsZero(latest) || i.basisAsked;
     case "record_refs": return readPeople(latest, i.people, i.speakerIsPrimary).ids.length > 0;
-    case "phone": return readDigits(latest).length >= 7;
+    case "phone": return readPhoneDigits(latest).length >= 7;
     case "email": return readEmails(latest).length > 0;
     default: return false;
   }

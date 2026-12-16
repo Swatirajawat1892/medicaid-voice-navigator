@@ -4,11 +4,13 @@ import type { CommandStatus, ExecuteResult } from "../application/repository";
 import type { ApplicationView, FieldView } from "../application/view";
 import type { FormRegistry } from "../form-engine";
 import { evaluateEvidence, normalizeWords, type UtteranceTurn } from "../harness/confirmation-evidence";
+import { resolveNameEvidence } from "../harness/name-evidence";
 import { valueTokenMinProb } from "../transcript/quality";
-import { buildContext, correctable, type VoiceContext } from "./context";
+import { asksCurrent, buildContext, correctable, type VoiceContext } from "./context";
 import { ground, type GroundingInput, readPeople, soundsLikeAnswer, voiceSupport } from "./grounding";
-import { buildReadBack, saysBack, speakable } from "./read-back";
-import { readAmounts, readDigits, readPayBasis, readPlainYesNo, readPostpone, readYesNo } from "./speech";
+import { asksForSomething, ownerOf } from "./prompts";
+import { buildReadBack, type ReadBack, saysBack, speakable } from "./read-back";
+import { asksToHearQuestion, readAmounts, readDigits, readPayBasis, readPlainYesNo, readPostpone, readYesNo } from "./speech";
 import { currentStep, indexView, screenOnly, type Step, type ViewIndex } from "./steps";
 import { APPLICATION_TOOLS, type ApplicationToolName, isApplicationTool } from "./tools";
 
@@ -29,7 +31,7 @@ export class AccessEndedError extends Error {
 
 /** Metadata only: never an answer, a transcript or a name. */
 export interface ConversationEvent {
-  kind: "context_built" | "grounding" | "command" | "confirmation" | "read_back" | "application_changed" | "applicability_changed" | "focus" | "outcome_unclear" | "sensitive_number_ignored";
+  kind: "context_built" | "grounding" | "command" | "confirmation" | "read_back" | "application_changed" | "applicability_changed" | "focus" | "outcome_unclear" | "sensitive_number_ignored" | "question" | "uncertain_speech_ignored";
   code?: string;
   status?: string;
   fieldId?: string;
@@ -90,7 +92,13 @@ interface ReplyRecord {
   basisTurn: number;
   asksBasis: boolean;
   readBackId: string | null;
+  readBack: ReadBack | null;
+  expects: VoiceContext["expects"];
+  context: VoiceContext;
+  /** The read-back was really said. */
   said: boolean;
+  /** This reply marked its question as asked; `before`: what was there earlier, for when it turns out to be cut off. */
+  asked: { before: { first: number; last: number } | undefined } | null;
 }
 
 const CORRECTION = ["change", "correct", "wrong", "fix", "update", "mistake", "actually", "earlier", "go back", "incorrect"];
@@ -128,6 +136,9 @@ export class ApplicationConversation {
   private notes: string[] = [];
   private instead: string | null = null;
   private asksBasis = false;
+  /** See ContextInput. */
+  private lead: string | null = null;
+  private purpose: string | null = null;
   private uncertain: string | null = null;
   private chain = 0;
   private opened = false;
@@ -271,17 +282,21 @@ export class ApplicationConversation {
     return MORE.some((c) => w.includes(` ${c} `));
   }
 
-  private compose(o: { said: string; acts: boolean; tools?: readonly ApplicationToolName[]; opening?: "new" | "resume" | null }): VoiceContext {
+  private compose(o: { said: string; acts: boolean; tools?: readonly ApplicationToolName[]; opening?: "new" | "resume" | null; /** Say the question or read-back even if it was already heard. */ again?: boolean }): VoiceContext {
     const step = this.step;
     const id = step.kind === "confirm" ? step.candidateId : step.kind === "review" ? `review:${step.field.key}` : null;
     const rb = id === null ? undefined : this.readBacks.get(id);
     const context = buildContext({
-      ix: this.ix, registry: this.deps.registry, step, readBackState: rb?.deliveredAtTurn != null && rb.revision === this.revision ? "delivered" : "needed",
-      notes: this.notes, instead: this.instead, tools: o.tools ?? this.toolsFor(step, o.said), onScreen: this.onScreen, correcting: this.wantsCorrection(o.said) ? o.said : null, opening: o.opening ?? null, acts: o.acts,
+      ix: this.ix, registry: this.deps.registry, step, readBackState: !o.again && rb?.deliveredAtTurn != null && rb.revision === this.revision ? "delivered" : "needed",
+      notes: this.notes, instead: this.instead, lead: this.lead, purpose: this.purpose, tools: o.tools ?? this.toolsFor(step, o.said), onScreen: this.onScreen, correcting: this.wantsCorrection(o.said) ? o.said : null, opening: o.opening ?? null, acts: o.acts,
     });
+    if (this.saveTrouble) context.expects = null;
+    this.saveTrouble = false;
     this.draft = { context, asksBasis: this.asksBasis };
     this.notes = [];
     this.instead = null;
+    this.lead = null;
+    this.purpose = null;
     this.asksBasis = false;
     this.deps.record({ kind: "context_built", code: step.kind, version: this.revision, status: `tools:${context.stats.tools} facts:${context.stats.facts} chars:${context.stats.characters}`, ...("field" in step ? { fieldId: step.field.address.fieldId, ...(step.field.address.recordId ? { recordId: step.field.address.recordId } : {}) } : {}) });
     return context;
@@ -296,18 +311,31 @@ export class ApplicationConversation {
     return this.reply(this.compose({ said: "", acts: false, opening }), "none");
   }
 
-  /** Audio was unclear, or noise cut the assistant off: say so and repeat, changing nothing. */
-  async repeat(note: string): Promise<Reply> {
-    await this.refresh();
-    this.notes = [];
-    this.instead = note;
-    return this.reply(this.compose({ said: "", acts: false }), "none");
+  /** Says the current question or read-back again, changing nothing. `lead`: what is said in front of it. */
+  async repeat(lead: string): Promise<Reply> {
+    const changed = await this.refresh();
+    if (!changed) this.notes = [];
+    this.instead = null;
+    this.lead = changed ? null : lead;
+    return this.reply(this.compose({ said: "", acts: false, again: true }), "none");
+  }
+  /** The user asked on the page to hear the question again, after it could not be said. */
+  retry() {
+    this.recovered = null;
+    this.undelivered = false;
+    this.again = true;
   }
 
   /** After tool results, or after a change on screen. */
   async continue(turns: readonly UtteranceTurn[]): Promise<Reply> {
     await this.refresh();
     const said = turns.at(-1)?.transcript ?? "";
+    if (this.again) {
+      // The last reply left out what it had to say. Nothing new happened, so nothing is acknowledged again.
+      this.again = false;
+      this.lastAdded = false;
+      return this.reply(this.compose({ said: "", acts: false, again: true }), "none");
+    }
     // Several people or entries can be named in one sentence.
     const mayAdd = this.lastAdded && this.chain < MAX_CHAIN && this.namesAnother(said);
     this.lastAdded = false;
@@ -331,6 +359,11 @@ export class ApplicationConversation {
   async respond(turns: readonly UtteranceTurn[]): Promise<Reply> {
     this.chain = 0;
     this.addedInTurn = false;
+    this.recovered = null;
+    this.undelivered = false;
+    this.mustRepeat = false;
+    this.missing = null;
+    this.again = false;
     const last = turns.at(-1);
     const said = last?.transcript ?? "";
     const changed = await this.refresh();
@@ -340,17 +373,25 @@ export class ApplicationConversation {
     const takesDigits = "field" in step && ["phone", "address", "money", "date"].includes(step.field.dataType);
     if (digits.length === 9 && !takesDigits) {
       this.deps.record({ kind: "sensitive_number_ignored" });
-      this.instead = "The user may have said a Social Security or other ID number. Do not repeat any of it. Say that such numbers are never taken by voice, that nothing was recorded, and that they are written on the form by hand. Then ask the current question again.";
-      return this.reply(this.compose({ said: "", acts: false }), "none", true);
+      this.lead = "ID numbers are never taken by voice, so nothing was recorded. They are written on the form by hand.";
+      return this.reply(this.compose({ said: "", acts: false, again: true }), "none", true);
     }
     // The answer was given while looking at, or hearing about, an older state.
     if (changed) return this.reply(this.compose({ said: "", acts: false }), "none");
+    // "What's the next question?", "Ask me again.": the plan has the answer. Nothing is skipped or recorded.
+    if (last && asksToHearQuestion(said)) {
+      this.lead = "Sure.";
+      this.deps.record({ kind: "question", status: "asked_for" });
+      return this.reply(this.compose({ said: "", acts: false, again: true }), "none");
+    }
     if (last && (await this.actOnPlainReply(step, turns, last))) return this.reply(this.compose({ said: "", acts: false }), "none");
 
     if (step.kind === "answer" && this.amount?.key === step.field.key) this.notes.push(`The user already said the amount is ${this.amount.amount}. Only whether it is before taxes is missing.`);
     const context = this.compose({ said, acts: true });
     // "Change my pay at Sample Bakery" is about an earlier answer, whatever is being asked now.
     if (this.wantsOther(said, step) && correctable(this.ix, said, 1).length > 0) return this.reply(context, { type: "function", name: "correct_answer" });
+    // "Who should be listed first?" - "Robert.": a name is the answer, so it must become the entry.
+    if (step.kind === "add" && step.group.isPeople && step.yesAdds === null && !last?.quality?.uncertain && resolveNameEvidence([{ userTurnSeq: last?.userTurnSeq ?? 0, transcript: said, logprobs: last?.logprobs ?? null }], { about: "other" }).status === "resolved") return this.reply(context, { type: "function", name: "add_record" });
     // Somebody or something to list was named: the reply must be the tool call.
     if ((step.kind === "add" || step.kind === "more") && readYesNo(said) !== "no" && !readPostpone(said).later && this.namesEntry(step, said)) return this.reply(context, { type: "function", name: "add_record" });
     if ("field" in step && soundsLikeAnswer(this.groundingInput(step.field, step, turns)) && !this.wantsOther(said, step)) return this.reply(context, { type: "function", name: "propose_answer" });
@@ -389,10 +430,18 @@ export class ApplicationConversation {
         await this.commitConfirmation(step, turnId, `reply:${last.userTurnSeq}`);
         return true;
       }
+      // Not even a no is acted on if the words are doubtful: the value stays and is read again.
+      if (verdict.code === "DENIED" && last.quality?.uncertain) {
+        this.deps.record({ kind: "uncertain_speech_ignored" });
+        this.readBacks.delete(step.kind === "confirm" ? step.candidateId : `review:${step.field.key}`);
+        this.lead = UNCLEAR_LEAD;
+        return true;
+      }
       // "You do not want coverage, is that right?" - "No, I don't." agrees with the sentence but is not a yes.
       if (verdict.code === "DENIED" && step.field.dataType === "boolean" && (step.kind === "confirm" ? step.display : step.previous) === "No" && readPlainYesNo(last.transcript ?? "") === "no") {
         this.readBacks.delete(step.kind === "confirm" ? step.candidateId : `review:${step.field.key}`);
         this.notes.push('It is not clear whether the user agrees. Ask them to say "yes" if the sentence is right.');
+        this.lead = "Please say yes if this is right.";
         return true;
       }
       if (verdict.code === "DENIED" && !soundsLikeAnswer(this.groundingInput(step.field, step, turns))) {
@@ -400,7 +449,10 @@ export class ApplicationConversation {
         this.focusKey = step.field.key;
         this.notes.push(`The user said "${speakable(step.field, step.kind === "confirm" ? step.display : step.previous)}" is not right. Nothing was confirmed.`);
         const n = this.countFailure(step.field);
-        if (n < FAILURES_BEFORE_SCREEN) this.instead = `Apologize in two or three words and ask what the right answer is to: "${step.field.question}"${n >= FAILURES_BEFORE_OFFER ? " Also offer to type it on screen, or to skip it for now." : ""}`;
+        if (n < FAILURES_BEFORE_SCREEN) {
+          this.purpose = "The user said the value is not right, so ask what the right answer is.";
+          this.lead = `Sorry about that.${n >= FAILURES_BEFORE_OFFER ? OFFER : ""}`;
+        }
         return true;
       }
       return false;
@@ -503,17 +555,22 @@ export class ApplicationConversation {
   // Changes
 
   private reportRefusal(code: string) {
+    this.saveTrouble = code === "UNCLEAR";
     if (code === "UNCLEAR") this.instead = "Saving is not working right now, and it is not known whether the last answer was saved. Say that you are having trouble saving, that you will check, and ask the user to wait a moment or continue on screen. Do not say anything was saved.";
     else if (code === "NOT_SAVED") this.instead = "The last answer could NOT be saved. Say so, and ask the user to say it again.";
     else if (code === "STALE_REVISION") this.notes.push("Nothing was recorded, because the application had just changed.");
     else this.notes.push(`Nothing was recorded (${code}).`);
   }
 
+  /** The only reply that may end without a question: it is not known whether the last answer was saved. */
+  private saveTrouble = false;
+
   private async propose(f: FieldView, step: Step, value: unknown, turns: readonly UtteranceTurn[], action: string, turnId: string): Promise<ToolOutcome> {
-    const g = ground({ ...this.groundingInput(f, step, turns), value });
+    const other = this.aboutSomebodyElse(f, turns.at(-1)?.transcript ?? "");
+    const g = other ? ({ ok: false, code: "WRONG_PERSON", ask: `The user spoke about somebody else. Say that this question is about ${other}, and ask it again.` } as const) : ground({ ...this.groundingInput(f, step, turns), value });
     this.deps.record({ kind: "grounding", code: g.ok ? "GROUNDED" : g.code, status: f.dataType, fieldId: f.address.fieldId, ...(f.address.recordId ? { recordId: f.address.recordId } : {}) });
     if (!g.ok) {
-      if (g.amount !== undefined) {
+      if ("amount" in g && g.amount !== undefined) {
         this.amount = { key: f.key, amount: g.amount, basisAskedAt: null };
         this.asksBasis = true;
       }
@@ -531,7 +588,20 @@ export class ApplicationConversation {
     this.amount = null;
     this.focusKey = f.key;
     const now = this.ix.fields.get(f.key)!;
-    return { ok: true, code: null, replayed: r.replayed, output: { ok: true, status: "pending, not confirmed", question: f.key, about: this.ix.personOf(now)?.label ?? null, candidate_id: r.candidateId, value: now.pending?.display, revision: this.revision, next: now.pending ? `Read it back: "${buildReadBack(now, now.pending.display, this.ix.people.map((p) => p.label), null).sentence}"` : "Follow the new context." } };
+    return { ok: true, code: null, replayed: r.replayed, output: { ok: true, status: "pending, not confirmed", question: f.key, about: this.ix.personOf(now)?.label ?? null, candidate_id: r.candidateId, value: now.pending?.display, revision: this.revision, next: now.pending ? `Read it back: "${this.readBackOf(now, now.pending.display).sentence}"` : "Follow the new context." } };
+  }
+
+  /** "Daniel's is July 2nd" while the question is about Lucia. Returns who the question is about. */
+  private aboutSomebodyElse(f: FieldView, said: string): string | null {
+    const owner = this.ix.personOf(f);
+    // A helper, staff member or representative answering about themselves: "I was born in 1960", "my number is ...".
+    const asked = this.deps.registry.field(f.address.fieldId)!.question;
+    if (!f.aboutSpeaker && asked.self !== undefined && asked.default.includes("{name}") && f.dataType !== "person_name" && ownAnswer(said)) return owner ? owner.label : "the contact person";
+    if (!owner || ["person_name", "text", "record_refs"].includes(f.dataType)) return null;
+    const is = (label: string) => new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:['’]s\\b| (?:is|was|does|doesn['’]?t|has|wants|earns|makes|gets|were|isn['’]?t)\\b)`, "i").test(said);
+    const named = this.ix.people.filter((p) => p.name !== null && is(p.name));
+    if (named.length === 0 || named.some((p) => p.recordId === owner.recordId || p.name === owner.name)) return null;
+    return f.aboutSpeaker ? "the user themselves" : owner.label;
   }
 
   private refused(code: string, message: string): ToolOutcome {
@@ -545,7 +615,11 @@ export class ApplicationConversation {
     this.missingParts.set(f.key, parts);
     const counted = !part || parts > MISSING_PARTS_ALLOWED;
     const n = counted ? this.countFailure(f) : 0;
-    if (n < FAILURES_BEFORE_SCREEN) this.instead = `${ask}${n >= FAILURES_BEFORE_OFFER ? " This did not work before, so also offer to type it on screen or to skip it for now." : ""} Nothing was recorded: do not say it was.`;
+    const lead = LEADS[code];
+    if (n < FAILURES_BEFORE_SCREEN && lead !== undefined && f.key === ("field" in this.step ? this.step.field.key : null) && this.step.kind === "answer") {
+      this.purpose = `Nothing was recorded. ${ask}`;
+      this.lead = `${lead}${n >= FAILURES_BEFORE_OFFER ? `${OFFER}` : ""}`.trim();
+    } else if (n < FAILURES_BEFORE_SCREEN) this.instead = `${ask}${n >= FAILURES_BEFORE_OFFER ? " This did not work before, so also offer to type it on screen or to skip it for now." : ""} Nothing was recorded: do not say it was.`;
     return this.refused(code, ask);
   }
 
@@ -640,9 +714,18 @@ export class ApplicationConversation {
     const turnId = `turn_${last?.userTurnSeq ?? 0}`;
     const step = this.step;
     const args = parsed.data as Record<string, unknown>;
+    if (last?.quality?.uncertain && this.needsClearWords(call.name, args, last)) {
+      this.deps.record({ kind: "uncertain_speech_ignored", code: call.name });
+      this.lead = UNCLEAR_LEAD;
+      return this.refused("TRANSCRIPT_UNCERTAIN", "It is not sure what the user said. Nothing was changed. Follow the new context.");
+    }
     switch (call.name) {
       case "get_current_question": return { ok: true, code: null, replayed: false, output: this.describeStep(step) };
-      case "get_application_summary": return { ok: true, code: null, replayed: false, output: this.summary() };
+      case "get_application_summary": {
+        const p = this.ix.view.progress;
+        this.notes.push(`The user asked how far they are. Tell the user: ${p.confirmed} of ${p.required} known required questions are confirmed and saved, and the application is not finished.`);
+        return { ok: true, code: null, replayed: false, output: this.summary() };
+      }
       case "propose_answer":
         if (!("field" in step)) return this.refused("NO_QUESTION", "There is no question to answer now. Follow the context.");
         return this.propose(step.field, step, this.namesToIds(step.field, args.value), call.turns, call.callId, turnId);
@@ -670,6 +753,14 @@ export class ApplicationConversation {
     }
   }
 
+  /** Words the transcriber was unsure about must not move the conversation, skip, add or correct anything. */
+  private needsClearWords(tool: ApplicationToolName, args: Record<string, unknown>, last: UtteranceTurn): boolean {
+    if (["correct_answer", "defer_question", "complete_collection", "select_record"].includes(tool)) return true;
+    if (tool !== "add_record") return false; // Answers and confirmations have their own check, word by word.
+    const clear = (x: unknown) => typeof x === "string" && (valueTokenMinProb(last.logprobs, x) ?? 0) >= 0.2;
+    return !clear(args.name) && !clear(args.relationship);
+  }
+
   /** The model sees names and labels; the form stores IDs and option values. */
   private namesToIds(f: FieldView, value: unknown): unknown {
     const same = (a: string, b: unknown) => typeof b === "string" && normalizeWords(a).join(" ") === normalizeWords(b).join(" ");
@@ -693,18 +784,10 @@ export class ApplicationConversation {
     const f = this.ix.fields.get(key);
     if (!f || f.confirmed === null) return this.refused("NOT_A_CONFIRMED_ANSWER", "That is not a confirmed answer. Use the references in the context.");
     if (voiceSupport(f) !== "voice") return this.refused("NEEDS_SCREEN", "This one can only be changed on screen.");
-    // Whose answer it is must be clear when several people have the same question.
-    const twins = [...this.ix.fields.values()].filter((x) => x.address.fieldId === f.address.fieldId && x.confirmed !== null && x.key !== key);
-    const owner = this.ix.personOf(f);
-    if (twins.length && owner) {
-      const heard = readPeople(call.turns.at(-1)?.transcript ?? "", this.ix.people, this.ix.view.speakerIsPrimary).ids;
-      const twin = twins.some((x) => this.ix.personOf(x)?.recordId === owner.recordId);
-      if (twin || (heard.length > 0 ? !heard.includes(owner.recordId) : this.ix.people.length > 1)) {
-        this.instead = twin ? `Ask which one is meant: ${[f, ...twins.filter((x) => this.ix.personOf(x)?.recordId === owner.recordId)].map((x) => this.entryName(x)).join(" or ")}.` : `Ask whose answer should change: ${[f, ...twins].map((x) => this.ix.personOf(x)?.label).filter((x, n, all) => all.indexOf(x) === n).join(" or ")}.`;
-        const named = twin && this.mentionsEntry(f, call.turns.at(-1)?.transcript ?? "");
-        if (!named) return this.refused("PERSON_UNCLEAR", "It is not clear which answer is meant. Nothing was changed.");
-        this.instead = null;
-      }
+    const problem = this.wrongTarget(f, call.turns.at(-1)?.transcript ?? "");
+    if (problem) {
+      this.instead = problem;
+      return this.refused("PERSON_UNCLEAR", "It is not clear which answer is meant. Nothing was changed.");
     }
     // From here on the conversation is about this answer, also if the new value was not clear yet.
     this.focusKey = key;
@@ -719,6 +802,41 @@ export class ApplicationConversation {
       return { ok: true, code: null, replayed: false, output: { ok: true, status: "Nothing changed yet. Ask for the new answer.", revision: this.revision } };
     }
     return this.propose(f, step, this.namesToIds(f, value), call.turns, call.callId, turnId);
+  }
+  /**
+   * Whether the user's words fit the person and entry of this answer. Returns
+   * what to ask if not. It does not matter whether the others already have a
+   * confirmed answer: "change Lucia's birthday" is never about Daniel's.
+   */
+  private wrongTarget(f: FieldView, said: string): string | null {
+    const owner = this.ix.personOf(f);
+    const group = [...this.ix.groups.values()].find((g) => !g.isPeople && g.records.some((r) => r.recordId === f.address.recordId));
+    const sameField = [...this.ix.fields.values()].filter((x) => x.address.fieldId === f.address.fieldId && x.key !== f.key && !["not_applicable", "undetermined"].includes(x.state));
+    const named = this.mentionsEntry(f, said);
+    if (group) {
+      const siblings = sameField.filter((x) => this.ix.personOf(x)?.recordId === owner?.recordId);
+      const options = `Ask which one is meant: ${[f, ...siblings].map((x) => this.entryName(x)).join(" or ")}.`;
+      const another = group.records.filter((r) => r.recordId !== f.address.recordId).some((r) => r.fields[0] && this.mentionsEntry(r.fields[0], said));
+      if (another || (siblings.length > 0 && !named)) return options;
+    }
+    if (!owner) return null;
+    const about = this.peopleNamed(said);
+    const whose = `Ask whose answer should change: ${[f, ...sameField].map((x) => this.ix.personOf(x)?.label).filter((x, n, all) => x !== undefined && all.indexOf(x) === n).join(" or ")}.`;
+    if (about.unknown || (about.ids.length > 0 && !about.ids.includes(owner.recordId))) return whose;
+    if (about.ids.length === 0 && !named && sameField.some((x) => this.ix.personOf(x)?.recordId !== owner.recordId)) return whose;
+    return null;
+  }
+  /** People the words are about, including "my". `unknown`: somebody who is not listed, such as "my sister". */
+  private peopleNamed(said: string): { ids: string[]; unknown: boolean } {
+    const heard = readPeople(said, this.ix.people, this.ix.view.speakerIsPrimary);
+    const ids = new Set(heard.ids);
+    const relation = /\b(?:husband|wife|spouse|partner|son|daughter|mother|father|mom|dad|brother|sister|grandmother|grandfather|child|stepson|stepdaughter|nephew|niece)(?:['’]?s)?\b/i;
+    const unknown = heard.ambiguous || (ids.size === 0 && relation.test(said));
+    // "my birthday" is the speaker's own; "my daughter's birthday" is not.
+    const own = /\bmy (?!(?:husband|wife|spouse|partner|son|daughter|mother|father|mom|dad|brother|sister|grand\w+|child|step\w+|nephew|niece)\b)/i.test(said);
+    const primary = this.ix.people.find((p) => p.isPrimary);
+    if (own && this.ix.view.speakerIsPrimary && primary && ![...ids].some((id) => id !== primary.recordId)) ids.add(primary.recordId);
+    return { ids: [...ids], unknown };
   }
   private reopened: string | null = null;
   private entryName(f: FieldView): string {
@@ -771,7 +889,7 @@ export class ApplicationConversation {
       if (a.name !== undefined && !has(a.name)) return this.refused("NOT_WHAT_WAS_SAID", "That name was not heard. Ask for the person's first name.");
       if (a.relationship !== undefined && !has(a.relationship)) return this.refused("NOT_WHAT_WAS_SAID", "That relationship was not heard. Leave it out.");
       if (!a.name && !a.relationship && readYesNo(said) !== "yes") return this.refused("NOT_WHAT_WAS_SAID", "Ask who should be added.");
-      if (primary && a.relationship && this.ix.view.speakerIsPrimary) return this.refused("PERSON_1_FIRST", "Person 1 has to be listed before anybody else. Ask that first.");
+      if (primary && a.relationship && this.ix.view.speakerIsPrimary) return this.refused("PERSON_1_FIRST", "The first person has to be listed before anybody else. Ask that first.");
       if (a.name && this.ix.people.some((p) => p.name !== null && normalizeWords(p.name)[0] === normalizeWords(a.name!)[0])) {
         this.instead = `${a.name} is already listed. Ask whether the user means somebody else with the same name, or go on.`;
         return this.refused("ALREADY_LISTED", "Somebody with that first name is already listed. Nothing was added.");
@@ -813,6 +931,11 @@ export class ApplicationConversation {
     return s && "key" in s ? s.key : null;
   }
 
+  private readBackOf(f: FieldView, display: string): ReadBack {
+    const { who, others } = ownerOf(this.ix, f);
+    return buildReadBack(f, display, this.ix.people.map((p) => p.label), who, others);
+  }
+
   // -------------------------------------------------------------------------
   // Replies and playback, reported by the voice runtime
 
@@ -821,43 +944,85 @@ export class ApplicationConversation {
     if (!this.draft) return;
     const { context, asksBasis } = this.draft;
     const s = context.step;
-    this.replies.set(replyId, { step: s, revision: context.revision, basisTurn, asksBasis, readBackId: s.kind === "confirm" ? s.candidateId : s.kind === "review" ? `review:${s.field.key}` : null, said: false });
+    this.replies.set(replyId, {
+      step: s, revision: context.revision, basisTurn, asksBasis, readBackId: s.kind === "confirm" ? s.candidateId : s.kind === "review" ? `review:${s.field.key}` : null,
+      readBack: context.readBack, expects: context.expects, context, said: false, asked: null,
+    });
     if (this.replies.size > 40) this.replies.delete(this.replies.keys().next().value as string);
     this.draft = null;
   }
-  /** A reply was generated. Returns the read-back it contains, if it really says the value. */
+  /**
+   * A reply was generated. Checks what it really said against what the user
+   * had to hear. Returns the read-back it contains, if it really says the value.
+   */
   onReplyText(replyId: string, transcript: string, hasAudio: boolean): string | null {
     const r = this.replies.get(replyId);
     if (!r || !hasAudio) return null;
-    const at = this.asked.get(r.step.id);
-    // Answers to a yes/no question count only if the reply really asked it.
-    const asksIt = r.step.kind !== "answer" || r.step.field.dataType !== "boolean" || asks(transcript, r.step.field.question);
-    if (asksIt) this.asked.set(r.step.id, { first: at?.first ?? r.basisTurn, last: r.basisTurn });
-    if (r.asksBasis && this.amount && /tax|gross/i.test(transcript)) this.amount.basisAskedAt = r.basisTurn;
-    if (r.readBackId === null || !("field" in r.step)) return null;
-    const display = r.step.kind === "confirm" ? r.step.display : r.step.kind === "review" ? r.step.previous : "";
-    r.said = saysBack(transcript, buildReadBack(r.step.field, display, this.ix.people.map((p) => p.label), null));
-    if (!r.said) {
-      this.deps.record({ kind: "read_back", status: "not_said", fieldId: r.step.field.address.fieldId });
-      // Say it now, once, instead of waiting for the user to answer something they did not hear.
-      if (this.repeatedFor !== r.readBackId) {
-        this.repeatedFor = r.readBackId;
-        this.mustRepeat = true;
-      }
+    const asksIt = asksCurrent(transcript, r.context, this.ix);
+    if (r.readBackId !== null && r.readBack) r.said = saysBack(transcript, r.readBack);
+    // A plain yes, no or skip counts only for a question that was really asked.
+    const partly = r.expects === "request" && r.step.kind === "answer" && r.step.field.dataType !== "boolean" && asksForSomething(transcript);
+    if (asksIt || partly || r.readBackId !== null) {
+      const before = this.asked.get(r.step.id);
+      this.asked.set(r.step.id, { first: before?.first ?? r.basisTurn, last: r.basisTurn });
+      r.asked = { before };
     }
+    if (r.asksBasis && this.amount && /tax|gross/i.test(transcript)) this.amount.basisAskedAt = r.basisTurn;
+    const heard = r.expects === null || (r.expects === "read_back" ? r.said : r.expects === "question" ? asksIt : asksIt || r.said || asksForSomething(transcript));
+    if (heard) this.undelivered = false;
+    else this.missing = r;
     return r.said ? r.readBackId : null;
   }
-  private repeatedFor: string | null = null;
+  /** The reply produced no speech at all, for example because the provider failed. */
+  onReplyMissing(replyId: string) {
+    const r = this.replies.get(replyId);
+    if (r) this.missing = r;
+  }
+  /** The latest reply, if it did not say what the user had to hear. Decided on once it is known whether it called a tool. */
+  private missing: ReplyRecord | null = null;
+  /** Ask for it once more at once. If that fails too, stop and say so on the page; the user can ask for it any time. */
+  private omitted(r: ReplyRecord) {
+    const at = "field" in r.step ? { fieldId: r.step.field.address.fieldId, ...(r.step.field.address.recordId ? { recordId: r.step.field.address.recordId } : {}) } : {};
+    this.deps.record({ kind: r.expects === "read_back" ? "read_back" : "question", status: "not_said", code: r.step.kind, ...at });
+    const id = `${r.step.id}@${r.revision}`;
+    if (this.recovered !== id) {
+      this.recovered = id;
+      this.mustRepeat = true;
+    } else {
+      this.undelivered = true;
+      this.deps.record({ kind: "question", status: "undelivered", code: r.step.kind, ...at });
+    }
+  }
+  /** The step and revision the automatic repeat was already used for. */
+  private recovered: string | null = null;
   private mustRepeat = false;
-  /** True once after a reply that left out the value it had to read back. */
+  private again = false;
+  /** Neither the reply nor the automatic repeat said it. */
+  private undelivered = false;
+  /** True once after a reply that left out the question or value it had to say. */
   takeRepeat(): boolean {
+    if (this.missing) this.omitted(this.missing);
+    this.missing = null;
     const r = this.mustRepeat;
     this.mustRepeat = false;
+    if (r) this.again = true;
     return r;
+  }
+  /** The reply called a tool or was cut off: whatever comes next takes care of the question. */
+  dropRepeat() {
+    this.missing = null;
+    this.mustRepeat = false;
   }
   /** The reply finished playing, or was cut off. Only a complete read-back of the current value counts. */
   onPlayback(replyId: string, outcome: "delivered" | "interrupted", currentTurn: number): boolean {
     const r = this.replies.get(replyId);
+    if (r && outcome === "interrupted" && r.asked && r.readBackId === null) {
+      // The question was cut off: a yes, no or skip after it may not be about it.
+      if (r.asked.before) this.asked.set(r.step.id, r.asked.before);
+      else this.asked.delete(r.step.id);
+      r.asked = null;
+      this.deps.record({ kind: "question", status: "interrupted", code: r.step.kind });
+    }
     if (!r || r.readBackId === null || !("field" in r.step)) return false;
     if (outcome === "interrupted") {
       const rb = this.readBacks.get(r.readBackId);
@@ -871,7 +1036,7 @@ export class ApplicationConversation {
   // For tools and the page
 
   private describeStep(step: Step): Record<string, unknown> {
-    const c = buildContext({ ix: this.ix, registry: this.deps.registry, step, readBackState: "needed", notes: [], instead: null, tools: this.toolsFor(step, ""), onScreen: this.onScreen, correcting: null, opening: null, acts: true });
+    const c = buildContext({ ix: this.ix, registry: this.deps.registry, step, readBackState: "needed", notes: [], instead: null, lead: null, purpose: null, tools: this.toolsFor(step, ""), onScreen: this.onScreen, correcting: null, opening: null, acts: true });
     return {
       ok: true, revision: this.revision, kind: step.kind, about: c.subject,
       ...("field" in step ? { section: this.ix.view.sections.find((s) => s.sectionId === step.field.sectionId)!.title, question: step.field.question, answer_type: step.field.dataType, options: step.field.choices.map((o) => o.label), needs: step.kind === "confirm" ? "confirmation" : step.kind === "review" ? "checking again" : "answer" } : "prompt" in step ? { list: step.group.groupId, question: step.prompt } : {}),
@@ -896,18 +1061,23 @@ export class ApplicationConversation {
       revision: this.revision, kind: s.kind, key: "field" in s ? s.field.key : null, listId: "group" in s ? s.group.groupId : null, prompt: "field" in s ? s.field.question : "prompt" in s ? s.prompt : null,
       personId: "field" in s ? (this.ix.personOf(s.field)?.recordId ?? null) : null,
       readBack: s.kind === "confirm" ? (rb && rb.revision === this.revision && rb.deliveredAtTurn !== null ? ("delivered" as const) : ("needed" as const)) : null,
+      /** "failed": the question could not be said, also not on the automatic second try. */
+      delivery: this.undelivered ? ("failed" as const) : ("ok" as const),
       saving: this.uncertain === null ? ("ok" as const) : ("unclear" as const), started: this.opened,
     };
   }
 }
 
-const SMALL = new Set(["a", "an", "the", "of", "in", "or", "and", "to", "is", "are", "do", "does", "you", "your", "this", "for", "on", "any", "has", "have"]);
-/** The reply contains most of the question's own words. */
-function asks(transcript: string, question: string): boolean {
-  const want = normalizeWords(question).filter((w) => !SMALL.has(w));
-  const said = new Set(normalizeWords(transcript));
-  return want.length === 0 || want.filter((w) => said.has(w)).length / want.length >= 0.5;
-}
+/** The speaker says it about themselves. "I think", "I don't know" and "my mother" are not that. */
+const ownAnswer = (said: string): boolean =>
+  /\b(?:i['’]?m\b(?! (?:not sure|sure|sorry|afraid|helping|calling|here))|i am\b(?! (?:not sure|sure|sorry|afraid|helping|calling|here))|i was|i work|i make|i earn|i get|i live|i do\b(?! not (?:know|think|remember|believe))|i don['’]?t(?! (?:know|think|remember|believe|want to|have (?:it|that|her|his)))|i receive|my (?:own|birthday|date of birth|address|phone|number|cell|email|pay|income|job|employer|last name|social))\b/i.test(said);
+
+const UNCLEAR_LEAD = "Sorry, I didn't catch that clearly.";
+const OFFER = " You can also type it on screen, or skip it for now.";
+/** Said before the question when an answer could not be used. Other reasons ask for one missing part instead. */
+const LEADS: Record<string, string> = {
+  TRANSCRIPT_UNCERTAIN: UNCLEAR_LEAD, NOT_WHAT_WAS_SAID: "Sorry, I want to be sure I get this right.", ANSWER_YES_OR_NO: "I need a clear yes or no for this one.", NOT_ASKED_YET: "", CHOICE_UNCLEAR: "I'm not sure which one you mean.", SEVERAL_READINGS: "I heard more than one answer, and I need just one.",
+};
 
 /** What to ask when the form engine refuses a grounded value. */
 const REFUSED: Record<string, string> = {

@@ -53,6 +53,14 @@ export const voiceRoutes = [
         return c.json({ ok: true });
       }),
   }),
+  registerApiRoute("/voice/sessions/:id/repeat-question", {
+    method: "POST",
+    handler: async (c) =>
+      guarded(c as unknown as Ctx, async () => {
+        voiceSessions.repeatQuestion(sessionOf(c as unknown as Ctx));
+        return c.json({ ok: true });
+      }),
+  }),
   registerApiRoute("/voice/sessions/:id/call", {
     method: "POST",
     handler: async (c) =>

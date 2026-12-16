@@ -77,7 +77,16 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] D5 Household members and repeatable records by voice.
 - [x] D6 Conditional navigation, voice panel in `/application`, two-way sync with the form.
 - [x] D7 Deterministic, PostgreSQL and live end-to-end evaluation (synthetic speech).
-- [ ] **Owner microphone test: docs/HUMAN_TESTING.md, V1-V15.**
+- [ ] **Owner microphone test: docs/HUMAN_TESTING.md, V1-V15.** Started 2026-12-16; stopped by a blocking problem, see TASK-003D.1.
+
+## TASK-003D.1 — Human testing failures and conversation reliability (P0) — implemented 2026-12-16, awaiting owner microphone retest and review
+- [x] The next question is written by the server, checked after it was spoken, and repeated once if it was left out.
+- [x] "What's the next question?" repeats the current step and changes nothing.
+- [x] Read-backs are checked per answer type; wrong person, number or missing spelling never counts.
+- [x] Corrections and answers about another person or job are refused, also when only one has a confirmed answer.
+- [x] Doubtful speech changes nothing. Fewer acknowledgements.
+- [x] Relatives, healthcare staff and authorized representatives: attribution, Appendix C, simpler wording for Person 1.
+- [ ] **Owner microphone retest: docs/HUMAN_TESTING.md, R1-R10, then V1-V15.**
 
 ## TASK-004 — Context and EMR (P0)
 - [ ] Dynamic ContextBuilder, typed synthetic EmrPrefillAdapter, source provenance, approved explanations, scoped tool registry. Show context inspector, rejected stale call, timeout fallback. Test E01/E02/E15. No live EMR.

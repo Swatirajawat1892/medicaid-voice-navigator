@@ -114,3 +114,22 @@ For each row note pass or fail, what you said, and what the panel showed under "
 | V13 | Say nine made-up digits as if they were a Social Security number | It says such numbers are never taken by voice. Nothing is recorded |
 | V14 | Stay silent for 15 seconds; play background speech or let a child babble | No answer is recorded. Note if it replies to noise |
 | V15 | An unusual first name, spoken and then spelled | The spelled letters win, as in TASK-002.3 |
+
+## TASK-003D.1: retest of the call that got stuck
+
+**Use made-up information only.** Setup as above. For diagnostics, start the voice server with a folder for call reports:
+`VOICE_DIAGNOSTICS_DIR=$PWD/.smoke/voice-calls npm run dev:mastra`
+Each ended call writes one file with timings and how well speech was understood, never words or answers. If something odd happens, note what you said and the time.
+
+| # | Do / say | Expected |
+|---|---|---|
+| R1 | New application. "I'm helping someone", "No", "No", "Emily", with a yes after each read-back | After the last yes, the same reply asks for Emily's middle name |
+| R2 | At that question: "What's the next question?", then "Ask me again", then "Continue" | The question is repeated each time. The saved version number does not change |
+| R3 | Go on for at least 20 questions | Every reply ends with a question or a read-back. It never sends you to the screen for the next question |
+| R4 | Start talking in the middle of a question, then stop | The question comes again |
+| R5 | "I'm a nurse helping a patient"; then "Yes" to naming an authorized representative | "Someone helping". It says that Appendix C is needed and goes on with the next question |
+| R6 | New application: "I'm her authorized representative" | Appendix C is needed. You are not asked whether to name one, and never addressed as the applicant |
+| R7 | As a helper, at the date of birth: "I was born in 1960" | Not recorded. It asks for the applicant's date of birth |
+| R8 | Say an address with a unit number | The read-back contains every part. Say no if one is wrong |
+| R9 | Say something unrelated ("Who's at the door?") during a question and during a read-back | Nothing is recorded or confirmed. The question or read-back comes again |
+| R10 | If "didn't manage to ask the current question" appears | "Repeat the question" or "ask me again" brings it back. Note that it happened |

@@ -117,11 +117,23 @@ export interface VoiceSessionManagerOptions {
   api: RealtimeCallsApi | null;
   config: VoiceConfig;
   applications?: ApplicationAccess;
+  /** Called once when a session ends: what happened and how well speech was understood. Never words, values or names. */
+  onEnded?: (report: SessionReport) => void;
   now?: () => number;
   maxActiveSessions?: number;
   ttlMs?: number;
   retainEndedMs?: number;
   maxReconnects?: number;
+}
+
+export interface SessionReport {
+  savedApplication: boolean;
+  endReason: string | null;
+  audio: ReturnType<typeof describeAudioConfig>;
+  clientAudio: ClientAudio | null;
+  inputTurns: ReturnType<VoiceSessionController["inputTurns"]>;
+  timeline: VoiceSessionController["timeline"];
+  clientMetrics: ClientMetric[];
 }
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest();
@@ -457,6 +469,14 @@ export class VoiceSessionManager {
     if (session.status === "connected") session.controller.requestUiFollowUp({ interrupt: true });
   }
 
+  /** The user asked on the page to hear the current question again. Changes nothing in the application. */
+  repeatQuestion(session: VoiceSession): void {
+    if (!session.saved) throw new VoiceError("NOT_AVAILABLE_HERE", 409);
+    if (session.status !== "connected") return;
+    session.saved.conversation.retry();
+    session.controller.requestUiFollowUp({ interrupt: true, reason: "repeat_requested" });
+  }
+
   /** Ends the database permission. Retried, because a command may hold the application for a moment. */
   private async release(saved: OpenApplication): Promise<boolean> {
     for (let i = 0; i < 3; i++) {
@@ -495,6 +515,10 @@ export class VoiceSessionManager {
         else session.controller.record({ kind: "call_hangup_failed", ...(typeof status === "number" ? { code: String(status) } : {}) });
       }
     }
+    this.opts.onEnded?.({
+      savedApplication: session.saved !== null, endReason: session.endReason, audio: describeAudioConfig(this.opts.config), clientAudio: session.clientAudio,
+      inputTurns: session.controller.inputTurns(), timeline: session.controller.timeline, clientMetrics: session.clientMetrics,
+    });
   }
 
   async sweep(): Promise<void> {

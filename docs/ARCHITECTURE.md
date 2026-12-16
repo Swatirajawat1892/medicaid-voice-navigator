@@ -69,6 +69,9 @@ Microphone -> WebRTC -> OpenAI Realtime -> sideband -> VoiceSessionController   
 Mastra text agent -> the same ApplicationConversation and tools, on a sandbox application
 ```
 - **The plan decides, the model talks.** The form engine chooses the question and what applies. The model words it and passes what it understood to a tool.
+- **The server writes the question** (TASK-003D.1). `prompts.ts` builds the whole sentence: whose answer or which job, the question, the choices. A reply that only speaks gets that one sentence, without the conversation history. The model no longer words it.
+- **Every reply is checked.** The transcript of what was really said must contain the read-back or this question, for this person. If not, the question does not count as asked and is requested once more. If that fails too, the page says so and offers "Repeat the question". There is no further automatic try until the user speaks or presses it.
+- **"What's the next question?"** and similar requests read the plan again and repeat the current step. They never answer, skip or change anything.
 - **Context per reply.** Every `response.create` carries its own instructions (about 2,000 characters) and only the tools that fit. The session itself has neither answers nor tools.
 - **Two hearings.** The model's value must agree with a deterministic reading of the accepted transcript. If not, the assistant asks again.
 - **Plain replies skip a step.** A bare yes, no, "skip that" or "I don't have one" is handled by the harness with the same evidence rules. That needs one model reply instead of two.

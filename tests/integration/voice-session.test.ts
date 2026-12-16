@@ -40,13 +40,15 @@ function server(o: { failCall?: boolean; pool?: typeof pool } = {}) {
     openSideband: () => { const s = new Socket(); sockets.push(s); return s; },
   };
   let offset = 0;
+  const reports: unknown[] = [];
   const p = o.pool ?? pool;
   const manager = new VoiceSessionManager({
+    onEnded: (r) => reports.push(r),
     repo, execute: createExecutor({ repo }), api, now: () => Date.now() + offset,
     config: { model: "gpt-realtime-2.1", voice: "marin", transcriptionModel: "gpt-4o-transcribe", turnDetection: "server_vad", transcriptWaitMs: 500 },
     applications: createApplicationAccess(() => ({ repository: repositoryOn(p), voice: createVoiceAccess(p) })),
   });
-  return { manager, sockets, hangups, sessions, later: (ms: number) => { offset += ms; } };
+  return { manager, reports, sockets, hangups, sessions, later: (ms: number) => { offset += ms; } };
 }
 type Server = ReturnType<typeof server>;
 type App = Awaited<ReturnType<typeof openApplication>>;
@@ -212,6 +214,63 @@ describe("a conversation, saved in PostgreSQL", () => {
     await d.says("Yes, that's correct.");
     await d.next();
     expect(getAnswer(await a.stored(), { fieldId: ROLE, recordId: null }).confirmed?.value).toBe("contact_person");
+  });
+});
+
+describe("the next question, with everything saved in PostgreSQL", () => {
+  const NAME = { fieldId: "applicant.first_name", recordId: null };
+  const MIDDLE = { fieldId: "applicant.middle_name", recordId: null };
+  const said = (i: string) => /exactly: "([^"]+)"/.exec(i.split("\nNOW: ")[1]!)![1]!;
+  async function emily() {
+    const a = await openApplication(pool);
+    const s = server();
+    const c = await call(s, a);
+    await c.replies(said((await c.open()).instructions));
+    const answer = async (text: string, value: string | null) => {
+      await c.says(text);
+      if (value !== null) { await c.next(); await c.replies(null, { name: "propose_answer", args: { value } }); }
+      await c.replies(said((await c.next()).instructions));
+      await c.says("Yes, that's correct.");
+    };
+    await answer("I'm helping someone.", "helper");
+    for (let i = 0; i < 2; i++) { await c.replies(said((await c.next()).instructions)); await answer("No.", null); }
+    await c.replies(said((await c.next()).instructions));
+    await answer("Emily.", "Emily");
+    return { a, s, c };
+  }
+  it("the owner's call: after Emily the next question comes; filler is followed by it; asking for it skips nothing", async () => {
+    const { a, c } = await emily();
+    expect(said((await c.next()).instructions)).toContain("What is Emily's middle name, if any?");
+    expect(getAnswer(await a.stored(), NAME).confirmed?.value).toBe("Emily");
+    await c.replies("Got it, thanks for confirming. Let me think about the next step with Emily's info.");
+    expect(said((await c.next()).instructions)).toBe("What is Emily's middle name, if any?");
+    await c.replies("I'm ready for the next question whenever it appears on your screen.");
+    await c.says("What's the next question?");
+    expect(said((await c.next()).instructions)).toBe("Sure. What is Emily's middle name, if any?");
+    const stored = await a.stored();
+    expect([stored.revision, getAnswer(stored, MIDDLE).status]).toEqual([8, "unanswered"]);
+  });
+  it("the call ends while the question is cut off: everything saved stays, and the next call asks that question", async () => {
+    const { a, s, c } = await emily();
+    await c.replies(said((await c.next()).instructions), undefined, { heard: "interrupted" });
+    await s.manager.end(c.session, "client_end");
+    const d = await call(server(), a);
+    expect(said((await d.open()).instructions)).toBe("What is Emily's middle name, if any?");
+    expect((await a.stored()).revision).toBe(8);
+  });
+  it("the button repeats the question and changes nothing; the report of an ended call has no words in it", async () => {
+    const { a, s, c } = await emily();
+    await c.replies("Okay.");
+    await c.next();
+    await c.replies("Okay.");
+    expect((await s.manager.snapshot(c.session)).conversation?.delivery).toBe("failed");
+    s.manager.repeatQuestion(c.session);
+    expect(said((await c.next()).instructions)).toBe("What is Emily's middle name, if any?");
+    expect((await a.stored()).revision).toBe(8);
+    await s.manager.end(c.session, "client_end");
+    expect(s.reports).toHaveLength(1);
+    expect(s.reports[0]).toMatchObject({ savedApplication: true, endReason: "client_end" });
+    expect(JSON.stringify(s.reports)).not.toMatch(/Emily|helping|correct\./i);
   });
 });
 

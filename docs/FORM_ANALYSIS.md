@@ -145,6 +145,15 @@ Full list in the manifest under `pdfIssues`.
 
 The form says "you" for Person 1, but the person answering may be a representative or helper. `parties` in the form definition names the rules that decide this. "You" is used only after it is **confirmed** that the contact person is answering (Step 1 questions) and that this contact is Person 1 (Person 1's questions). Otherwise the person's name is used, or a neutral phrase until the name is known. Replacing Person 1 makes the wording neutral again until the link is checked.
 
+| Answering | Recorded as | "You" | Appendix C |
+|---|---|---|---|
+| The contact person | The contact person | Step 1; Person 1's questions too if listed first | Only if a representative is named |
+| A relative or friend | Someone helping | Never | Only if a representative is named |
+| Healthcare staff | Someone helping | Never | Only if a representative is named |
+| An authorized representative | An authorized representative | Never | Always |
+
+By voice, an answer the helper gives about themselves ("I was born in 1960", "my number is ...") is not recorded for the applicant.
+
 ## Traces and privacy
 
 Full rule traces contain answer values and are for synthetic development only (`/form-engine`; a test stops other code from using them). `projectTrace` / `projectExplanation` give a metadata-only view for later production use: which questions were consulted and which are open. It omits values, the value compared with, true/false results, record IDs, record counts and applicability, because each of these can reveal an answer. Nothing uses it yet.

@@ -86,7 +86,7 @@ describe("save state", () => {
     answer();
     expect((await screen.findByRole("alert")).textContent).toMatch(/changed somewhere else.*Your last action was not saved/);
     expect(status()).toBe("Not saved");
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(/^Is the contact person also/); // the latest state
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toMatch(/^Should (?:you|the contact person) be listed first/); // the latest state
     expect((await store.load()).sections[0]!.fields[0]).toMatchObject({ confirmed: "The contact person" });
   });
 });

@@ -348,6 +348,13 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     await fetch(`${API}/sessions/${sessionId}/application-changed`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
   }, []);
 
+  /** Asks the voice server to say the current question again. */
+  const repeatQuestion = useCallback(async () => {
+    const { sessionId, token } = active.current;
+    if (!sessionId || !token) return;
+    await fetch(`${API}/sessions/${sessionId}/repeat-question`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
+  }, []);
+
   const toggleMute = useCallback(() => {
     const tracks = active.current.mic?.getAudioTracks() ?? [];
     const next = !muted;
@@ -391,5 +398,6 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     stop,
     toggleMute,
     applicationChanged,
+    repeatQuestion,
   };
 }

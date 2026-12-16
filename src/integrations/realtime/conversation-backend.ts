@@ -46,8 +46,8 @@ export interface ConversationBackend {
   onResponseStarted?(responseId: string, basisTurn: number): void;
   /** IDs of pending values this reply reads back. */
   readBackIds(responseId: string, transcript: string, hasAudio: boolean): Promise<string[]>;
-  /** Asked after a reply without tool calls: it left out something the user must hear, so request one more. */
-  wantsAnotherReply?(): boolean;
+  /** Asked after every reply: it left out something the user must hear, so request one more. Must be bounded. */
+  wantsAnotherReply?(reply: { responseId: string; status: ResponseRecord["status"]; hasAudio: boolean; toolCalls: boolean }): boolean;
   /** A reply finished playing or was cut off. Returns whether a read-back was affected. */
   onPlayback(record: ResponseRecord, outcome: "delivered" | "interrupted", currentTurn: number): Promise<boolean>;
   execute(call: BackendCall): Promise<BackendResult>;

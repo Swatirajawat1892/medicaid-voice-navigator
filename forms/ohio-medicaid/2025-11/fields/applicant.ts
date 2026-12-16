@@ -1,4 +1,4 @@
-import { eq } from "../../../../src/core/form-engine/rule-types";
+import { eq, or } from "../../../../src/core/form-engine/rule-types";
 import type { FieldDef } from "../../../../src/core/form-engine/types";
 import { field, printed, src, unprinted } from "../define";
 
@@ -10,17 +10,21 @@ export const applicantFields: FieldDef[] = [
     id: "parties.respondent_role", section: "setup", type: "enum", origin: "engine", sources: [],
     ask: "Are you the contact person for this application, an authorized representative, or someone helping to fill it out?",
     options: unprinted(["contact_person", "The contact person"], ["authorized_representative", "An authorized representative"], ["helper", "Someone helping"]),
+    help: "The contact person is the adult in the family whom the agency contacts about this application. An authorized representative was chosen in writing, or legally appointed, to act for the applicant. Anyone else who fills it out with or for them, such as a relative or healthcare staff, is helping.",
   }),
   field({
     id: "parties.contact_is_person_1", section: "setup", type: "boolean", origin: "engine", sources: [],
-    ask: "Is the contact person also the first person who should be listed in the household?", relative: true,
+    ask: "Should the contact person be listed first in the household?", self: "Should you be listed first in the household?", relative: true,
+    help: "The form calls the person listed first Person 1. Everyone else is listed by how they are related to that person.",
     issues: [["step_1_subject", "The form says both that Step 1 is about “the person for whom you are applying” and that it is about “the contact person”. Nothing is copied between Step 1 and Person 1."]],
     notes: ["Step 1 may describe the applicant or the contact adult; Step 2 starts with 'yourself'. The form never links them, so the engine asks and copies nothing."],
   }),
   field({
     id: "parties.wants_authorized_representative", section: "setup", type: "boolean", origin: "engine", sources: [],
     ask: "Should an authorized representative be named for this application?", self: "Would you like to name an authorized representative who can act for you on this application?",
-    notes: ["The form has no question that activates Appendix C."],
+    when: or(eq("parties.respondent_role", "contact_person"), eq("parties.respondent_role", "helper")),
+    help: "An authorized representative is a trusted person who may talk about this application, see its information and act for the applicant. Helping to fill it out does not need one. Naming one needs Appendix C, signed by both people.",
+    notes: ["The form has no question that activates Appendix C.", "Not asked when the person answering is the authorized representative: Appendix C is needed then anyway."],
   }),
 
   field({ id: "applicant.first_name", section: S, type: "person_name", ask: "What is the contact person's first name?", self: "What is your first name?", sources: src([5, "Step 1 Q1", "First name"]) }),

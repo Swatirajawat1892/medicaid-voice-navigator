@@ -60,7 +60,7 @@ for (const size of SIZES) {
     await page.goto(`${URL_}/application`);
     await page.getByRole("button", { name: "Start a new application" }).click();
     await choose("Are you the contact person", "The contact person");
-    await choose("Is the contact person also", "Yes");
+    await choose("Should you be listed first", "Yes");
     await choose("Would you like to name an authorized representative", "No");
     await type("What is your first name?", "Maria");
     await shot("1-guided");

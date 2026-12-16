@@ -1,3 +1,12 @@
+const RELATIVES = ["mother", "mom", "father", "dad", "parents", "grandmother", "grandfather", "husband", "wife", "partner", "son", "daughter", "brother", "sister", "aunt", "uncle", "friend", "neighbor"];
+const STAFF = ["nurse", "social worker", "case worker", "caseworker", "case manager", "care coordinator", "medical assistant", "patient navigator", "healthcare worker", "health care worker", "application counselor", "hospital staff", "clinic staff", "discharge planner", "patient advocate"];
+/** Staff and relatives help; only a written or legal appointment makes an authorized representative (Appendix C, page 21). */
+const HELPING = [
+  ...RELATIVES.flatMap((r) => [`applying for my ${r}`, `apply for my ${r}`, `on behalf of my ${r}`, `for my ${r}`]), ...STAFF,
+  ...["a patient", "my patient", "the patient", "our patient", "someone else", "somebody else", "another person"].flatMap((x) => [`applying for ${x}`, `on behalf of ${x}`, `assisting ${x}`, `helping ${x}`, `for ${x}`]),
+  ...["hospital", "clinic", "patient", "nursing home", "healthcare", "health care"].map((x) => `${x} representative`), "work at the hospital", "work at a hospital", "work for the hospital", "work at the clinic", "work at a clinic", "work for the clinic", "work at the nursing home",
+];
+
 /**
  * Other ways people say the printed choices, for the voice grounding check.
  * This only decides whether a spoken answer clearly matches a choice; it never
@@ -7,10 +16,10 @@
 export const spokenChoices: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
   "parties.respondent_role": {
     contact_person: ["contact person", "the contact", "its for me", "its for myself", "for myself", "im applying for myself", "im the applicant", "i am the applicant", "im applying"],
-    authorized_representative: ["authorized representative", "representative", "legal guardian"],
-    helper: ["helping", "im helping", "helper", "helping someone", "just helping"],
+    authorized_representative: ["authorized representative", "representative", "legal guardian", "legally appointed", "power of attorney"],
+    helper: ["helping", "im helping", "helper", "helping someone", "just helping", ...HELPING],
   },
-  "person.sex": { male: ["man", "boy"], female: ["woman", "girl"] },
+  "person.sex": { male: ["man", "boy", /* how a single spoken "male" was transcribed */ "mail"], female: ["woman", "girl"] },
   "application.health_programs": {
     families: ["families", "family", "children", "adults", "medicaid for families", "adults children or families", "regular medicaid"],
     aged_blind_disabled: ["aged blind or disabled", "aged blind disabled", "blind", "disabled", "disability", "aged"],

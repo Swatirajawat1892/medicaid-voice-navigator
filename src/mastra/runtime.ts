@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { loadEnv, voiceConfigFromEnv } from "../config/env";
 import { listWritableFields } from "../core/form-engine/field-catalog";
 import { createExecutor } from "../core/harness/executor";
@@ -5,7 +7,7 @@ import { StudioTurnTracker } from "../core/harness/studio-turn-tracker";
 import { InMemoryApplicationStateRepository } from "../core/state/in-memory-repository";
 import type { TrustedScope } from "../core/state/types";
 import { createRealtimeCallsApi } from "../integrations/realtime/openai-calls";
-import { VoiceSessionManager } from "../integrations/realtime/voice-session-manager";
+import { type SessionReport, VoiceSessionManager } from "../integrations/realtime/voice-session-manager";
 import { applicationAccess } from "../server/applications/voice-runtime";
 
 /**
@@ -27,11 +29,22 @@ export const STUDIO_SCOPE: TrustedScope = {
 export const studioTurns = new StudioTurnTracker();
 export const studioReady = repo.createSession(STUDIO_SCOPE, listWritableFields().map((f) => f.fieldId));
 
+/** Metadata only. A problem with the file must never affect a call. */
+function saveDiagnostics(dir: string, report: SessionReport) {
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `voice-${new Date().toISOString().replace(/[:.]/g, "-")}.json`), JSON.stringify(report, null, 1));
+  } catch {
+    console.warn("Voice diagnostics could not be written.");
+  }
+}
+
 export const voiceSessions = new VoiceSessionManager({
   repo,
   execute,
   api: env.OPENAI_API_KEY ? createRealtimeCallsApi(env.OPENAI_API_KEY) : null,
   config: voiceConfigFromEnv(env),
   applications: applicationAccess,
+  ...(env.VOICE_DIAGNOSTICS_DIR ? { onEnded: (report: SessionReport) => saveDiagnostics(env.VOICE_DIAGNOSTICS_DIR!, report) } : {}),
 });
 voiceSessions.startSweeper();

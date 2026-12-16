@@ -107,3 +107,11 @@
 | An amount alone needs "before taxes" to be said, even though the question says it | The form needs gross pay and people often state take-home pay | Done (TASK-003D) |
 | A spoken nine-digit number outside phone, address, date and money questions is dropped and removed from the model's memory | It is probably an ID number, which voice must never collect | Done (TASK-003D) |
 | Server modules use relative imports | The Mastra bundler does not resolve the path aliases | Done (TASK-003D) |
+| The server words every question; the model only speaks it, and the spoken text is checked | "Ask in your own words" let the model skip the question (owner's microphone test) | Done (TASK-003D.1) |
+| One automatic repeat, then a message on the page with a button | No loops and no dead end. One was already the limit for read-backs | Done (TASK-003D.1) |
+| "Next question" is a request to hear the question, not to skip it | In the owner's test call it silently skipped the middle name | Done (TASK-003D.1) |
+| A yes/no question that was cut off does not count as asked | The yes may be about something else. Costs a repeat when the user answers over its last words | Done (TASK-003D.1), reviewer to confirm |
+| Replies that only record an answer are silent (text output) | What was said before the tool call was only filler | Done (TASK-003D.1) |
+| Healthcare staff and relatives are "Someone helping"; no extra role | The official form knows no staff role. Appendix C depends only on an authorized representative | Done (TASK-003D.1), reviewer to confirm |
+| An authorized representative is not asked whether one should be named | Appendix C is needed then anyway. Changes when this engine question applies, not an official one | Done (TASK-003D.1), reviewer to confirm |
+| "Person 1" is called "listed first in the household" in questions; the official term stays in the help text and on the form | Confusing when spoken. Meaning, tags and field IDs are unchanged | Done (TASK-003D.1) |

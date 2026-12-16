@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readAmounts, readDates, readDigits, readEmails, readFrequencies, readPayBasis, readPlainYesNo, readPostpone, readsAsZero, readYesNo } from "@/core/voice/speech";
+import { readAmounts, readDates, readDigits, readEmails, readFrequencies, readPayBasis, readPhoneDigits, readPlainYesNo, readPostpone, readsAsZero, readYesNo } from "@/core/voice/speech";
 
 describe("yes and no", () => {
   it.each([["Yes.", "yes"], ["Yeah, I do.", "yes"], ["I do.", "yes"], ["No.", "no"], ["No, I don't.", "no"], ["Not right now.", "no"], ["She doesn't.", "no"], ["Nobody does.", "no"],
@@ -42,4 +42,5 @@ describe("dates", () => {
 describe("digits and email", () => {
   it.each([["(614) 555-0100", "6145550100"], ["six one four, five five five, oh one zero zero", "6145550100"], ["614 555 01 00", "6145550100"], ["six one four triple five 0100", "6145550100"], ["my number", ""]])("%s", (t, v) => expect(readDigits(t)).toBe(v));
   it.each([["It's maria@example.org.", ["maria@example.org"]], ["maria at example dot org", ["maria@example.org"]], ["m dot example at example dot org", ["m.example@example.org"]], ["I'm at home", []]] as [string, string[]][])("%s", (t, v) => expect(readEmails(t)).toEqual(v));
+  it.each([["It's six fourteen. Five five five. Zero one zero zero.", "6145550100"], ["six fourteen, five fifty-five, oh one hundred", "6145550100"], ["eight hundred, 555, 0100", "8005550100"], ["614 555 0100", "6145550100"], ["six one four triple five 0100", "6145550100"]])("a phone number the way people say it: %s", (t, v) => expect(readPhoneDigits(t)).toBe(v));
 });
