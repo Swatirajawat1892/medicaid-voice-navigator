@@ -1052,3 +1052,32 @@ First audible reply 1236 / 2135 (n=39) grouped, 1397 / 2395 (n=41) one by one. T
 - A tab that disappears without closing its call can keep a call slot for up to about two minutes. At most three calls per voice server.
 
 **Review status:** awaiting the owner's retest (HUMAN_TESTING.md, S1-S10) and independent review.
+
+## 2026-12-16 — TASK-INT-001 Voice reliability and observability together — implemented on `feature/mastra-observability` (PR #1), awaiting review and owner microphone retest
+
+**Ancestry:** merge `15f6e3d` of `594cf32` (TASK-OBS-001) and `fd2b67d` (`main`, TASK-003D.2), common ancestor `b3b28d4`. Not merged into `main`. **Human acceptance is not complete.**
+
+**Conflicts:** none in the text. Five source files were changed by both sides and reviewed by hand. Three things did not fit although Git merged them: `assistant_stopped` had become `interruption`, confirmations had their own attempt numbers, and four new kinds of events and measurements were ignored by the telemetry. No package was changed.
+
+**Group confirmation:** 16 cases were written first and run on the unchanged code; 4 failed.
+| Found | Now |
+|---|---|
+| The first answer's result was unclear, and somebody edited on screen meanwhile: the second answer was confirmed at a state the user had never heard | Saving stops; the rest is read back again |
+| A partly saved group was reported to the model as confirmed | Reported as incomplete |
+| "CONFIRMED and saved" next to "Nothing was recorded", or while the result was unknown | Only one true statement |
+
+It stays one command per answer. When an atomic command becomes necessary: DECISIONS.md.
+
+**Addresses and recovery:** 11 further cases from the checklist; all passed without a change.
+
+**New events:** result of a group, start and parts of an address, answers left for or confirmed on the screen, possible speech, talk button. They change nothing in a call; a test compares what is sent and saved with telemetry on, off, failing and full.
+
+**Results:** 1,089 unit and 106 PostgreSQL tests, type check, lint, both builds and both walkthroughs without errors. 14 of 15 live runs passed. Details, the failed run, noise, speed and screenshots: [OBSERVABILITY.md](OBSERVABILITY.md).
+
+**A mistake on the way:** `test:walkthrough` pauses the database container of the Compose project. In this worktree that was the test database of the *other* checkout, for about 40 seconds. Nothing was lost. The worktree now names its own Compose file, and the script refuses to pause a database it is not testing.
+
+**Limitations**
+- One short word ("Stop") does not interrupt with the filter; voiced coughs, television and people nearby can.
+- Names spelled with long pauses are split into several turns and refused.
+- The limits of TASK-003D.2 and those listed in OBSERVABILITY.md still apply.
+

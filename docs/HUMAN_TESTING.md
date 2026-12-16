@@ -150,3 +150,38 @@ Each ended call writes one file with timings and how well speech was understood,
 | S8 | Cough, type and clear your throat while it speaks | It gets quieter for a moment and goes on. Note what still stops it |
 | S9 | Interrupt with a full sentence; then with only "stop" | The sentence stops it after about a second. "Stop" alone does not |
 | S10 | Press "Noisy place?", then hold the button and talk while it speaks | It stops at once and hears only you while you hold it |
+
+## TASK-INT-001: final retest (I1-I15)
+
+**Use made-up information only.** This replaces S1-S10. Start as in [OBSERVABILITY.md](OBSERVABILITY.md), "Start it", and add a folder for diagnostics:
+
+`VOICE_DIAGNOSTICS_DIR=$PWD/.smoke/voice-calls npm run dev:mastra`
+
+| # | Do / say | Expected |
+|---|---|---|
+| I1 | New application, Start voice, "I'm helping someone." | Read back once; "Yes" confirms it |
+| I2 | Answer at least 20 questions in a row | After every answer the next question comes by itself |
+| I3 | Give a full address in one sentence | The whole address is read back once, and says if there is no apartment or county |
+| I4 | At the next address question give only the street, then the rest as asked | Only missing parts are asked, then the whole address is read back |
+| I5 | At that read-back: "No, the ZIP code is ..." | Only the ZIP code changes; the whole address is read again |
+| I6 | First name, middle name, last name | One read-back for all, each spelled |
+| I7 | At a read-back say "Maybe", and at the next one "Yes" | It says what was unclear and reads again. The yes then counts |
+| I8 | Cough while it speaks | A short cough: it gets quieter for a moment and goes on. A long, voiced cough can still stop it; then it says its question again. Note which ones do |
+| I9 | Say a full sentence while it speaks | It stops after about a second |
+| I10 | Say only "Stop" while it speaks | **Known limit:** it does not stop. With `VOICE_INTERRUPTION=provider` it does, and so do coughs |
+| I11 | Press "Noisy place?", hold the button and talk while it speaks | It stops at once and hears you only while you hold |
+| I12 | Give three unclear replies to one read-back, then press Confirm on the page | It goes on; the value is confirmed on the page and not asked again |
+| I13 | Add another household member | Their answers stay apart from everybody else's |
+| I14 | End voice, reload the page, start again | It continues at the next open question |
+| I15 | Find the call in Studio, see below | Its turns, decisions and logs are there, without any of your words |
+
+**Find a call in Studio**
+1. Open **Traces**. Each call has one row named `voice.session`, at the time you pressed Start voice. Its turns are the rows "Realtime voice assistant (custom runtime)" above it.
+2. Open the `voice.session` row, then its span. Under metadata is the `sessionId` (`vs_...`).
+3. To see only this call, click **Filter traces**, choose `sessionId`, then `is`, paste the value and press Enter.
+4. For one turn, compare the time, or look for its `turnId`: `turn_1` is the first thing you said. "Where to look" in OBSERVABILITY.md says which entry answers which question.
+5. **Logs** shows the decisions in order. Opening an entry leads to its trace.
+
+To report a problem, send the `sessionId`, the turn and the diagnostics file. They contain no words. **Copy transcript** does contain them: use it only with made-up information.
+
+Human acceptance is complete only when you have done this.

@@ -79,7 +79,7 @@ Now `authorizeLocked` runs **after** the lock is held: a new statement, compared
 3. The application still has the revision of that reply.
 4. Everything the user said after it, in accepted turns, is a clear yes. "Yes, she is my daughter" counts if every further word is in the sentence that was read back.
 
-For several answers read back together, 1 to 3 hold for the exact set: if one candidate changes, a new read-back is needed. Each answer is saved by its own command, and only those PostgreSQL took are called confirmed. If saving stops halfway, the rest stay candidates.
+For several answers read back together, 1 to 3 hold for the exact set: if one candidate changes, a new read-back is needed. Each answer is saved by its own command, and only those PostgreSQL took are called confirmed. If saving stops halfway, the rest stay candidates and are read back again. Saving stops at the first refusal, at an unclear result that can't be cleared up, and when the application has a revision that is not from this group: the yes was about the state that was read back (TASK-INT-001). A part is never reported as the whole.
 
 Asking again always means a new complete read-back, never "is that right, yes or no?".
 
