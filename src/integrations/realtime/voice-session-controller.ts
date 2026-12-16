@@ -37,6 +37,14 @@ export interface TimelineEntry {
   recordId?: string;
   /** For response_done: output item types and content kinds (metadata only, no content). */
   items?: string;
+  /** Confirmation, revision and structured answers: see ConversationEvent. Metadata only. */
+  attempt?: number;
+  candidates?: string;
+  turns?: string;
+  retry?: number;
+  readBack?: string;
+  origin?: string;
+  parts?: string;
   /** For audio_started: ms from the last speech_stopped receipt (backend-observed, not playback). */
   sinceSpeechStoppedMs?: number;
 }
@@ -54,6 +62,8 @@ export interface InputTurnDiagnostics {
   decision: "pending" | "accepted" | "rejected" | "clarify";
   reason: string | null;
   interruptedAssistant: boolean;
+  /** It began while the assistant was speaking. */
+  overlappedAssistant: boolean;
   responseId: string | null;
   itemState: "in_context" | "delete_requested" | "deleted" | "delete_failed" | "replaced_by_text";
   /** Text input mode: replacement progress (delete ack -> create ack). */
@@ -78,6 +88,7 @@ interface Candidate {
   decision: InputTurnDiagnostics["decision"];
   reason: string | null;
   interruptedAssistant: boolean;
+  overlappedAssistant: boolean;
   /** A response was requested for this turn, or a newer turn superseded it. */
   handled: boolean;
   responseId: string | null;
@@ -89,9 +100,14 @@ interface Candidate {
   forcedPropose: boolean;
 }
 
-const MAX_TIMELINE = 300;
+const MAX_TIMELINE = 3000;
 const MAX_CANDIDATES = 20;
 const MAX_ORPHANS = 10;
+const MAX_ARCHIVED_TURNS = 400;
+/** Noise that cut the assistant off: how often in a row it says its question again by itself. */
+const MAX_RESUMES = 3;
+/** After a change on screen made the current question obsolete: wait until the edits stop before asking the next one. */
+const EDITS_SETTLE_MS = 1500;
 /** Max wait for each provider acknowledgement while replacing audio with text. */
 const REPLACE_ACK_TIMEOUT_MS = 3000;
 export interface ControllerDeps {
@@ -111,6 +127,11 @@ export interface ControllerDeps {
   gate?: "guarded" | "off";
   /** Guarded only: replace an accepted audio item with its transcript text. */
   inputMode?: "audio" | "text";
+  /**
+   * "controlled": the page holds sounds back while the assistant speaks (public/speech-gate.js), so
+   * what arrives here is speech that lasted. "provider": every sound arrives and stops the assistant.
+   */
+  interruption?: "provider" | "controlled";
 }
 
 /**
@@ -147,7 +168,12 @@ export class VoiceSessionController {
   private speechEndAudioMs: number | null = null;
   private assistantInterrupted = false;
   private clarifyStreak = 0;
-  private resumeUsed = false;
+  private resumes = 0;
+  private playing = false;
+  private speechOverlaps = false;
+  private editTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly archived: InputTurnDiagnostics[] = [];
+  private readonly maxResumes: number;
   private greetingRequested = false;
   private responseActive = false;
   private responsePending: { kind: ResponseKind; candidate: Candidate | null; eventId: string } | null = null;
@@ -165,6 +191,7 @@ export class VoiceSessionController {
     if (!deps.backend && !(deps.scope && deps.repo && deps.execute)) throw new Error("VoiceSessionController needs a backend");
     this.backend = deps.backend ?? new FirstNameBackend({ scope: deps.scope!, repo: deps.repo!, execute: deps.execute! });
     this.gate = deps.gate ?? "off";
+    this.maxResumes = deps.interruption === "controlled" ? MAX_RESUMES : 1;
     this.inputMode = deps.inputMode ?? "audio";
     this.waitMs = deps.transcriptWaitMs ?? 3000;
   }
@@ -208,13 +235,10 @@ export class VoiceSessionController {
   }
 
   /** After on-screen input: one response so the model reads the value back. */
-  requestUiFollowUp(o: { interrupt?: boolean; reason?: string } = {}): void {
+  requestUiFollowUp(o: { interrupt?: boolean } = {}): void {
     if (this.closed) return;
     if (o.interrupt) {
-      // What is being said may be out of date: stop it, like an interruption by the user.
-      if (this.responseActive) this.deps.send({ type: "response.cancel" });
-      this.deps.send({ type: "output_audio_buffer.clear" });
-      this.record({ kind: "assistant_stopped", reason: o.reason ?? "application_changed" });
+      this.stopAssistant("repeat_requested");
     }
     if (!this.guarded) {
       if (this.deps.send({ type: "response.create" }) !== false) this.record({ kind: "response_requested", reason: "ui_follow_up" });
@@ -225,9 +249,44 @@ export class VoiceSessionController {
     void this.handle({ type: "gate.flush" });
   }
 
+  /** The page saved something. The backend decides whether that concerns the conversation at all. */
+  async applicationChanged(): Promise<void> {
+    if (this.closed) return;
+    const effect = (await this.backend.onApplicationChanged?.()) ?? "obsolete";
+    this.record({ kind: "application_change_notice", status: effect });
+    if (effect !== "obsolete" || this.closed) {
+      // Another edit while waiting: wait again, then speak once.
+      if (effect === "quiet" && this.editTimer) this.afterEdits();
+      return;
+    }
+    this.stopAssistant("application_changed");
+    this.afterEdits();
+  }
+  private afterEdits() {
+    if (this.editTimer) clearTimeout(this.editTimer);
+    this.editTimer = setTimeout(() => {
+      this.editTimer = null;
+      this.retryReply = true;
+      void this.handle({ type: "gate.flush" });
+    }, EDITS_SETTLE_MS);
+    this.editTimer.unref?.();
+  }
+
+  /** The user holds the talk button: they want to speak now. */
+  interruptNow(): void {
+    if (!this.closed && (this.playing || this.responseActive)) this.stopAssistant("push_to_talk");
+  }
+  private stopAssistant(source: "application_changed" | "push_to_talk" | "repeat_requested") {
+    if (!this.playing && !this.responseActive) return;
+    if (this.responseActive) this.deps.send({ type: "response.cancel" });
+    this.deps.send({ type: "output_audio_buffer.clear" });
+    this.record({ kind: "interruption", reason: source });
+  }
+
   /** Session ended: no further sends, no pending timers. */
   close(): void {
     this.closed = true;
+    if (this.editTimer) clearTimeout(this.editTimer);
     for (const c of this.candidates.values()) {
       if (c.timer) clearTimeout(c.timer);
       if (c.replaceTimer) clearTimeout(c.replaceTimer);
@@ -235,8 +294,11 @@ export class VoiceSessionController {
     this.wakeAll();
   }
 
-  inputTurns(): InputTurnDiagnostics[] {
-    return [...this.candidates.values()].map((c) => ({
+  inputTurns(o: { all?: boolean } = {}): InputTurnDiagnostics[] {
+    return [...(o.all ? this.archived : []), ...[...this.candidates.values()].map((c) => this.describe(c))];
+  }
+  private describe(c: Candidate): InputTurnDiagnostics {
+    return {
       turnId: `turn_${c.seq}`,
       itemId: c.itemId,
       committedAtMs: c.committedAtMs,
@@ -248,11 +310,12 @@ export class VoiceSessionController {
       decision: c.decision,
       reason: c.reason,
       interruptedAssistant: c.interruptedAssistant,
+      overlappedAssistant: c.overlappedAssistant,
       responseId: c.responseId,
       itemState: c.itemState,
       textReplace: c.textReplace,
       forcedPropose: c.forcedPropose,
-    }));
+    };
   }
 
   private async process(event: ServerEvent): Promise<void> {
@@ -280,7 +343,8 @@ export class VoiceSessionController {
         this.speechActive = true;
         this.speechStartAudioMs = num("audio_start_ms");
         this.speechEndAudioMs = null;
-        this.record({ kind: "user_speech_started" });
+        this.speechOverlaps = this.playing;
+        this.record({ kind: "user_speech_started", ...(this.playing ? { status: "assistant_speaking" } : {}) });
         return;
       case "input_audio_buffer.speech_stopped":
         this.lastSpeechStoppedAt = this.deps.clock();
@@ -368,6 +432,7 @@ export class VoiceSessionController {
         const responseId = str("response_id");
         if (!responseId) return;
         this.tracker.onPlaybackStarted(responseId);
+        this.playing = true;
         const since = this.lastSpeechStoppedAt === null ? undefined : Math.round(this.deps.clock() - this.lastSpeechStoppedAt);
         this.record({ kind: "model_audio_started", responseId, ...(since !== undefined ? { sinceSpeechStoppedMs: since } : {}) });
         return;
@@ -376,7 +441,11 @@ export class VoiceSessionController {
         await this.onBufferEnded(str("response_id"), "delivered");
         return;
       case "output_audio_buffer.cleared":
-        if (this.speechActive) this.assistantInterrupted = true;
+        if (this.speechActive) {
+          this.assistantInterrupted = true;
+          // Over WebRTC the provider does this at the first detected sound, also with interrupt_response: false (TASK-003D.2).
+          if (this.playing) this.record({ kind: "interruption", reason: "speech_detected" });
+        }
         await this.onBufferEnded(str("response_id"), "interrupted");
         return;
       case "conversation.item.truncated":
@@ -433,6 +502,7 @@ export class VoiceSessionController {
       decision: "pending",
       reason: null,
       interruptedAssistant: this.assistantInterrupted,
+      overlappedAssistant: this.speechOverlaps,
       handled: false,
       responseId: null,
       itemState: "in_context",
@@ -511,7 +581,7 @@ export class VoiceSessionController {
 
     if (decision === "accepted") {
       this.clarifyStreak = 0;
-      this.resumeUsed = false;
+      this.resumes = 0;
       if (this.inputMode === "text") this.replaceWithText(c);
     } else {
       this.deleteItem(c);
@@ -611,8 +681,8 @@ export class VoiceSessionController {
     const newestRejected = [...all].reverse().find((c) => !c.handled);
     if (newestRejected) {
       for (const c of all) c.handled = true;
-      if (all.some((c) => c.seq >= newestRejected.seq && c.interruptedAssistant) && !this.resumeUsed) {
-        this.resumeUsed = true;
+      if (all.some((c) => c.seq >= newestRejected.seq && c.interruptedAssistant) && this.resumes < this.maxResumes) {
+        this.resumes++;
         this.pendingContinuation = null;
         await this.requestResponse("resume", newestRejected);
         return;
@@ -722,6 +792,8 @@ export class VoiceSessionController {
       const oldest = this.candidates.keys().next().value as string;
       const c = this.candidates.get(oldest)!;
       if (c.timer) clearTimeout(c.timer);
+      this.archived.push(this.describe(c));
+      if (this.archived.length > MAX_ARCHIVED_TURNS) this.archived.shift();
       this.candidates.delete(oldest);
     }
   }
@@ -733,6 +805,7 @@ export class VoiceSessionController {
   private async onBufferEnded(eventResponseId: string | undefined, outcome: "delivered" | "interrupted") {
     const records = outcome === "delivered" ? this.tracker.onBufferStopped() : this.tracker.onBufferCleared();
     this.record({ kind: outcome === "delivered" ? "model_audio_delivered" : "model_audio_interrupted", ...(eventResponseId ? { responseId: eventResponseId } : {}) });
+    this.playing = false;
     const userTurnSeq = this.tracker.currentUserTurnSeq;
     for (const r of records) {
       if (await this.backend.onPlayback(r, outcome, userTurnSeq)) {

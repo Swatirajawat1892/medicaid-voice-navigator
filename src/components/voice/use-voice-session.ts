@@ -2,19 +2,25 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { captionReducer, initialCaptionState } from "./caption-model";
+import { createMicGate, type MicGate } from "./speech-gate";
 import { PlaybackMonitor, type PlaybackMetricKind } from "./playback-monitor";
-import type { Phase, SessionSnapshot } from "./types";
+import type { InputTurnView, Phase, SessionSnapshot } from "./types";
 
 const API = "/voice-api"; // Next.js rewrite -> Mastra /voice/*
 const POLL_MS = 500;
 const CAPTION_TICK_MS = 50;
 /** Fallback if the server does not send constraints (it always should). */
+/** The assistant gets quieter, not silent, while somebody speaks: the server decides whether it stops. */
+const DUCKED_VOLUME = 0.4;
+/** After letting go of the talk button the microphone stays open briefly, so that the last sound is not cut off. */
+const RELEASE_MS = 300;
 const DEFAULT_MIC = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 
 /** Every RTCPeerConnection this page created and has not closed (diagnostics: detect leaks). */
 const livePeerConnections = new Set<RTCPeerConnection>();
 
 type MicConstraints = typeof DEFAULT_MIC;
+type MicSettings = MicConstraints & { speechGate?: boolean };
 
 interface Active {
   attempt: number;
@@ -24,6 +30,10 @@ interface Active {
   dc: RTCDataChannel | null;
   mic: MediaStream | null;
   monitor: PlaybackMonitor | null;
+  gate: MicGate | null;
+  /** The assistant is audible, or its audio is still arriving. */
+  streaming: boolean;
+  audible: boolean;
   poll: ReturnType<typeof setInterval> | null;
   tick: ReturnType<typeof setInterval> | null;
 }
@@ -47,6 +57,12 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
+  /** Hold-to-talk: the microphone is open only while the button is held. For noisy places. */
+  const [holdToTalk, setHoldToTalk] = useState(false);
+  const [talking, setTalking] = useState(false);
+  const release = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Gate decisions of the whole call; the snapshot has only the latest. */
+  const [turns, setTurns] = useState<Record<string, InputTurnView>>({});
   const [userSpeaking, setUserSpeaking] = useState(false);
   const [modelAudioStreaming, setModelAudioStreaming] = useState(false);
   const [playbackAudible, setPlaybackAudible] = useState(false);
@@ -63,16 +79,32 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
   const bindAudio = useCallback((el: HTMLAudioElement | null) => {
     audioRef.current = el;
   }, []);
-  const active = useRef<Active>({ attempt: 0, sessionId: null, token: null, pc: null, dc: null, mic: null, monitor: null, poll: null, tick: null });
+  const active = useRef<Active>({ attempt: 0, sessionId: null, token: null, pc: null, dc: null, mic: null, monitor: null, gate: null, streaming: false, audible: false, poll: null, tick: null });
 
   const headers = () => ({ "x-voice-session-token": active.current.token ?? "" });
+
+  const setVolume = (v: number) => { if (audioRef.current) audioRef.current.volume = v; };
+  const tellGate = useCallback((s: { streaming?: boolean; audible?: boolean }) => {
+    const a = active.current;
+    Object.assign(a, s);
+    a.gate?.setSpeaking(a.streaming || a.audible);
+    if (!a.streaming && !a.audible) setVolume(1);
+  }, []);
+  const sendMetric = useCallback((kind: string, valueMs: number) => {
+    const { sessionId, token } = active.current;
+    if (!sessionId || !token) return;
+    void fetch(`${API}/sessions/${sessionId}/client-metrics`, { method: "POST", headers: { "x-voice-session-token": token, "Content-Type": "application/json" }, body: JSON.stringify({ kind, valueMs: Math.min(60_000, Math.max(0, Math.round(valueMs))) }) }).catch(() => undefined);
+  }, []);
 
   const fetchState = useCallback(async () => {
     const { sessionId, token } = active.current;
     if (!sessionId || !token) return;
     try {
       const res = await fetch(`${API}/sessions/${sessionId}/state`, { headers: { "x-voice-session-token": token }, cache: "no-store" });
-      if (res.ok) setSnapshot((await res.json()) as SessionSnapshot);
+      if (!res.ok) return;
+      const next = (await res.json()) as SessionSnapshot;
+      setSnapshot(next);
+      setTurns((t) => ({ ...t, ...Object.fromEntries(next.inputTurns.map((x) => [x.itemId, x])) }));
     } catch {
       /* transient; next poll retries */
     }
@@ -99,11 +131,14 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
         break;
       case "output_audio_buffer.started":
         setModelAudioStreaming(true);
+        tellGate({ streaming: true });
         break;
       case "output_audio_buffer.stopped":
+        tellGate({ streaming: false });
         setModelAudioStreaming(false);
         break;
       case "output_audio_buffer.cleared":
+        tellGate({ streaming: false });
         setModelAudioStreaming(false);
         break;
       case "error": {
@@ -112,13 +147,14 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
         break;
       }
     }
-  }, []);
+  }, [tellGate]);
 
   const cleanup = useCallback(() => {
     const a = active.current;
     if (a.poll) clearInterval(a.poll);
     if (a.tick) clearInterval(a.tick);
     a.monitor?.stop();
+    a.gate?.close();
     try {
       a.dc?.close();
     } catch {
@@ -128,8 +164,11 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     a.pc?.close();
     if (a.pc) livePeerConnections.delete(a.pc);
     a.mic?.getTracks().forEach((t) => t.stop());
-    if (audioRef.current) audioRef.current.srcObject = null;
-    Object.assign(a, { pc: null, dc: null, mic: null, monitor: null, poll: null, tick: null });
+    if (audioRef.current) {
+      audioRef.current.srcObject = null;
+      audioRef.current.volume = 1;
+    }
+    Object.assign(a, { pc: null, dc: null, mic: null, monitor: null, gate: null, streaming: false, audible: false, poll: null, tick: null });
     dispatchCaption({ type: "audible", audible: false });
     setUserSpeaking(false);
     setModelAudioStreaming(false);
@@ -175,6 +214,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
         channelCount: int(settings.channelCount),
       },
       requested,
+      speechGate: active.current.gate !== null,
     };
     setMicInfo({ label: tracks[0]?.label ?? "", ...report });
     await fetch(`${API}/sessions/${sessionId}/client-audio`, {
@@ -193,12 +233,13 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     dispatchCaption({ type: "reset" });
     setMetrics([]);
     setSnapshot(null);
+    setTurns({});
     setMuted(false);
 
     // The server owns the audio configuration, including mic constraints, so
     // the session is created before the microphone is opened.
     setPhase("connecting");
-    let body: { sessionId?: string; sessionToken?: string; error?: string; mic?: MicConstraints };
+    let body: { sessionId?: string; sessionToken?: string; error?: string; mic?: MicSettings };
     try {
       const created = await openSession();
       body = (await created.json()) as typeof body;
@@ -209,7 +250,8 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     if (stale()) return;
     active.current.sessionId = body.sessionId;
     active.current.token = body.sessionToken;
-    const requested: MicConstraints = { ...DEFAULT_MIC, ...(body.mic ?? {}), echoCancellation: true, noiseSuppression: true };
+    const { speechGate = false, ...constraints } = body.mic ?? {};
+    const requested: MicConstraints = { ...DEFAULT_MIC, ...constraints, echoCancellation: true, noiseSuppression: true };
 
     setPhase("requesting_mic");
     let mic: MediaStream;
@@ -221,6 +263,21 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     }
     if (stale()) return mic.getTracks().forEach((t) => t.stop());
     active.current.mic = mic;
+    if (speechGate) {
+      const gate = await createMicGate(mic, (e) => {
+        if (e.kind === "perhaps_speech") return setVolume(DUCKED_VOLUME);
+        setVolume(1);
+        if (e.kind === "sound_held") return sendMetric("sound_held", e.ms);
+        sendMetric(e.reason, e.ms);
+        if (e.reason === "sustained_speech") active.current.monitor?.markSpeechPassed(e.sinceOnsetMs);
+      });
+      if (stale()) {
+        gate?.close();
+        return mic.getTracks().forEach((t) => t.stop());
+      }
+      active.current.gate = gate;
+    }
+    if (holdToTalk) mic.getAudioTracks().forEach((t) => (t.enabled = false));
     setPhase("connecting");
 
     try {
@@ -241,14 +298,11 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
           (kind, valueMs) => {
             const rounded = Math.round(valueMs);
             setMetrics((m) => [...m.slice(-39), { kind, valueMs: rounded, at: Date.now() }]);
-            void fetch(`${API}/sessions/${active.current.sessionId}/client-metrics`, {
-              method: "POST",
-              headers: { ...headers(), "Content-Type": "application/json" },
-              body: JSON.stringify({ kind, valueMs: rounded }),
-            }).catch(() => undefined);
+            sendMetric(kind, rounded);
           },
           (audible) => {
             setPlaybackAudible(audible);
+            tellGate({ audible });
             dispatchCaption({ type: "audible", audible });
           },
         );
@@ -262,7 +316,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
         if (pc.connectionState === "failed") void fail("WEBRTC_FAILED");
         if (pc.connectionState === "disconnected") setError("WEBRTC_DISCONNECTED");
       };
-      for (const track of mic.getAudioTracks()) pc.addTrack(track, mic);
+      for (const track of active.current.gate ? [active.current.gate.track] : mic.getAudioTracks()) pc.addTrack(track, mic);
 
       const dc = pc.createDataChannel("oai-events"); // must exist before the offer
       active.current.dc = dc;
@@ -286,7 +340,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     } catch {
       if (!stale()) await fail("CONNECT_FAILED");
     }
-  }, [fail, fetchState, onServerEvent, openSession, reportClientAudio]);
+  }, [fail, fetchState, onServerEvent, openSession, reportClientAudio, holdToTalk, sendMetric, tellGate]);
 
   /** Deliberate typed input of the first name (becomes a proposal, not a confirmation). */
   const proposeTyped = useCallback(
@@ -355,6 +409,28 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     await fetch(`${API}/sessions/${sessionId}/repeat-question`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
   }, []);
 
+  const micOn = (on: boolean) => active.current.mic?.getAudioTracks().forEach((t) => (t.enabled = on));
+  const toggleHoldToTalk = useCallback(() => {
+    const next = !holdToTalk;
+    micOn(!next);
+    setMuted(false);
+    setTalking(false);
+    setHoldToTalk(next);
+  }, [holdToTalk]);
+  /** Pressing also stops the assistant at once. */
+  const talk = useCallback((down: boolean) => {
+    if (release.current) clearTimeout(release.current);
+    setTalking(down);
+    if (!down) {
+      release.current = setTimeout(() => { micOn(false); active.current.gate?.setForced(false); }, RELEASE_MS);
+      return;
+    }
+    micOn(true);
+    active.current.gate?.setForced(true);
+    const { sessionId, token } = active.current;
+    if (sessionId && token) void fetch(`${API}/sessions/${sessionId}/interrupt`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
+  }, []);
+
   const toggleMute = useCallback(() => {
     const tracks = active.current.mic?.getAudioTracks() ?? [];
     const next = !muted;
@@ -399,5 +475,10 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     toggleMute,
     applicationChanged,
     repeatQuestion,
+    holdToTalk,
+    toggleHoldToTalk,
+    talking,
+    talk,
+    turns,
   };
 }

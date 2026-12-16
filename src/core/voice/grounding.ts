@@ -3,6 +3,7 @@ import { US_STATES } from "../form-engine/value-normalizer";
 import { evaluateProposalSupport, normalizeWords, type UtteranceTurn } from "../harness/confirmation-evidence";
 import { resolveNameEvidence, sameName } from "../harness/name-evidence";
 import { valueTokenMinProb } from "../transcript/quality";
+import { readAddress } from "./address";
 import { hasPhrase, readAmounts, readDates, readDigits, readEmails, readFrequencies, readPayBasis, readPhoneDigits, readPlainYesNo, readPostpone, readsAsZero, readYesNo } from "./speech";
 
 /**
@@ -123,6 +124,17 @@ function doubtfulWords(t: UtteranceTurn): boolean {
   }
   return words.some((w) => w.p < MIN_VALUE_TOKEN_PROB && normalizeWords(w.text).some((x) => !NO_ANSWER.has(x)));
 }
+
+/** The words that carry this part of an answer were transcribed with little confidence. Null: judge by all words. */
+export function doubtfulIn(t: UtteranceTurn, part: string | null): boolean {
+  if (part === null) return doubtfulWords(t);
+  const p = valueTokenMinProb(t.logprobs, part);
+  if (p !== null) return p < MIN_VALUE_TOKEN_PROB;
+  // Spoken differently than written ("four three zero ..."): any doubtful word may belong to it.
+  return doubtfulWords(t);
+}
+/** Every word of the value was said, in order and together. */
+export const heardTogether = (said: string, value: string): boolean => saidTogether(said, value);
 
 function groundName(i: GroundingInput): Grounding {
   if (typeof i.value !== "string") return no("INVALID_VALUE", "Ask for the name again.");
@@ -328,6 +340,8 @@ function groundText(i: GroundingInput): Grounding {
   // "Hello, who's on the way?" answers nothing.
   if (i.turns.at(-1)!.transcript!.includes("?")) return no("NOT_WHAT_WAS_SAID", "The user asked something instead of answering. Respond to it and ask the question again.");
   if (!value) return no("INVALID_VALUE", "Ask the question again.");
+  // "Yes." to "How is June related to you?" is no relationship.
+  if (readYesNo(value) !== "unclear" && readPlainYesNo(value) !== "unclear") return no("NOT_WHAT_WAS_SAID", "The user only said yes or no. Ask the question again.");
   const turns = i.turns.slice(-2);
   const t = [...turns].reverse().find((x) => saidTogether(x.transcript!, value));
   if (!t) return no("NOT_WHAT_WAS_SAID", "Say what you heard is not clear and ask the user to repeat it.");
@@ -398,6 +412,7 @@ export function soundsLikeAnswer(i: Omit<GroundingInput, "value">): boolean {
     case "record_refs": return readPeople(latest, i.people, i.speakerIsPrimary).ids.length > 0;
     case "phone": return readPhoneDigits(latest).length >= 7;
     case "email": return readEmails(latest).length > 0;
+    case "address": return Object.keys(readAddress(latest, null)).length > 0;
     default: return false;
   }
 }

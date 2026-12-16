@@ -5,6 +5,7 @@ import { type ApplicationView, projectApplication } from "@/core/application/vie
 import { createFormState, type FormState, getAnswer } from "@/core/form-engine";
 import type { UtteranceTurn } from "@/core/harness/confirmation-evidence";
 import { ApplicationConversation, type ApplicationPort, type ConversationEvent, type Reply } from "@/core/voice/conversation";
+import type { ConfirmationPlan } from "@/core/voice/policy";
 import { ohioMedicaidRegistry as reg } from "@forms/ohio-medicaid/2025-11";
 import { spokenChoices } from "@forms/ohio-medicaid/2025-11/voice";
 import { commandIdFor } from "@/server/applications/voice-port";
@@ -53,9 +54,10 @@ export function memoryApplication(initial: FormState = createFormState(reg)) {
 export type MemoryApplication = ReturnType<typeof memoryApplication>;
 
 /** SYNTHETIC. A conversation with a scripted assistant that says exactly what its instructions ask for. */
-export async function talk(app: MemoryApplication = memoryApplication()) {
+export async function talk(app: MemoryApplication = memoryApplication(), plan?: ConfirmationPlan) {
   const events: ConversationEvent[] = [];
-  const c = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, record: (e) => events.push(e), commandId: (a) => commandIdFor("binding", a) });
+  const call = `call ${randomUUID()}`; // every call has its own binding
+  const c = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, record: (e) => events.push(e), commandId: (a) => commandIdFor(call, a), ...(plan ? { plan } : {}) });
   const turns: UtteranceTurn[] = [];
   let replies = 0;
   let calls = 0;

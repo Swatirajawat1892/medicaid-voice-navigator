@@ -44,6 +44,8 @@ const HEDGES = new Set([
 ]);
 const AFFIRM_WORDS = new Set(["yes", "yeah", "yep", "yup", "correct", "exactly", "absolutely", "definitely", "affirmative", "perfect", "right"]);
 const AFFIRM_PHRASES = ["thats right", "that is right", "you got it", "thats it", "that is it", "spot on", "sounds right", "thats correct", "that is correct", "sounds good"];
+/** "Yes, that's right, let's proceed": wanting to go on takes nothing back. */
+const GO_ON = ["lets proceed", "lets continue", "lets go on", "lets move on", "lets keep going", "please continue", "please proceed", "go ahead", "move on", "go on", "next question", "we can continue", "you can continue", "continue", "proceed"];
 /** Words that may accompany a yes without changing its meaning. */
 const ACK_GLUE = new Set([
   "um", "uh", "er", "erm", "hmm", "ah", "oh", "well", "so", "okay", "ok", "thank", "thanks", "you", "please", "that", "thats", "is",
@@ -96,10 +98,11 @@ function withoutValue(words: string[], value: string | undefined): string[] {
  * content ("Yes, my brother is coming tomorrow") is uncertain, never a yes.
  * Questions, hedges and negations are never affirmative.
  */
-export function classifyAcknowledgement(text: string, value?: string): EvidenceDecision {
+export function classifyAcknowledgement(text: string, value?: string, statement?: string): EvidenceDecision {
   const raw = text.trim();
   const words = normalizeWords(raw);
   if (words.length === 0) return { verdict: "uncertain", reason: "empty" };
+  if (statement && repeatsStatement(raw, words, statement)) return { verdict: "affirmative", reason: "affirmative_statement" };
   if (words.some((w) => NEGATIONS.has(w))) return { verdict: "negative", reason: "negation" };
   if (raw.includes("?")) return { verdict: "uncertain", reason: "question" };
   if (words.some((w) => HEDGES.has(w))) return { verdict: "uncertain", reason: "hedge" };
@@ -112,6 +115,7 @@ export function classifyAcknowledgement(text: string, value?: string): EvidenceD
       joined = joined.replaceAll(` ${p} `, " ");
     }
   }
+  for (const p of GO_ON) joined = joined.replaceAll(` ${p} `, " ");
   const rest = joined.trim().split(/\s+/).filter(Boolean);
   if (rest.some((w) => AFFIRM_WORDS.has(w))) affirmed = true;
   if (!affirmed) return { verdict: "uncertain", reason: "no_clear_yes" };
@@ -120,12 +124,30 @@ export function classifyAcknowledgement(text: string, value?: string): EvidenceD
   return { verdict: "affirmative", reason: "affirmative" };
 }
 
+const PRONOUNS = new Set(["i", "im", "we", "you", "he", "hes", "she", "shes", "they", "theyre", "it", "its", "my", "our", "your", "his", "her", "hers", "their", "am", "are", "is", "was", "were", "do", "does", "did", "will", "has", "have", "that", "thats", "this"]);
+const CONTRACTED = new Set(["dont", "doesnt", "didnt", "isnt", "arent", "wasnt", "werent", "wont", "hasnt", "havent"]);
+/**
+ * "Yes, she is my daughter" to "... I have daughter. Is that right?": a yes
+ * followed only by words of the sentence that was read back. A "not" counts as
+ * repeating only if that sentence says "not" too, and never in "not right".
+ */
+function repeatsStatement(raw: string, words: readonly string[], statement: string): boolean {
+  if (raw.includes("?") || !["yes", "yeah", "yep", "yup", "correct"].includes(words[0]!) || words.length < 2 || words.length > MAX_WORDS + 8) return false;
+  const text = ` ${words.join(" ")} `;
+  if (words.some((w) => HEDGES.has(w) || ["no", "nope", "nah", "wrong", "incorrect", "never", "mistake"].includes(w)) || / not (?:right|correct|true|it|that|quite|really) | not $/.test(text)) return false;
+  const known = new Set(normalizeWords(statement));
+  const negated = known.has("not");
+  let rest = text;
+  for (const p of GO_ON) rest = rest.replaceAll(` ${p} `, " ");
+  return rest.trim().split(" ").every((w) => (w === "not" || CONTRACTED.has(w) ? negated : AFFIRM_WORDS.has(w) || ACK_GLUE.has(w) || PRONOUNS.has(w) || known.has(w)));
+}
+
 /**
  * Evaluates evidence for one proposal. For utterances, only user turns after
  * the delivered read-back count, and all of them are combined (server VAD can
  * split one reply such as "No, | that's wrong" into two turns).
  */
-export function evaluateEvidence(evidence: ConfirmationEvidence | undefined, afterUserTurnSeq: number | null, value?: string): EvidenceDecision {
+export function evaluateEvidence(evidence: ConfirmationEvidence | undefined, afterUserTurnSeq: number | null, value?: string, statement?: string): EvidenceDecision {
   if (!evidence) return { verdict: "uncertain", reason: "no_evidence" };
   if (evidence.kind === "ui_click") return { verdict: "affirmative", reason: "ui_click" };
   if (evidence.kind === "typed") return { verdict: "uncertain", reason: "typed_value_is_not_confirmation" };
@@ -140,7 +162,7 @@ export function evaluateEvidence(evidence: ConfirmationEvidence | undefined, aft
   if (turns.some((t) => t.status !== "completed" || t.transcript === null)) return { verdict: "uncertain", reason: "transcript_unavailable" };
   const combined = turns.map((t) => t.transcript).join(" ");
   // A clear negation anywhere wins over transcript-quality doubts.
-  const decision = classifyAcknowledgement(combined, value);
+  const decision = classifyAcknowledgement(combined, value, statement);
   if (decision.verdict === "negative") return decision;
   if (turns.some((t) => t.quality?.uncertain)) return { verdict: "uncertain", reason: "transcript_uncertain" };
   return decision;

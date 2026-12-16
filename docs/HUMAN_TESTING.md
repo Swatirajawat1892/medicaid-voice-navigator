@@ -133,3 +133,20 @@ Each ended call writes one file with timings and how well speech was understood,
 | R8 | Say an address with a unit number | The read-back contains every part. Say no if one is wrong |
 | R9 | Say something unrelated ("Who's at the door?") during a question and during a read-back | Nothing is recorded or confirmed. The question or read-back comes again |
 | R10 | If "didn't manage to ask the current question" appears | "Repeat the question" or "ask me again" brings it back. Note that it happened |
+
+## TASK-003D.2: short retest
+
+**Use made-up information only.** Same setup and `VOICE_DIAGNOSTICS_DIR` as for R1-R10. After a call press **Copy transcript** in the voice panel: the words are only on the page and are gone after a refresh.
+
+| # | Do / say | Expected |
+|---|---|---|
+| S1 | At a read-back, say something else ("He started"), then "Yes" | It says what was unclear and reads the value again. The yes then counts |
+| S2 | Answer a read-back with "Yes, that's right, let's proceed" | Confirmed at once |
+| S3 | Give three unclear replies in a row to one read-back | It goes on. The page shows a Confirm button with the value |
+| S4 | First name, then last name | One read-back for both, each spelled. Say "No, the last name is ..." to change only that one |
+| S5 | A job: pay "before taxes", then how often | One read-back for both |
+| S6 | An address with pauses; leave out the ZIP code | It asks only for the ZIP code, then reads the whole address once |
+| S7 | At that read-back: "No, the ZIP code is ..." | Only the ZIP code changes |
+| S8 | Cough, type and clear your throat while it speaks | It gets quieter for a moment and goes on. Note what still stops it |
+| S9 | Interrupt with a full sentence; then with only "stop" | The sentence stops it after about a second. "Stop" alone does not |
+| S10 | Press "Noisy place?", then hold the button and talk while it speaks | It stops at once and hears only you while you hold it |

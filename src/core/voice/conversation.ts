@@ -6,12 +6,15 @@ import type { FormRegistry } from "../form-engine";
 import { evaluateEvidence, normalizeWords, type UtteranceTurn } from "../harness/confirmation-evidence";
 import { resolveNameEvidence } from "../harness/name-evidence";
 import { valueTokenMinProb } from "../transcript/quality";
+import { ADDRESS_PARTS, partsFromDisplay, readAddress } from "./address";
 import { asksCurrent, buildContext, correctable, type VoiceContext } from "./context";
-import { ground, type GroundingInput, readPeople, soundsLikeAnswer, voiceSupport } from "./grounding";
-import { asksForSomething, ownerOf } from "./prompts";
-import { buildReadBack, type ReadBack, saysBack, speakable } from "./read-back";
+import { doubtfulIn, ground, type GroundingInput, heardTogether, readPeople, soundsLikeAnswer, voiceSupport } from "./grounding";
+import { asksForSomething, ownerOf, promptFor } from "./prompts";
+import { buildGroupReadBack, buildReadBack, normalizeAddressWords, type ReadBack, saysBack, speakable } from "./read-back";
 import { asksToHearQuestion, readAmounts, readDigits, readPayBasis, readPlainYesNo, readPostpone, readYesNo } from "./speech";
-import { currentStep, indexView, screenOnly, type Step, type ViewIndex } from "./steps";
+import { type ConfirmationPlan, IMMEDIATE_ONLY, policyOf } from "./policy";
+import { PartsCollector, type Reading } from "./structured";
+import { type ConfirmItem, currentStep, indexView, screenOnly, type Step, type ViewIndex } from "./steps";
 import { APPLICATION_TOOLS, type ApplicationToolName, isApplicationTool } from "./tools";
 
 /** The saved application as one conversation may use it. Actor, application and provenance are fixed inside. */
@@ -31,7 +34,7 @@ export class AccessEndedError extends Error {
 
 /** Metadata only: never an answer, a transcript or a name. */
 export interface ConversationEvent {
-  kind: "context_built" | "grounding" | "command" | "confirmation" | "read_back" | "application_changed" | "applicability_changed" | "focus" | "outcome_unclear" | "sensitive_number_ignored" | "question" | "uncertain_speech_ignored";
+  kind: "context_built" | "grounding" | "command" | "confirmation" | "read_back" | "application_changed" | "applicability_changed" | "focus" | "outcome_unclear" | "sensitive_number_ignored" | "question" | "uncertain_speech_ignored" | "revision" | "structured";
   code?: string;
   status?: string;
   fieldId?: string;
@@ -39,6 +42,17 @@ export interface ConversationEvent {
   version?: number;
   durationMs?: number;
   reason?: string;
+  /** Confirmation: which attempt, for which candidates, from which user turns, and how many earlier ones failed. */
+  attempt?: number;
+  candidates?: string;
+  turns?: string;
+  retry?: number;
+  /** Read-back at that moment: needed, delivered or interrupted. */
+  readBack?: string;
+  /** Who made a new application revision: voice, screen, or found out after an unclear failure. */
+  origin?: "voice" | "screen" | "reconciled";
+  /** Parts of a structured answer, as "name:state". Never their content. */
+  parts?: string;
 }
 
 export interface ConversationDeps {
@@ -48,6 +62,8 @@ export interface ConversationDeps {
   /** Stable command ID for one intended action: the same input always gives the same ID. */
   commandId: (action: string) => string;
   record: (e: ConversationEvent) => void;
+  /** Which answers may be confirmed together. Without it every answer is confirmed on its own. */
+  plan?: ConfirmationPlan;
   clock?: () => number;
 }
 
@@ -82,6 +98,8 @@ interface ReadBackRecord {
   key: string;
   /** The candidate, or `review:` and the key for a kept answer. */
   id: string;
+  /** Every complete read-back starts a new attempt. Only what is said after it can confirm. */
+  attempt: number;
   revision: number;
   /** User turn after which the reply finished playing; null until then. */
   deliveredAtTurn: number | null;
@@ -107,6 +125,8 @@ const FAILURES_BEFORE_OFFER = 2;
 const FAILURES_BEFORE_SCREEN = 4;
 const MISSING_PARTS_ALLOWED = 2;
 const MAX_CHAIN = 4;
+/** Read-backs that led to neither a yes nor a no. Then the answer is left to be confirmed on screen. */
+const CONFIRM_TRIES = 3;
 
 /**
  * One voice (or text) conversation about one saved application.
@@ -144,9 +164,19 @@ export class ApplicationConversation {
   private opened = false;
   private draft: { context: VoiceContext; asksBasis: boolean } | null = null;
   private readonly clock: () => number;
+  private readonly plan: ConfirmationPlan;
+  /** A pending answer the user is changing: it is asked, not read back. */
+  private editing: string | null = null;
+  private readonly alone = new Set<string>();
+  private readonly collectors = new Map<string, PartsCollector>();
+  private readonly confirmTries = new Map<string, number>();
+  private attempts = 0;
+  /** Asked instead of the next read-back; see ContextInput. */
+  private ask: string | null = null;
 
   private constructor(private readonly deps: ConversationDeps, view: ApplicationView) {
     this.ix = indexView(view);
+    this.plan = deps.plan ?? IMMEDIATE_ONLY;
     this.clock = deps.clock ?? (() => performance.now());
   }
   static async open(deps: ConversationDeps): Promise<ApplicationConversation> {
@@ -157,17 +187,22 @@ export class ApplicationConversation {
     return this.ix.view.revision;
   }
   get step(): Step {
-    return currentStep(this.ix, { focusKey: this.focusKey, reopened: this.reopened, personId: this.personId, onScreen: this.onScreen });
+    const s = currentStep(this.ix, { focusKey: this.focusKey, reopened: this.reopened, personId: this.personId, onScreen: this.onScreen, plan: this.plan, editing: this.editing, alone: this.alone });
+    const asking = s.kind === "answer" ? this.collectors.get(s.field.key)?.asking : null;
+    if (s.kind !== "answer" || !asking) return s;
+    const ask = asking === "which" ? "Which part is wrong: the street, the apartment, the city, the state or the ZIP code?" : this.collectors.get(s.field.key)!.def(asking).ask;
+    return { ...s, id: `${s.id}#${asking}`, part: { key: asking, ask } };
   }
 
   // -------------------------------------------------------------------------
   // Keeping up with the saved application
 
-  private adopt(view: ApplicationView, elsewhere: boolean) {
+  private adopt(view: ApplicationView, elsewhere: boolean, origin: "voice" | "screen" | "reconciled" = elsewhere ? "screen" : "voice") {
     const before = new Map(this.ix.view.sections.map((s) => [s.sectionId, s.applicability]));
     const changed = view.revision !== this.ix.view.revision;
     this.ix = indexView(view);
     if (!changed) return;
+    this.deps.record({ kind: "revision", version: view.revision, origin });
     for (const s of view.sections) {
       if (before.get(s.sectionId) === s.applicability) continue;
       this.deps.record({ kind: "applicability_changed", code: s.sectionId, status: s.applicability });
@@ -175,10 +210,11 @@ export class ApplicationConversation {
       else if (s.applicability === "applicable" && s.isAppendix) this.notes.push(`"${s.title}": the printed form needs extra pages for this. Nothing else to do now.`);
     }
     if (elsewhere) {
-      // What was read back belongs to an older state: it has to be read again.
-      this.readBacks.clear();
+      // What was read back belongs to an older revision: confirmationVerdict refuses it, so it is read again.
+      // Parts of an address that was meanwhile filled in on screen are out of date.
+      for (const key of this.collectors.keys()) { const f = this.ix.fields.get(key); if (!f || f.confirmed !== null || f.pending) this.collectors.delete(key); }
       this.deps.record({ kind: "application_changed", version: view.revision });
-      this.notes.push("The application was just changed on screen. Use only the values in this context; say briefly that you see the change.");
+      this.notes.push("The application was just changed on screen. Use only the values in this context.");
     }
   }
 
@@ -193,13 +229,29 @@ export class ApplicationConversation {
     return true;
   }
 
+  /**
+   * The page says it saved something. Several quick edits, an edit of some
+   * other question, or a notice about a change already known must not disturb
+   * the conversation: only "obsolete" means that what is being asked or read
+   * back right now is out of date.
+   */
+  async noticeChange(): Promise<"none" | "quiet" | "obsolete"> {
+    const before = this.step;
+    const asked = promptFor(this.ix, before)?.text;
+    if (!(await this.refresh())) return "none";
+    const now = this.step;
+    const same = now.id === before.id && promptFor(this.ix, now)?.text === asked;
+    if (same) this.notes = [];
+    return same ? "quiet" : "obsolete";
+  }
+
   /** Finds out whether an unclear command was applied. Throws if that is still not possible. */
   private async settle(): Promise<CommandStatus> {
     const id = this.uncertain!;
     const r = await this.deps.port.reconcile(id);
     this.uncertain = null;
     this.deps.record({ kind: "outcome_unclear", status: r.command.applied ? "was_applied" : "was_not_applied", version: r.view.revision });
-    this.adopt(r.view, false);
+    this.adopt(r.view, false, "reconciled");
     return r.command;
   }
 
@@ -266,7 +318,7 @@ export class ApplicationConversation {
     const base: ApplicationToolName[] = ["get_current_question", "get_application_summary", ...(correcting ? (["correct_answer"] as const) : []), ...(this.ix.people.length > 1 ? (["select_record"] as const) : [])];
     switch (step.kind) {
       case "answer": return ["propose_answer", "defer_question", ...base, ...(this.mentionsMore(said) ? (["add_record"] as const) : [])];
-      case "confirm": return ["confirm_answer", "propose_answer", "defer_question", ...base];
+      case "confirm": if (step.items) return base; return ["confirm_answer", "propose_answer", "defer_question", ...base];
       case "review": return ["reaffirm_answer", "propose_answer", "defer_question", ...base];
       case "add": return ["add_record", "defer_question", ...base];
       case "more": return ["add_record", "complete_collection", "defer_question", ...base];
@@ -289,7 +341,7 @@ export class ApplicationConversation {
     const started = this.clock();
     const context = buildContext({
       ix: this.ix, registry: this.deps.registry, step, readBackState: !o.again && rb?.deliveredAtTurn != null && rb.revision === this.revision ? "delivered" : "needed",
-      notes: this.notes, instead: this.instead, lead: this.lead, purpose: this.purpose, tools: o.tools ?? this.toolsFor(step, o.said), onScreen: this.onScreen, correcting: this.wantsCorrection(o.said) ? o.said : null, opening: o.opening ?? null, acts: o.acts,
+      notes: this.notes, instead: this.instead, lead: this.lead, purpose: this.purpose, ask: this.ask, plan: this.plan, tools: o.tools ?? this.toolsFor(step, o.said), onScreen: this.onScreen, correcting: this.wantsCorrection(o.said) ? o.said : null, opening: o.opening ?? null, acts: o.acts,
     });
     if (this.saveTrouble) context.expects = null;
     this.saveTrouble = false;
@@ -298,6 +350,7 @@ export class ApplicationConversation {
     this.instead = null;
     this.lead = null;
     this.purpose = null;
+    this.ask = null;
     this.asksBasis = false;
     this.deps.record({ kind: "context_built", durationMs: Math.round((this.clock() - started) * 100) / 100, code: step.kind, version: this.revision, status: `tools:${context.stats.tools} facts:${context.stats.facts} chars:${context.stats.characters}`, ...("field" in step ? { fieldId: step.field.address.fieldId, ...(step.field.address.recordId ? { recordId: step.field.address.recordId } : {}) } : {}) });
     return context;
@@ -367,8 +420,11 @@ export class ApplicationConversation {
     this.again = false;
     const last = turns.at(-1);
     const said = last?.transcript ?? "";
-    const changed = await this.refresh();
-    const step = this.step;
+    const before = this.step.id;
+    // What was said still counts if the change on screen was about something else.
+    const changed = (await this.refresh()) && this.step.id !== before;
+    if (!changed) this.notes = this.notes.filter((n) => !n.startsWith("The application was just changed"));
+    let step = this.step;
 
     const digits = readDigits(said);
     const takesDigits = "field" in step && ["phone", "address", "money", "date"].includes(step.field.dataType);
@@ -385,16 +441,27 @@ export class ApplicationConversation {
       this.deps.record({ kind: "question", status: "asked_for" });
       return this.reply(this.compose({ said: "", acts: false, again: true }), "none");
     }
+    if (last && (await this.actOnAddress(step, turns, last))) return this.reply(this.compose({ said: "", acts: false }), "none");
     if (last && (await this.actOnPlainReply(step, turns, last))) return this.reply(this.compose({ said: "", acts: false }), "none");
+    // A bare yes or no to a question that asks for a name, a date, a place and so on.
+    if (step.kind === "answer" && last && this.asked.has(step.id) && !["boolean", "enum", "multi_select"].includes(step.field.dataType) && this.amount?.key !== step.field.key && readPlainYesNo(said) !== "unclear") {
+      this.lead = "I need a bit more than a yes or no here.";
+      return this.reply(this.compose({ said: "", acts: false }), "none");
+    }
+    step = this.step; // One answer of a group may have been opened for a change.
 
     if (step.kind === "answer" && this.amount?.key === step.field.key) this.notes.push(`The user already said the amount is ${this.amount.amount}. Only whether it is before taxes is missing.`);
-    const context = this.compose({ said, acts: true });
+    const whole = this.lastReply(turns);
+    const context = this.compose({ said: whole, acts: true });
     // "Change my pay at Sample Bakery" is about an earlier answer, whatever is being asked now.
-    if (this.wantsOther(said, step) && correctable(this.ix, said, 1).length > 0) return this.reply(context, { type: "function", name: "correct_answer" });
+    if (this.wantsOther(whole, step) && correctable(this.ix, whole, 1).length > 0) return this.reply(context, { type: "function", name: "correct_answer" });
     // "Who should be listed first?" - "Robert.": a name is the answer, so it must become the entry.
     if (step.kind === "add" && step.group.isPeople && step.yesAdds === null && !last?.quality?.uncertain && resolveNameEvidence([{ userTurnSeq: last?.userTurnSeq ?? 0, transcript: said, logprobs: last?.logprobs ?? null }], { about: "other" }).status === "resolved") return this.reply(context, { type: "function", name: "add_record" });
     // Somebody or something to list was named: the reply must be the tool call.
     if ((step.kind === "add" || step.kind === "more") && readYesNo(said) !== "no" && !readPostpone(said).later && this.namesEntry(step, said)) return this.reply(context, { type: "function", name: "add_record" });
+    if (step.kind === "confirm" && step.items) return this.reply(context, "auto");
+    // Free text and addresses: anything that answers and is not a question or a request goes to the tool, silently.
+    if (step.kind === "answer" && ["text", "address"].includes(step.field.dataType) && this.asked.has(step.id) && last && !last.quality?.uncertain && !isRequest(said) && !this.wantsOther(said, step)) return this.reply(context, { type: "function", name: "propose_answer" });
     if ("field" in step && soundsLikeAnswer(this.groundingInput(step.field, step, turns)) && !this.wantsOther(said, step)) return this.reply(context, { type: "function", name: "propose_answer" });
     return this.reply(context, "auto");
   }
@@ -406,6 +473,18 @@ export class ApplicationConversation {
   private wantsToAdd(step: Extract<Step, { kind: "add" | "more" }>, said: string): boolean {
     return readYesNo(said) === "yes" || this.mentionsMore(said) || (step.kind === "add" && normalizeWords(said).length <= 6 && !this.wantsCorrection(said));
   }
+  /**
+   * The user's last reply, also if a pause split it: "I need to change my pay
+   * at Sample Bakery." - "It's 900 dollars." Only what was said since the
+   * assistant was last heard to the end belongs together, and only clear words.
+   */
+  private lastReply(turns: readonly UtteranceTurn[]): string {
+    const last = turns.at(-1);
+    const before = turns.at(-2);
+    const together = last && before?.transcript && before.userTurnSeq > this.heardUpTo && !before.quality?.uncertain;
+    return together ? `${before.transcript} ${last.transcript ?? ""}` : (last?.transcript ?? "");
+  }
+  private heardUpTo = -1;
   /** "Change Daniel's pay" is not an answer to the current question. */
   private wantsOther(said: string, step: Step): boolean {
     const w = normalizeWords(said);
@@ -424,12 +503,19 @@ export class ApplicationConversation {
       // A yes or no to something that was not read back completely: nothing to act on, read it now.
       if ((verdict.code === "NOT_READ_BACK" || verdict.code === "APPLICATION_CHANGED") && readPlainYesNo(last.transcript ?? "") !== "unclear") {
         // The value is not getting across: after a few tries leave it for the screen instead of asking forever.
-        if (verdict.code === "NOT_READ_BACK" && this.asked.has(step.id)) this.countFailure(step.field);
+        if (verdict.code === "NOT_READ_BACK" && this.asked.has(step.id)) this.confirmFailed(step);
+        if (verdict.code === "APPLICATION_CHANGED") this.lead = "Something changed on screen, so I need to check once more.";
         return true;
       }
+      // Said before the read-back was finished: it answers nothing, so the value is simply read once more.
+      if (verdict.reason === "no_user_reply" && readPlainYesNo(last.transcript ?? "") !== "unclear") return true;
       if (verdict.code === "AFFIRMED") {
         await this.commitConfirmation(step, turnId, `reply:${last.userTurnSeq}`);
         return true;
+      }
+      if (step.kind === "confirm" && step.items && !last.quality?.uncertain) {
+        const fixed = this.fixGroup(step, turns, last, verdict.code);
+        if (fixed !== null) return fixed;
       }
       // Not even a no is acted on if the words are doubtful: the value stays and is read again.
       if (verdict.code === "DENIED" && last.quality?.uncertain) {
@@ -454,6 +540,12 @@ export class ApplicationConversation {
           this.purpose = "The user said the value is not right, so ask what the right answer is.";
           this.lead = `Sorry about that.${n >= FAILURES_BEFORE_OFFER ? OFFER : ""}`;
         }
+        return true;
+      }
+      // Neither a yes nor a no, nor a request or a new value: say why, and read it back again. That starts a
+      // new attempt, so these words cannot spoil the next answer.
+      if (verdict.code === "UNCERTAIN" && verdict.reason !== "no_user_reply" && !isRequest(last.transcript ?? "") && !(step.kind === "confirm" && step.items ? false : soundsLikeAnswer(this.groundingInput(step.field, step, turns.slice(-1))))) {
+        if (!this.confirmFailed(step)) this.lead = last.quality?.uncertain ? UNCLEAR_LEAD : (NOT_A_YES[verdict.reason] ?? "I need a clear yes or no.");
         return true;
       }
       return false;
@@ -523,33 +615,245 @@ export class ApplicationConversation {
    * this session, completely, at this revision; and everything the user said
    * after that is a clear yes.
    */
-  private confirmationVerdict(step: Extract<Step, { kind: "confirm" | "review" }>, turns: readonly UtteranceTurn[]): { code: "AFFIRMED" | "DENIED" | "UNCERTAIN" | "NOT_READ_BACK" | "APPLICATION_CHANGED"; reason: string } {
+  private confirmationVerdict(step: Extract<Step, { kind: "confirm" | "review" }>, turns: readonly UtteranceTurn[], report = true): { code: "AFFIRMED" | "DENIED" | "UNCERTAIN" | "NOT_READ_BACK" | "APPLICATION_CHANGED"; reason: string } {
     const id = step.kind === "confirm" ? step.candidateId : `review:${step.field.key}`;
     const rb = this.readBacks.get(id);
     const decide = (code: "AFFIRMED" | "DENIED" | "UNCERTAIN" | "NOT_READ_BACK" | "APPLICATION_CHANGED", reason: string) => {
-      this.deps.record({ kind: "confirmation", code, reason, version: this.revision, fieldId: step.field.address.fieldId, ...(step.field.address.recordId ? { recordId: step.field.address.recordId } : {}) });
+      const since = rb?.deliveredAtTurn ?? null;
+      const seqs = turns.map((t) => t.userTurnSeq).filter((n) => since === null || n > since);
+      if (report) this.deps.record({ kind: "confirmation", code, reason, version: this.revision, attempt: rb?.attempt ?? 0, candidates: id, turns: seqs.length ? `${seqs[0]}-${seqs.at(-1)}` : "none", retry: this.confirmTries.get(step.id) ?? 0, readBack: !rb ? "needed" : rb.deliveredAtTurn === null ? "interrupted" : "delivered", fieldId: step.field.address.fieldId, ...(step.field.address.recordId ? { recordId: step.field.address.recordId } : {}) });
       return { code, reason };
     };
     if (!rb || rb.key !== step.field.key || rb.deliveredAtTurn === null) return decide("NOT_READ_BACK", rb ? "not_delivered" : "never_read_back");
     if (rb.revision !== this.revision) return decide("APPLICATION_CHANGED", "revision");
     const display = step.kind === "confirm" ? step.display : step.previous;
-    const d = evaluateEvidence({ kind: "utterances", turns: [...turns] }, rb.deliveredAtTurn, step.field.dataType === "boolean" ? undefined : speakable(step.field, display));
+    const d = evaluateEvidence({ kind: "utterances", turns: [...turns] }, rb.deliveredAtTurn, step.field.dataType === "boolean" || (step.kind === "confirm" && step.items) ? undefined : speakable(step.field, display), this.sentenceOf(step));
     // "Yes, I do" to "You do want coverage, is that right?" is a yes; the general rule only knows "yes, that's right".
     const after = turns.filter((t) => t.userTurnSeq > rb.deliveredAtTurn!);
     if (d.verdict === "uncertain" && d.reason === "extra_content" && step.field.dataType === "boolean" && display === "Yes" && after.every((t) => !t.quality?.uncertain) && readPlainYesNo(after.map((t) => t.transcript).join(" ")) === "yes") return decide("AFFIRMED", "affirmative_statement");
     return decide(d.verdict === "affirmative" ? "AFFIRMED" : d.verdict === "negative" ? "DENIED" : "UNCERTAIN", d.reason);
   }
 
+  /** What was read back, to recognize "yes, she is my daughter" as a yes to it. */
+  private sentenceOf(step: Extract<Step, { kind: "confirm" | "review" }>): string {
+    const { who, others } = ownerOf(this.ix, step.field);
+    const names = this.ix.people.map((p) => p.label);
+    return step.kind === "confirm" && step.items ? buildGroupReadBack(step.items, names, who, others).sentence : buildReadBack(step.field, step.kind === "confirm" ? step.display : step.previous, names, who, others).sentence;
+  }
+  /** One more read-back without a yes or no. Too many: the answer stays a candidate and is left to be confirmed on screen. */
+  private confirmFailed(step: Extract<Step, { kind: "confirm" | "review" }>): boolean {
+    const n = (this.confirmTries.get(step.id) ?? 0) + 1;
+    this.confirmTries.set(step.id, n);
+    if (n < CONFIRM_TRIES) return false;
+    for (const f of step.kind === "confirm" && step.items ? step.items.map((i) => i.field) : [step.field]) this.onScreen.add(f.key);
+    this.focusKey = null;
+    this.editing = null;
+    this.notes.push("Say kindly that this answer was kept but is not confirmed, and that there is a button on the page to confirm it. Then go on.");
+    return true;
+  }
+
+  /**
+   * "No, the last name is Exampel", "it's every week", "the amount is wrong":
+   * opens only that answer of the group; the others stay as they are. True:
+   * handled, the next reply asks. False: the new value is in these words, so
+   * the model records it now. Null: this is about nothing in the group.
+   */
+  private fixGroup(step: Extract<Step, { kind: "confirm" }>, turns: readonly UtteranceTurn[], last: UtteranceTurn, verdict: string): boolean | null {
+    const said = last.transcript ?? "";
+    const w = ` ${normalizeWords(said).join(" ")} `;
+    const items = step.items!;
+    const answers = (i: ConfirmItem) => soundsLikeAnswer(this.groundingInput(i.field, { id: `answer:${i.field.key}`, kind: "answer", field: i.field }, turns.slice(-1)));
+    const named = items.filter((i) => i.words.some((x) => w.includes(` ${x} `)));
+    const valued = items.filter((i) => i.field.dataType !== "person_name" && answers(i));
+    const both = named.filter((i) => valued.includes(i));
+    const hits = named.length === 1 ? named : both.length === 1 ? both : named.length === 0 ? valued : [];
+    if (hits.length === 1) {
+      const target = hits[0]!;
+      this.editing = target.field.key;
+      this.focusKey = target.field.key;
+      this.readBacks.delete(step.candidateId);
+      if (answers(target)) return false;
+      this.lead = "Sorry about that.";
+      return true;
+    }
+    if (verdict !== "DENIED") return null;
+    this.readBacks.delete(step.candidateId);
+    if (this.confirmFailed(step)) return true;
+    const labels = items.map((i) => (i.field.dataType === "enum" ? "how often" : `the ${i.label.replace(/^an? /, "").replace(/ of$/, "")}`));
+    this.ask = `Which one is wrong: ${labels.slice(0, -1).join(", ")} or ${labels.at(-1)!}?`;
+    this.lead = "Sorry about that.";
+    return true;
+  }
+
   private async commitConfirmation(step: Extract<Step, { kind: "confirm" | "review" }>, turnId: string, action: string) {
+    if (step.kind === "confirm" && step.items) return this.commitGroup(step.items, turnId, action);
     const f = step.field;
     const r = await this.run(step.kind === "confirm" ? { type: "confirm", address: f.address, candidateId: step.candidateId } : { type: "reaffirm", address: f.address }, `${action}:confirm`, turnId);
     if (r.ok) {
       if (this.focusKey === f.key) this.focusKey = null;
       if (this.reopened === f.key) this.reopened = null;
       this.failures.delete(f.key);
+      this.collectors.delete(f.key);
+      this.alone.delete(f.key);
       this.notes.unshift(`CONFIRMED and saved: ${speakable(f, step.kind === "confirm" ? step.display : step.previous)}.`);
     } else this.reportRefusal(r.code);
     return r;
+  }
+
+  /** Each answer is saved by its own command. Only those the database took are called confirmed. */
+  private async commitGroup(items: readonly ConfirmItem[], turnId: string, action: string) {
+    const saved: string[] = [];
+    let r: Awaited<ReturnType<ApplicationConversation["run"]>> = { ok: false, code: "NOT_SAVED" };
+    for (const i of items) {
+      // An answer that changed in the meantime was not part of what the user heard.
+      if (this.ix.fields.get(i.field.key)?.pending?.candidateId !== i.candidateId) break;
+      r = await this.run({ type: "confirm", address: i.field.address, candidateId: i.candidateId }, `${action}:confirm:${i.candidateId}`, turnId);
+      if (!r.ok) break;
+      saved.push(speakable(i.field, i.display));
+      this.failures.delete(i.field.key);
+    }
+    this.focusKey = null;
+    if (saved.length) this.notes.unshift(`CONFIRMED and saved: ${saved.join("; ")}.`);
+    if (saved.length < items.length && !r.ok) this.reportRefusal(r.code);
+    return r;
+  }
+
+  // -------------------------------------------------------------------------
+  // Addresses, part by part
+
+  private collectorFor(f: FieldView): PartsCollector {
+    let c = this.collectors.get(f.key);
+    if (!c) {
+      const seed = f.pending?.display ?? f.confirmed ?? null;
+      c = new PartsCollector(ADDRESS_PARTS, seed ? partsFromDisplay(seed) : {});
+      this.collectors.set(f.key, c);
+    }
+    return c;
+  }
+  /** Parts whose own words were heard badly are not taken. */
+  private withoutDoubt(reading: Reading, t: UtteranceTurn): Reading {
+    if (!t.quality?.uncertain) return reading;
+    return Object.fromEntries(Object.entries(reading).map(([k, v]) => [k, "value" in v && doubtfulIn(t, k === "state" ? null : v.value) ? { problem: `I'm not sure I heard ${ADDRESS_PARTS.find((d) => d.key === k)!.name} right.` } : v]));
+  }
+
+  /** Corrections of a read-back, and answers to a question about one part. True if the turn was completely handled. */
+  private async actOnAddress(step: Step, turns: readonly UtteranceTurn[], last: UtteranceTurn): Promise<boolean> {
+    if (!("field" in step) || step.field.dataType !== "address" || step.kind === "review") return false;
+    const f = step.field;
+    const said = last.transcript ?? "";
+    const turnId = `turn_${last.userTurnSeq}`;
+    if (step.kind === "confirm") {
+      const c = this.collectorFor(f);
+      const reading = this.withoutDoubt(readAddress(said, null), last);
+      const different = Object.entries(reading).some(([k, v]) => "problem" in v || (v.value ?? null) !== (c.parts.get(k)?.value ?? null));
+      const verdict = this.confirmationVerdict(step, turns, false).code;
+      if (different && !said.includes("?")) {
+        this.readBacks.delete(step.candidateId);
+        await this.takeParts(f, c, reading, last, turnId, `reply:${last.userTurnSeq}`);
+        return true;
+      }
+      const named = c.named(normalizeWords(said));
+      if (last.quality?.uncertain || (verdict !== "DENIED" && !(named && this.wantsCorrection(said)))) return false;
+      this.readBacks.delete(step.candidateId);
+      if (this.countFailure(f) >= FAILURES_BEFORE_SCREEN) return true;
+      c.asking = named?.key ?? "which";
+      this.editing = f.key;
+      this.purpose = "The user said the value is not right, so ask what the right answer is.";
+      this.lead = "Sorry about that.";
+      return true;
+    }
+    const c = this.collectors.get(f.key);
+    if (!c?.asking || isRequest(said.replace(/^\s*(?:what|sorry)\b[,.]?/i, "")) || said.includes("?")) return false;
+    const p = readPostpone(said);
+    if (p.later || (p.blank && c.asking !== "unit")) return false;
+    const reading = this.withoutDoubt(readAddress(this.unread(c, step, turns)?.transcript ?? said, c.asking === "which" ? null : c.asking), last);
+    if (c.asking === "which" && Object.keys(reading).length === 0) {
+      const named = c.named(normalizeWords(said));
+      if (named) c.asking = named.key;
+      else this.lead = this.partFailed(f, c, "which", "I didn't get which part.");
+      return true;
+    }
+    // "43" ... "004": an answer split by a pause.
+    const previous = turns.at(-2);
+    const askedAt = this.asked.get(step.id)?.first ?? last.userTurnSeq - 1;
+    if (c.asking !== "which" && !(reading[c.asking] && "value" in reading[c.asking]!) && previous && previous.userTurnSeq > askedAt && !previous.quality?.uncertain && !last.quality?.uncertain) {
+      const together = readAddress(`${previous.transcript} ${said}`, c.asking)[c.asking];
+      if (together && "value" in together) reading[c.asking] = together;
+    }
+    await this.takeParts(f, c, reading, last, turnId, `reply:${last.userTurnSeq}`);
+    return true;
+  }
+  /** Everything said since the question that no part was taken from yet: a pause can split one answer into two turns. */
+  private unread(c: PartsCollector, step: Step, turns: readonly UtteranceTurn[]): UtteranceTurn | null {
+    const last = turns.at(-1);
+    if (!last?.transcript) return null;
+    const first = this.asked.get(step.id)?.first ?? last.userTurnSeq - 1;
+    const open = turns.filter((t) => t === last || (t.userTurnSeq > Math.max(first, c.readUpTo) && t.transcript && !t.quality?.uncertain));
+    return open.length < 2 ? last : { ...last, transcript: open.map((t) => t.transcript!.replace(/[.]\s*$/, "")).join(" ") };
+  }
+  /** Returns what to say before asking again. After several tries the question is left for the screen. */
+  private partFailed(f: FieldView, c: PartsCollector, key: string, why: string): string | null {
+    const n = c.fail(key);
+    if (n >= FAILURES_BEFORE_SCREEN) {
+      this.leaveForScreen(f);
+      return null;
+    }
+    return `${why}${n >= FAILURES_BEFORE_OFFER ? OFFER : ""}`;
+  }
+  /** Adds what was heard, then asks for the next missing part or, once complete, records the whole address as a candidate. */
+  private async takeParts(f: FieldView, c: PartsCollector, reading: Reading, last: UtteranceTurn, turnId: string, action: string): Promise<ToolOutcome> {
+    const asked = c.asking;
+    c.readUpTo = last.userTurnSeq;
+    const { changed, problem } = c.apply(reading, last.userTurnSeq);
+    if (changed.length) this.failures.delete(f.key);
+    // A part that was just said but not understood is open, also if an older value is still there: that one may be wrong.
+    const open = problem ? c.def(problem.key) : c.missing();
+    const complete = () => this.deps.record({ kind: "structured", status: open ? "collecting" : "complete", parts: c.completion(), retry: open ? (c.failures.get(open.key) ?? 0) : 0, fieldId: f.address.fieldId, ...(f.address.recordId ? { recordId: f.address.recordId } : {}) });
+    if (open) {
+      // A part that was read back wrong and could not be understood must not stay in the old candidate.
+      if (f.pending) this.editing = f.key;
+      const again = asked === open.key || problem?.key === open.key;
+      c.asking = open.key;
+      this.purpose = `Nothing is confirmed yet. Only ${open.name} is missing or unclear.`;
+      this.lead = again ? this.partFailed(f, c, open.key, problem?.say ?? `I didn't get ${open.name}.`) : "Okay.";
+      complete();
+      return this.refused("PART_MISSING", `Ask only for ${open.name}.`);
+    }
+    c.asking = null;
+    complete();
+    const r = await this.run({ type: "propose", address: f.address, raw: c.value() }, `${action}:propose`, turnId);
+    if (!r.ok) {
+      if (r.code === "UNCLEAR" || r.code === "NOT_SAVED" || r.code === "STALE_REVISION") this.reportRefusal(r.code);
+      else this.lead = "Sorry, that address can't be used as it is.";
+      return this.refused(r.code, "Follow the new context.");
+    }
+    this.editing = null;
+    this.focusKey = f.key;
+    return { ok: true, code: null, replayed: r.replayed, output: { ok: true, status: "pending, not confirmed", question: f.key, candidate_id: r.candidateId, revision: this.revision } };
+  }
+  /** The model's reading of a whole address, checked part by part against the user's own words. */
+  private async proposeAddress(f: FieldView, step: Step, value: unknown, turns: readonly UtteranceTurn[], action: string, turnId: string): Promise<ToolOutcome> {
+    const c = this.collectorFor(f);
+    const last = this.unread(c, step, turns);
+    if (!last?.transcript) return this.askAgain(f, "TRANSCRIPT_UNCERTAIN", "Ask for the address again.");
+    const p = readPostpone(last.transcript);
+    if (p.later || p.blank) return this.setAside(f, p.blank && !f.required ? "declined" : "deferred", action, turnId);
+    const reading = readAddress(last.transcript, c.asking === "which" ? null : c.asking);
+    const given = value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    for (const d of ADDRESS_PARTS) {
+      const v = given[d.key];
+      if (typeof v !== "string" || !v.trim() || d.key === "zip" || d.key === "state") continue;
+      const mine = reading[d.key];
+      const theirs = v.trim().replace(/\s+county$/i, "");
+      if (!mine) {
+        // The server did not find this part by itself, but every word of it was said.
+        if (heardTogether(last.transcript, theirs)) reading[d.key] = { value: theirs };
+      } else if ("value" in mine && mine.value !== null && (d.key === "line1" || d.key === "city") && !sameWords(mine.value, theirs)) reading[d.key] = { problem: `I'm not sure I heard ${d.name} right.` };
+    }
+    const checked = this.withoutDoubt(reading, last);
+    if (Object.keys(checked).length === 0) return this.askAgain(f, "NOT_WHAT_WAS_SAID", "Ask for the address again.");
+    this.deps.record({ kind: "grounding", code: Object.values(checked).some((x) => "problem" in x) ? "PART_MISSING" : "GROUNDED", status: "address", fieldId: f.address.fieldId, ...(f.address.recordId ? { recordId: f.address.recordId } : {}) });
+    return this.takeParts(f, c, checked, last, turnId, action);
   }
 
   // -------------------------------------------------------------------------
@@ -568,6 +872,7 @@ export class ApplicationConversation {
 
   private async propose(f: FieldView, step: Step, value: unknown, turns: readonly UtteranceTurn[], action: string, turnId: string): Promise<ToolOutcome> {
     const other = this.aboutSomebodyElse(f, turns.at(-1)?.transcript ?? "");
+    if (!other && f.dataType === "address") return this.proposeAddress(f, step, value, turns, action, turnId);
     const g = other ? ({ ok: false, code: "WRONG_PERSON", ask: `The user spoke about somebody else. Say that this question is about ${other}, and ask it again.` } as const) : ground({ ...this.groundingInput(f, step, turns), value });
     this.deps.record({ kind: "grounding", code: g.ok ? "GROUNDED" : g.code, status: f.dataType, fieldId: f.address.fieldId, ...(f.address.recordId ? { recordId: f.address.recordId } : {}) });
     if (!g.ok) {
@@ -587,7 +892,12 @@ export class ApplicationConversation {
       return r.code === "UNCLEAR" || r.code === "NOT_SAVED" || r.code === "STALE_REVISION" ? this.refused(r.code, "Follow the new context.") : this.askAgain(f, r.code, REFUSED[r.code] ?? "Say the answer can't be used as it is and ask the question again.");
     }
     this.amount = null;
-    this.focusKey = f.key;
+    // An answer for the review stays a candidate for now; the conversation goes on with the next question.
+    this.focusKey = policyOf(this.plan, f.address.fieldId) === "confirm_on_review" ? null : f.key;
+    // Doubtful words and changes of a confirmed answer are never confirmed together with others.
+    if (turns.at(-1)?.quality?.uncertain || f.confirmed !== null) this.alone.add(f.key);
+    if (this.editing === f.key) this.editing = null;
+    if (this.step.kind === "answer") this.notes.push("Noted as a candidate, not confirmed yet. It is read back together with the next answer.");
     const now = this.ix.fields.get(f.key)!;
     return { ok: true, code: null, replayed: r.replayed, output: { ok: true, status: "pending, not confirmed", question: f.key, about: this.ix.personOf(now)?.label ?? null, candidate_id: r.candidateId, value: now.pending?.display, revision: this.revision, next: now.pending ? `Read it back: "${this.readBackOf(now, now.pending.display).sentence}"` : "Follow the new context." } };
   }
@@ -628,12 +938,14 @@ export class ApplicationConversation {
   private countFailure(f: FieldView): number {
     const n = (this.failures.get(f.key) ?? 0) + 1;
     this.failures.set(f.key, n);
-    if (n >= FAILURES_BEFORE_SCREEN) {
-      this.onScreen.add(f.key);
-      this.focusKey = null;
-      this.notes.push(`"${f.question}" could not be understood after several tries. Say kindly that it can be answered on screen at any time, then go on.`);
-    }
+    if (n >= FAILURES_BEFORE_SCREEN) this.leaveForScreen(f);
     return n;
+  }
+  private leaveForScreen(f: FieldView) {
+    this.onScreen.add(f.key);
+    this.focusKey = null;
+    this.editing = null;
+    this.notes.push(`"${f.question}" could not be understood after several tries. Say kindly that it can be answered on screen at any time, then go on.`);
   }
 
   private async setAside(f: FieldView, as: "deferred" | "declined", action: string, turnId: string): Promise<ToolOutcome> {
@@ -715,7 +1027,7 @@ export class ApplicationConversation {
     const turnId = `turn_${last?.userTurnSeq ?? 0}`;
     const step = this.step;
     const args = parsed.data as Record<string, unknown>;
-    if (last?.quality?.uncertain && this.needsClearWords(call.name, args, last)) {
+    if (last?.quality?.uncertain && doubtfulIn(last, null) && this.needsClearWords(call.name, args, last)) {
       this.deps.record({ kind: "uncertain_speech_ignored", code: call.name });
       this.lead = UNCLEAR_LEAD;
       return this.refused("TRANSCRIPT_UNCERTAIN", "It is not sure what the user said. Nothing was changed. Follow the new context.");
@@ -774,7 +1086,8 @@ export class ApplicationConversation {
     if ((step.kind !== "confirm" && step.kind !== "review") || (candidateId !== null && (step.kind !== "confirm" || step.candidateId !== candidateId))) return this.refused("NOT_THE_PENDING_VALUE", "That is not the value waiting for confirmation. Follow the context.");
     const v = this.confirmationVerdict(step, call.turns);
     if (v.code !== "AFFIRMED") {
-      this.instead = v.code === "DENIED" ? `The user said it is not right. Ask what the right answer is to: "${step.field.question}"` : v.code === "UNCERTAIN" ? `It was not a clear yes. Ask: "Is ${speakable(step.field, step.kind === "confirm" ? step.display : step.previous)} right, yes or no?"` : null;
+      if (v.code === "DENIED") this.instead = `The user said it is not right. Ask what the right answer is to: "${step.field.question}"`;
+      else if (v.code === "UNCERTAIN") this.lead = NOT_A_YES[v.reason] ?? "I need a clear yes or no.";
       return this.refused(`CONFIRMATION_${v.code}`, "The user's own words do not confirm this. Nothing was confirmed.");
     }
     const r = await this.commitConfirmation(step, turnId, call.callId);
@@ -785,7 +1098,7 @@ export class ApplicationConversation {
     const f = this.ix.fields.get(key);
     if (!f || f.confirmed === null) return this.refused("NOT_A_CONFIRMED_ANSWER", "That is not a confirmed answer. Use the references in the context.");
     if (voiceSupport(f) !== "voice") return this.refused("NEEDS_SCREEN", "This one can only be changed on screen.");
-    const problem = this.wrongTarget(f, call.turns.at(-1)?.transcript ?? "");
+    const problem = this.wrongTarget(f, this.lastReply(call.turns));
     if (problem) {
       this.instead = problem;
       return this.refused("PERSON_UNCLEAR", "It is not clear which answer is meant. Nothing was changed.");
@@ -795,6 +1108,13 @@ export class ApplicationConversation {
     this.reopened = key;
     const step: Step = { id: `answer:${key}`, kind: "answer", field: f };
     const latest = call.turns.slice(-1);
+    if (f.dataType === "address" && Object.keys(readAddress(latest[0]?.transcript ?? "", null)).length === 0) {
+      const part = this.collectorFor(f).named(normalizeWords(latest[0]?.transcript ?? ""));
+      if (part) this.collectorFor(f).asking = part.key;
+      this.lead = "Sure.";
+      return { ok: true, code: null, replayed: false, output: { ok: true, status: "Nothing changed yet. Ask for the new answer.", revision: this.revision } };
+    }
+    if (f.dataType === "address") return this.proposeAddress(f, step, value, call.turns, call.callId, turnId);
     const g = ground({ ...this.groundingInput(f, step, call.turns), turns: latest, value: this.namesToIds(f, value) });
     // The request is clear but the new value is not: ask the question again.
     if (!g.ok && ["NOT_ASKED_YET", "NOT_WHAT_WAS_SAID", "CHOICE_UNCLEAR", "ANSWER_YES_OR_NO", "USER_POSTPONED", "PERSON_UNCLEAR"].includes(g.code)) {
@@ -1017,6 +1337,7 @@ export class ApplicationConversation {
   /** The reply finished playing, or was cut off. Only a complete read-back of the current value counts. */
   onPlayback(replyId: string, outcome: "delivered" | "interrupted", currentTurn: number): boolean {
     const r = this.replies.get(replyId);
+    if (outcome === "delivered") this.heardUpTo = currentTurn;
     if (r && outcome === "interrupted" && r.asked && r.readBackId === null) {
       // The question was cut off: a yes, no or skip after it may not be about it.
       if (r.asked.before) this.asked.set(r.step.id, r.asked.before);
@@ -1028,7 +1349,7 @@ export class ApplicationConversation {
     if (outcome === "interrupted") {
       const rb = this.readBacks.get(r.readBackId);
       if (rb) rb.deliveredAtTurn = null;
-    } else if (r.said) this.readBacks.set(r.readBackId, { key: r.step.field.key, id: r.readBackId, revision: r.revision, deliveredAtTurn: currentTurn });
+    } else if (r.said) this.readBacks.set(r.readBackId, { key: r.step.field.key, id: r.readBackId, attempt: ++this.attempts, revision: r.revision, deliveredAtTurn: currentTurn });
     if (outcome === "interrupted" || r.said) this.deps.record({ kind: "read_back", status: outcome, version: r.revision, fieldId: r.step.field.address.fieldId, ...(r.step.field.address.recordId ? { recordId: r.step.field.address.recordId } : {}) });
     return outcome === "interrupted" || r.said;
   }
@@ -1037,7 +1358,7 @@ export class ApplicationConversation {
   // For tools and the page
 
   private describeStep(step: Step): Record<string, unknown> {
-    const c = buildContext({ ix: this.ix, registry: this.deps.registry, step, readBackState: "needed", notes: [], instead: null, lead: null, purpose: null, tools: this.toolsFor(step, ""), onScreen: this.onScreen, correcting: null, opening: null, acts: true });
+    const c = buildContext({ ix: this.ix, registry: this.deps.registry, step, readBackState: "needed", notes: [], instead: null, lead: null, purpose: null, ask: null, plan: this.plan, tools: this.toolsFor(step, ""), onScreen: this.onScreen, correcting: null, opening: null, acts: true });
     return {
       ok: true, revision: this.revision, kind: step.kind, about: c.subject,
       ...("field" in step ? { section: this.ix.view.sections.find((s) => s.sectionId === step.field.sectionId)!.title, question: step.field.question, answer_type: step.field.dataType, options: step.field.choices.map((o) => o.label), needs: step.kind === "confirm" ? "confirmation" : step.kind === "review" ? "checking again" : "answer" } : "prompt" in step ? { list: step.group.groupId, question: step.prompt } : {}),
@@ -1050,7 +1371,7 @@ export class ApplicationConversation {
       ok: true, revision: v.revision, confirmed: v.progress.confirmed, known_required: v.progress.required,
       people: this.ix.people.map((p) => ({ name: p.label, number: p.number, relationship: p.relationship, open_questions: p.open })),
       sections: v.sections.filter((s) => s.applicability === "applicable" && s.required > 0).map((s) => ({ title: s.shortTitle, confirmed: s.confirmed, required: s.required })),
-      for_the_screen: screenOnly(this.ix, this.onScreen).length, note: "Not finished and not submitted. Signatures and some parts are completed by hand.",
+      for_the_screen: screenOnly(this.ix, this.onScreen, this.plan).length, note: "Not finished and not submitted. Signatures and some parts are completed by hand.",
     };
   }
 
@@ -1059,9 +1380,13 @@ export class ApplicationConversation {
     const s = this.step;
     const rb = s.kind === "confirm" ? this.readBacks.get(s.candidateId) : undefined;
     return {
-      revision: this.revision, kind: s.kind, key: "field" in s ? s.field.key : null, listId: "group" in s ? s.group.groupId : null, prompt: "field" in s ? s.field.question : "prompt" in s ? s.prompt : null,
+      revision: this.revision, kind: s.kind, key: "field" in s ? s.field.key : null, listId: "group" in s ? s.group.groupId : null, prompt: s.kind === "answer" && s.part ? s.part.ask : "field" in s ? s.field.question : "prompt" in s ? s.prompt : null,
       personId: "field" in s ? (this.ix.personOf(s.field)?.recordId ?? null) : null,
       readBack: s.kind === "confirm" ? (rb && rb.revision === this.revision && rb.deliveredAtTurn !== null ? ("delivered" as const) : ("needed" as const)) : null,
+      /** Candidates that could not be confirmed by voice: the page offers a button for each. */
+      confirmOnScreen: [...this.onScreen].filter((k) => this.ix.fields.get(k)?.pending),
+      /** Answers read back together. */
+      group: s.kind === "confirm" && s.items ? s.items.map((i) => i.field.key) : [],
       /** "failed": the question could not be said, also not on the automatic second try. */
       delivery: this.undelivered ? ("failed" as const) : ("ok" as const),
       saving: this.uncertain === null ? ("ok" as const) : ("unclear" as const), started: this.opened,
@@ -1074,6 +1399,13 @@ const ownAnswer = (said: string): boolean =>
   /\b(?:i['’]?m\b(?! (?:not sure|sure|sorry|afraid|helping|calling|here))|i am\b(?! (?:not sure|sure|sorry|afraid|helping|calling|here))|i was|i work|i make|i earn|i get|i live|i do\b(?! not (?:know|think|remember|believe))|i don['’]?t(?! (?:know|think|remember|believe|want to|have (?:it|that|her|his)))|i receive|my (?:own|birthday|date of birth|address|phone|number|cell|email|pay|income|job|employer|last name|social))\b/i.test(said);
 
 const UNCLEAR_LEAD = "Sorry, I didn't catch that clearly.";
+/** Why a reply did not count as a yes. Said before the value is read back again. */
+const NOT_A_YES: Record<string, string> = {
+  question: "I wasn't sure if that was a yes.", extra_content: "I heard more than a yes or no.", too_long: "I heard more than a yes or no.", no_clear_yes: "I didn't hear a clear yes or no.", hedge: "I need a clear yes or no.", transcript_uncertain: UNCLEAR_LEAD,
+};
+/** The user wants something else than to answer: the model has to react to it. */
+const isRequest = (said: string): boolean => /\b(?:what|why|how|who|when|where|mean|means|explain|help|change|fix|update|add|remove|delete|skip|later|wait|stop|hold on|repeat|start over)\b/i.test(said.replace(/\bevery other\b/gi, ""));
+const sameWords = (a: string, b: string) => normalizeAddressWords(a) === normalizeAddressWords(b);
 const OFFER = " You can also type it on screen, or skip it for now.";
 /** Said before the question when an answer could not be used. Other reasons ask for one missing part instead. */
 const LEADS: Record<string, string> = {

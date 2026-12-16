@@ -45,7 +45,7 @@ export const voiceSessions = new VoiceSessionManager({
   execute,
   api: env.OPENAI_API_KEY ? createRealtimeCallsApi(env.OPENAI_API_KEY) : null,
   config: voiceConfigFromEnv(env),
-  applications: applicationAccess,
+  applications: applicationAccess(env.VOICE_CONFIRMATION),
   ...(env.VOICE_DIAGNOSTICS_DIR ? { onEnded: (report: SessionReport) => saveDiagnostics(env.VOICE_DIAGNOSTICS_DIR!, report) } : {}),
   telemetry,
 });

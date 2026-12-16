@@ -51,6 +51,8 @@ export interface ConversationBackend {
   /** A reply finished playing or was cut off. Returns whether a read-back was affected. */
   onPlayback(record: ResponseRecord, outcome: "delivered" | "interrupted", currentTurn: number): Promise<boolean>;
   execute(call: BackendCall): Promise<BackendResult>;
+  /** The page saved a change: does it concern what is being asked right now? */
+  onApplicationChanged?(): Promise<"none" | "quiet" | "obsolete">;
   /** A call whose reply was cancelled. Nothing is executed. */
   onCancelledCall(call: Omit<BackendCall, "turns">): Promise<void>;
 }

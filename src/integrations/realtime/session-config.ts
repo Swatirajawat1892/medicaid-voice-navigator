@@ -24,6 +24,13 @@ export interface VoiceConfig {
   inputGate?: InputGateMode;
   inputMode?: InputMode;
   transcriptWaitMs?: number;
+  /**
+   * Saved applications only. "controlled": the page passes sounds on only once
+   * they are clearly speech while the assistant talks. The provider's own
+   * setting is no help: over WebRTC it clears the audio at any detected sound,
+   * even with interrupt_response: false (measured, TASK-003D.2).
+   */
+  interruption?: "provider" | "controlled";
 }
 
 /**
@@ -63,6 +70,7 @@ export function describeAudioConfig(config: VoiceConfig) {
     inputGate: config.inputGate ?? "guarded",
     inputMode: config.inputMode ?? "audio",
     transcriptWaitMs: config.transcriptWaitMs ?? 2500,
+    interruption: config.interruption ?? "controlled",
   };
 }
 
@@ -86,7 +94,6 @@ export function buildRealtimeSession(config: VoiceConfig, state: ApplicationStat
   // per the SDK docs, interrupt_response is independent of create_response.
   const createResponse = (config.inputGate ?? "guarded") === "off";
   const noiseReduction = config.noiseReduction ?? "far_field";
-
   return {
     type: "realtime",
     model: config.model,

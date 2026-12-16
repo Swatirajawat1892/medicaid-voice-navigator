@@ -19,7 +19,8 @@ import { assessTranscript, type TranscriptQuality } from "../../core/transcript/
  */
 export const CHARS_PER_SECOND = 15; // ~2.5-3 words/s speaking-rate estimate
 export const DRAIN_FALLBACK_MS = 1500;
-const MAX_CAPTIONS = 60;
+/** A long call has well over a hundred lines. In the browser only. */
+const MAX_CAPTIONS = 600;
 
 export type AssistantPhase = "queued" | "playing" | "played_estimate" | "spoken" | "interrupted";
 

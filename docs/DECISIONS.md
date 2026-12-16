@@ -121,3 +121,11 @@
 | Healthcare staff and relatives are "Someone helping"; no extra role | The official form knows no staff role. Appendix C depends only on an authorized representative | Done (TASK-003D.1), reviewer to confirm |
 | An authorized representative is not asked whether one should be named | Appendix C is needed then anyway. Changes when this engine question applies, not an official one | Done (TASK-003D.1), reviewer to confirm |
 | "Person 1" is called "listed first in the household" in questions; the official term stays in the help text and on the form | Confusing when spoken. Meaning, tags and field IDs are unchanged | Done (TASK-003D.1) |
+| Asking for a confirmation again is always a complete new read-back, which starts a new attempt | Earlier words stayed in the evidence and blocked every later yes (owner's test) | Done (TASK-003D.2) |
+| A yes may be followed by words of the read-back or by "let's proceed" | Natural, and it contradicts nothing. Any other word still needs a new read-back | Done (TASK-003D.2) |
+| After three attempts without a yes or no: a button on the page | No loops. The candidate is kept | Done (TASK-003D.2) |
+| Only names, and amounts with their frequency, are confirmed together | A small safe start. Dates of birth, phones, addresses, corrections, doubtful answers and answers that open other questions stay on their own | Done (TASK-003D.2), reviewer to confirm |
+| Group answers are saved one command at a time | Keeps the repository and audit trail as they are. A failure in between leaves the rest unconfirmed | Done (TASK-003D.2), reviewer to confirm |
+| Sounds are held back in the browser while the assistant speaks | Over WebRTC the provider clears the audio at the first detected sound, even with `interrupt_response: false` (measured) | Done (TASK-003D.2) |
+| A single short word does not interrupt | It is as short as a cough. Longer speech or the talk button does | Done (TASK-003D.2), owner to confirm |
+| A change on screen is no longer announced | The owner made the edits deliberately | Done (TASK-003D.2) |

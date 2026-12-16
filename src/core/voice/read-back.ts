@@ -57,6 +57,26 @@ export interface ReadBack {
   /** Names the sentence contains, and names that would make it about somebody or something else. */
   names: string[];
   others: string[];
+  /** Several answers read back together: only the sentence itself, word for word, counts. */
+  group?: true;
+}
+
+export interface GroupItem {
+  field: FieldView;
+  display: string;
+  label: string;
+}
+/** "I have for Daniel, Sample Bakery: pay of $900 before taxes; paid biweekly. Is that right?" */
+export function buildGroupReadBack(items: readonly GroupItem[], names: readonly string[], who: string | null, others: readonly string[] = []): ReadBack {
+  const parts = items.map((i) => {
+    const value = speakable(i.field, i.display);
+    return `${i.label} ${i.field.dataType === "enum" ? value.toLowerCase() : value}${i.field.spellBack ? `, spelled ${spellOut(i.display)}` : ""}`;
+  });
+  const sentence = `I have${who ? ` for ${who}` : ""}: ${parts.slice(0, -1).join("; ")}; and ${parts.at(-1)!}. Is that right?`;
+  const words = plainWords(sentence);
+  const all = [...new Set([...names, ...others, ...(who ?? "").split(", ").filter(Boolean)])];
+  const first = items[0]!;
+  return { sentence, field: first.field, display: items.map((i) => i.display).join("; "), who, names: all.filter((n) => mentions(words, n)), others: all.filter((n) => !mentions(words, n)), group: true };
 }
 
 /** `names`: all people. `who`: whose answer or which entry this is. `others`: further names, such as the other jobs. */
@@ -120,6 +140,8 @@ function tokens(text: string): string[] {
   }
   return out;
 }
+/** One notation for comparing two readings of a street or city. */
+export const normalizeAddressWords = (s: string): string => tokens(s).join(" ");
 const DIGIT: Record<string, string> = { zero: "0", one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
 const ORDINAL: Record<string, string> = { first: "1th", second: "2th", third: "3th", fourth: "4th", fifth: "5th", sixth: "6th", seventh: "7th", eighth: "8th", ninth: "9th", tenth: "10th" };
 const ADDRESS_AROUND = new Set(["unit", "apartment", "suite", "number", "zip", "code", "county", "in", "and", "the", "is", "at"]);
@@ -142,10 +164,15 @@ function onlyValue(said: string, display: string, r: ReadBack): boolean {
 
 /** Did this assistant reply say the value back? `transcript`: the provider's transcript of the reply. */
 export function saysBack(transcript: string, r: ReadBack): boolean {
-  const all = plainWords(transcript);
+  // An explanation in front of it does not count.
+  const all = plainWords(transcript).slice(-(plainWords(r.sentence).length + 8));
   if (all.length === 0) return false;
   // The right person and entry, and nobody else.
   if (r.names.some((n) => !mentions(all, n)) || r.others.some((n) => mentions(all, n))) return false;
+  if (r.group) {
+    const from = (s: string) => tokens(s.slice(Math.max(0, s.toLowerCase().lastIndexOf("i have"))).replace(CLOSING, ""));
+    return transcript.toLowerCase().includes("i have") && same(from(transcript), from(r.sentence));
+  }
   const said = valuePart(transcript, r);
   switch (r.field.dataType) {
     case "boolean": return saysDirection(transcript, r);
@@ -200,7 +227,8 @@ export function saysBack(transcript: string, r: ReadBack): boolean {
 function saysDirection(transcript: string, r: ReadBack): boolean {
   const negatives = (w: readonly string[]) => w.filter((x) => NEGATIVE.has(x)).length;
   const core = r.sentence.replace(CLOSING, "");
-  const said = transcript.replace(CLOSING, "");
+  const at = transcript.toLowerCase().lastIndexOf("i have");
+  const said = (at >= 0 ? transcript.slice(at) : transcript).replace(CLOSING, "");
   const fallback = /\? I have (yes|no)\.?$/i.exec(core);
   if (fallback) {
     const answer = normalizeWords(valuePart(transcript, r)).filter((w) => w !== "a" && w !== "an");

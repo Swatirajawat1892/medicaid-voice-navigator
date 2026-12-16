@@ -90,6 +90,18 @@ export class ApplicationBackend implements ConversationBackend {
     });
   }
 
+  onApplicationChanged(): Promise<"none" | "quiet" | "obsolete"> {
+    return this.exclusive(async () => {
+      try {
+        return await this.deps.conversation.noticeChange();
+      } catch (e) {
+        if (e instanceof AccessEndedError) this.deps.onAccessEnded();
+        else this.deps.record("APPLICATION_UNREACHABLE");
+        return "none"; // Looked at again before the next reply.
+      }
+    });
+  }
+
   async onCancelledCall(): Promise<void> {
     // Nothing was executed; the controller records it.
   }

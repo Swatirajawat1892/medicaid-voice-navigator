@@ -64,6 +64,11 @@ export function promptFor(ix: ViewIndex, step: Step): Prompt | null {
   const words = plainWords(f.question);
   const missing = (who ?? "").split(", ").filter((x) => x && !mentions(words, x));
   const text = `${missing.length ? `For ${missing.join(", ")}: ` : ""}${f.question}${choices(f)}`;
+  const part = step.kind === "answer" ? step.part : undefined;
+  if (part) {
+    const named = who !== null && part.key !== "which";
+    return { text: `${named ? `For ${who}: ` : ""}${part.ask}`, question: part.ask, names: named ? who.split(", ") : [], others };
+  }
   const all = plainWords(text);
   return { text, question: f.question, names: [...(who ?? "").split(", ").filter(Boolean)], others: others.filter((x) => !mentions(all, x)) };
 }

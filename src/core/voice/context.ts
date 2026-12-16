@@ -1,8 +1,10 @@
 import { ruleReferences, type FormRegistry } from "../form-engine";
 import type { FieldView } from "../application/view";
+import { partsFromDisplay } from "./address";
 import { normalizeWords } from "../harness/confirmation-evidence";
 import { asksPrompt, knownQuestions, ownerOf, type Prompt, promptFor } from "./prompts";
-import { buildReadBack, type ReadBack, speakable } from "./read-back";
+import { buildGroupReadBack, buildReadBack, type ReadBack, speakable } from "./read-back";
+import type { ConfirmationPlan } from "./policy";
 import { screenOnly, type Step, type ViewIndex } from "./steps";
 import { type ApplicationToolName, declareTools, type FunctionTool, valueSchema } from "./tools";
 
@@ -43,6 +45,9 @@ export interface ContextInput {
   lead: string | null;
   /** Why the question is asked again, for the model. */
   purpose: string | null;
+  /** Asked instead of the read-back, for example which of several answers is wrong. */
+  ask: string | null;
+  plan: ConfirmationPlan;
   tools: readonly ApplicationToolName[];
   onScreen: ReadonlySet<string>;
   /** The user's latest words, only to pick which confirmed answers may be corrected. */
@@ -61,7 +66,7 @@ ${acts
     ? "- When the user answers, call the tool first, without saying anything before it. Say something is saved or confirmed only if the context says so."
     : "- The server has ALREADY handled the user's last words; the result is below. There is nothing for you to record, confirm or look up now, and you have no tools in this reply. Never say that you will record, save, confirm, update or check something, and never ask the user to wait. Speak once, then stop."}
 - A pending value is not confirmed. Read it back and wait for the user's own yes.
-- Every reply that only speaks ends with the question or read-back given under "NOW". Never only acknowledge, never announce a next step, and never say that you are waiting for a question or don't have one. Never send the user to the screen to find out what the question is.
+- Every reply that only speaks ends with the question or read-back given under "NOW". Never only acknowledge, never announce a next step, never say that you will try, record, note, lock in or confirm something, and never say that you are waiting for a question or don't have one. Never send the user to the screen to find out what the question is.
 - If the user asks what a question means, explain it in one simple sentence, then ask it again. If you don't know, say so. Never say whether someone qualifies.
 - Never ask for or repeat Social Security numbers, immigration document numbers, Medicare numbers, or policy or account numbers. They are written on the form by hand.
 - Removing a person or an entry, signing and sending are not possible by voice. For removal, point to the screen, which shows what would be affected.
@@ -120,7 +125,7 @@ export function buildContext(i: ContextInput): VoiceContext {
   // Where the words matter, the acknowledgement is part of the sentence. Asked for separately, the
   // model sometimes said only the acknowledgement, and the next yes could not count (TASK-003D evaluation).
   const ack = i.lead !== null ? (i.lead ? `${i.lead} ` : "") : i.notes.length && !i.opening ? `${ACKNOWLEDGE[ix.view.revision % ACKNOWLEDGE.length]} ` : "";
-  const prompt = promptFor(ix, step);
+  const prompt = i.ask ? { text: i.ask, question: i.ask, names: [], others: [] } : promptFor(ix, step);
   let expects: VoiceContext["expects"] = step.kind === "done" ? null : "question";
   let exact = false;
   let value: Record<string, unknown> | null = null;
@@ -137,19 +142,27 @@ export function buildContext(i: ContextInput): VoiceContext {
     if (step.kind === "answer" && f.confirmed) lines.push(`Confirmed until something else is confirmed: ${speakable(f, f.confirmed)}`);
     const { who, others } = ownerOf(ix, f);
     if (step.kind === "confirm") {
-      readBack = buildReadBack(f, step.display, names, who, others);
-      lines.push(`PENDING value (candidate ${step.candidateId}): ${speakable(f, step.display)}. Not confirmed.`);
-      expects = i.readBackState === "needed" ? "read_back" : "request";
-      now = i.readBackState === "needed" ? `Say exactly: "${ack}${readBack.sentence}" Then stop and wait.` : `You read the pending value back. If the user gives a different value, call propose_answer with it. If it is not clear whether they agree, ask: "Is ${speakable(f, step.display)} right, yes or no?"`;
+      readBack = step.items ? buildGroupReadBack(step.items, names, who, others) : buildReadBack(f, step.display, names, who, others);
+      for (const x of step.items ?? [step]) lines.push(`PENDING value (candidate ${x.candidateId}): ${speakable(x.field, x.display)}. Not confirmed.`);
+      if (i.ask) now = `Say exactly: "${ack}${i.ask}" Then stop and wait.`;
+      else {
+        expects = "read_back";
+        now = `Say exactly: "${ack}${f.dataType === "address" ? missingParts(step.display, f) : ""}${readBack.sentence}" Then stop and wait.`;
+      }
     } else if (step.kind === "review") {
       readBack = buildReadBack(f, step.previous, names, who, others);
       lines.push(`Earlier answer, which must be checked again (${f.key}): ${speakable(f, step.previous)}. It does not count until the user says it is still right.`);
-      expects = i.readBackState === "needed" ? "read_back" : "request";
-      now = i.readBackState === "needed" ? `Say exactly: "${ack}Something changed, so I need to check an earlier answer. ${readBack.sentence}" Then stop and wait.` : "If the user gives a different value, call propose_answer with it. Otherwise ask for a clear yes or no.";
+      expects = "read_back";
+      now = `Say exactly: "${ack}${i.readBackState === "needed" ? "Something changed, so I need to check an earlier answer. " : ""}${readBack.sentence}" Then stop and wait.`;
     } else now = `Say exactly: "${ack}${prompt!.text}" Then stop and wait.`;
   } else if (step.kind === "done") {
-    const left = screenOnly(ix, i.onScreen);
+    const left = screenOnly(ix, i.onScreen, i.plan);
     now = `Say that these were all the questions you can ask by voice, and that everything confirmed is saved.${left.length ? ` ${left.length} question${left.length === 1 ? " is" : "s are"} left to answer on screen.` : ""} Say that the review page shows what is left, and that signatures and some parts are completed by hand. Do not say the application is finished or ready.`;
+    // Something was not understood: the closing words alone would hide that.
+    if (i.lead) {
+      now = `Say exactly: "${i.lead} Could you say that again?" Then stop and wait.`;
+      expects = "request";
+    }
   } else {
     lines.push(`List: ${step.group.label} (list "${step.group.groupId}")`);
     if (step.group.records.length) lines.push(`Already listed: ${step.group.records.map((r) => (step.group.isPeople ? r.label : `${r.label}${r.fields.find((f) => f.confirmed && ["text", "enum"].includes(f.dataType))?.confirmed ? `, ${r.fields.find((f) => f.confirmed && ["text", "enum"].includes(f.dataType))!.confirmed}` : ""}`)).join("; ")}`);
@@ -158,7 +171,7 @@ export function buildContext(i: ContextInput): VoiceContext {
 
   exact = now.startsWith("Say exactly");
   // The model decides here whether the user answered. If it only speaks, the question must still be heard.
-  if (i.acts && exact && expects === "question") now = `If the user answered or asked for something a tool does, call that tool and say nothing. Otherwise reply in at most one short sentence and end with exactly this: "${prompt!.text}"`;
+  if (i.acts && exact && expects !== null) now = `If the user ${expects === "read_back" ? "gave a different value" : "answered"} or asked for something a tool does, call that tool and say nothing. Otherwise reply in at most one short sentence and end with exactly this: "${expects === "read_back" ? readBack!.sentence : prompt!.text}"`;
   // Something the user must hear, such as a newly needed appendix, comes before the exact sentence.
   const tell = i.acts ? [] : i.notes.filter((n) => n.includes("Tell the user") || n.includes("say briefly") || n.includes("Say kindly"));
   if (exact && tell.length) now = `First say in one short sentence what is marked with "Tell" or "Say" under "Just happened". Then, in the same reply, ${now.charAt(0).toLowerCase()}${now.slice(1)}`;
@@ -179,6 +192,15 @@ export function buildContext(i: ContextInput): VoiceContext {
     `\nNOW: ${opening}${i.instead ?? `${i.notes.length && !i.opening && !exact ? "Acknowledge what just happened in a few words, and in the same reply: " : ""}${now}`}`,
   ].join("\n");
   return { step, revision: ix.view.revision, subject, readBack, prompt, expects: i.instead !== null ? "request" : expects, tools, instructions, exact: exact && i.instead === null && !i.acts, stats: { facts: facts.length, tools: tools.length, characters: instructions.length } };
+}
+
+/** An address without an apartment or county is said to have none, so that a missing one is noticed. Nothing is assumed. */
+function missingParts(display: string, f: FieldView): string {
+  const p = partsFromDisplay(display);
+  if (!p.line1) return "";
+  const q = f.question.toLowerCase();
+  const none = [...(p.unit === null && q.includes("apartment") ? ["apartment number"] : []), ...(p.county === null && q.includes("county") ? ["county"] : [])];
+  return none.length ? `Without ${none.length === 2 ? "an apartment number or a county" : none[0] === "county" ? "a county" : "an apartment number"}, ` : "";
 }
 
 /** Whether a reply left the user with the current question. */
