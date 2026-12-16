@@ -869,6 +869,30 @@ The live evaluations use real Chrome, WebRTC, OpenAI Realtime, Mastra and Postgr
 
 **Review status:** awaiting owner and independent review. Still open: the 14 form ambiguities and the microphone tests for TASK-002.2 and TASK-002.3.
 
+## 2026-12-16 — TASK-OBS-001 Mastra observability — implemented on `feature/mastra-observability`, awaiting review
+
+Done in a separate worktree in parallel to TASK-003D.2. This entry stands before TASK-003D.1 only so that the two branches do not conflict at the end of this file.
+
+**Completed:** traces, metrics and logs of the Studio agents and the voice runtime in Mastra Studio, in a local DuckDB file behind an allowlist. Architecture, metrics, privacy, limits, results and screenshots: [OBSERVABILITY.md](OBSERVABILITY.md).
+
+**Shared files changed, all small additions**
+| File | Why |
+|---|---|
+| `voice-session-controller.ts` | Passes each timeline entry and the provider's token counts on |
+| `voice-session-manager.ts` | Creates the observer of a session, wraps the backend, passes browser measurements on |
+| `core/voice/conversation.ts` | `context_built` now has a duration |
+| `server/db/pool.ts` | Publishes the duration of each transaction |
+| `server/applications/voice-runtime.ts` | Wraps the repository; records decisions of the text agent |
+| `mastra/tools/saved-application-tools.ts` | Places this work below Mastra's tool span |
+| `mastra/runtime.ts`, `mastra/index.ts` | Start; port and allowed origins from the existing settings |
+
+**Results:** 940 unit tests, 99 PostgreSQL tests, type check, lint and both builds without errors. 17 live calls with synthetic speech. `eval:voice-application` was **not** run: it needs port 4111, which the other session was using.
+
+**Found, not changed**
+- After an ambiguous answer ("Maybe, I think so"), a clear "Yes, that's correct" is refused as well, because the earlier words still count (`hedge`). Seen in every call; TASK-003D.2 is about this.
+- The application is loaded twice when a voice session starts.
+- `npm audit` reports known problems in dependencies. Not looked into.
+
 ## 2026-12-16 — TASK-003D.1 Human testing failures and conversation reliability — implemented, awaiting owner microphone retest and review
 
 **Commit:** on `main`, after `35a8d7e`. SHA reported in the review handoff. **Human acceptance is not complete.** TASK-004 not started; no knowledge base.
@@ -1028,3 +1052,32 @@ First audible reply 1236 / 2135 (n=39) grouped, 1397 / 2395 (n=41) one by one. T
 - A tab that disappears without closing its call can keep a call slot for up to about two minutes. At most three calls per voice server.
 
 **Review status:** awaiting the owner's retest (HUMAN_TESTING.md, S1-S10) and independent review.
+
+## 2026-12-16 — TASK-INT-001 Voice reliability and observability together — implemented on `feature/mastra-observability` (PR #1), awaiting review and owner microphone retest
+
+**Ancestry:** merge `15f6e3d` of `594cf32` (TASK-OBS-001) and `fd2b67d` (`main`, TASK-003D.2), common ancestor `b3b28d4`. Not merged into `main`. **Human acceptance is not complete.**
+
+**Conflicts:** none in the text. Five source files were changed by both sides and reviewed by hand. Three things did not fit although Git merged them: `assistant_stopped` had become `interruption`, confirmations had their own attempt numbers, and four new kinds of events and measurements were ignored by the telemetry. No package was changed.
+
+**Group confirmation:** 16 cases were written first and run on the unchanged code; 4 failed.
+| Found | Now |
+|---|---|
+| The first answer's result was unclear, and somebody edited on screen meanwhile: the second answer was confirmed at a state the user had never heard | Saving stops; the rest is read back again |
+| A partly saved group was reported to the model as confirmed | Reported as incomplete |
+| "CONFIRMED and saved" next to "Nothing was recorded", or while the result was unknown | Only one true statement |
+
+It stays one command per answer. When an atomic command becomes necessary: DECISIONS.md.
+
+**Addresses and recovery:** 11 further cases from the checklist; all passed without a change.
+
+**New events:** result of a group, start and parts of an address, answers left for or confirmed on the screen, possible speech, talk button. They change nothing in a call; a test compares what is sent and saved with telemetry on, off, failing and full.
+
+**Results:** 1,089 unit and 106 PostgreSQL tests, type check, lint, both builds and both walkthroughs without errors. 14 of 15 live runs passed. Details, the failed run, noise, speed and screenshots: [OBSERVABILITY.md](OBSERVABILITY.md).
+
+**A mistake on the way:** `test:walkthrough` pauses the database container of the Compose project. In this worktree that was the test database of the *other* checkout, for about 40 seconds. Nothing was lost. The worktree now names its own Compose file, and the script refuses to pause a database it is not testing.
+
+**Limitations**
+- One short word ("Stop") does not interrupt with the filter; voiced coughs, television and people nearby can.
+- Names spelled with long pauses are split into several turns and refused.
+- The limits of TASK-003D.2 and those listed in OBSERVABILITY.md still apply.
+

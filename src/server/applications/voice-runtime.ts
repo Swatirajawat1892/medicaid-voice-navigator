@@ -5,12 +5,17 @@ import { ApplicationConversation } from "../../core/voice/conversation";
 import type { ApplicationAccess } from "../../integrations/realtime/voice-session-manager";
 import { confirmationPlan } from "../../../forms/ohio-medicaid/2025-11/confirmation";
 import { spokenChoices } from "../../../forms/ohio-medicaid/2025-11/voice";
+import { observeRepository } from "../../observability/database-instrumentation";
+import { recordHarnessEvent } from "../../observability/harness-instrumentation";
 import { createPool, type Pool } from "../db/pool";
 import { findRegistry } from "./forms";
-import { createPostgresRepository } from "./postgres-repository";
+import { createPostgresRepository as plainRepository } from "./postgres-repository";
 import { createVoiceAccess, type VoiceAccess } from "./voice-access";
 import { createSessionService } from "./sessions";
 import { commandIdFor, createTypedPort, createVoicePort } from "./voice-port";
+
+/** The same repository, with its calls timed (docs/OBSERVABILITY.md). */
+const createPostgresRepository = (p: Pool) => observeRepository(plainRepository(p));
 
 /** Saved applications for the voice backend (Mastra process). Same repository and rules as the web API, with its own connections. */
 export function createApplicationAccess(services: () => { repository: ApplicationRepository; voice: VoiceAccess }, o: { confirmation?: "grouped" | "immediate" } = {}): ApplicationAccess {
@@ -47,7 +52,7 @@ export async function openSandboxConversation(): Promise<{ conversation: Applica
   const repository = createPostgresRepository(connection());
   const { actor } = await createSessionService(connection()).issue();
   const { applicationId, view } = await repository.create(actor, { requestId: randomUUID(), start: "empty" });
-  const conversation = await ApplicationConversation.open({ registry: findRegistry(view.formId, view.schemaVersion)!, port: createTypedPort(repository, actor, applicationId), phrases: spokenChoices, record: () => undefined, commandId: (action) => commandIdFor(applicationId, action) });
+  const conversation = await ApplicationConversation.open({ registry: findRegistry(view.formId, view.schemaVersion)!, port: createTypedPort(repository, actor, applicationId), phrases: spokenChoices, record: recordHarnessEvent, commandId: (action) => commandIdFor(applicationId, action) });
   return { conversation, applicationId };
 }
 

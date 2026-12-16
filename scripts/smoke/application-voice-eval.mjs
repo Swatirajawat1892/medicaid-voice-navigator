@@ -5,7 +5,7 @@
 //
 // The caller waits for the assistant to finish, looks at which question is being asked, and answers it.
 // Every check reads the saved application back through the web API.
-// Needs: npm run build:web, npm run db:test:up, port 4111 free (stop dev:mastra), OPENAI_API_KEY.
+// Needs: npm run build:web, npm run db:test:up, OPENAI_API_KEY, and the port of MASTRA_BASE_URL free (default 4111: stop dev:mastra).
 // Several at once: start one with --serve (servers only, until Ctrl+C), then others with --attach. At most three calls
 // fit on one voice server, and response times measured that way are not comparable.
 // Usage: npm run eval:voice-application -- [--only=A,B,C,D,E] [--shots=dir] [--label=name]
@@ -25,6 +25,8 @@ const LABEL = arg("label", "run");
 const INTERRUPTION = arg("interruption", "controlled");
 const CONFIRMATION = arg("confirmation", "grouped");
 const REPS = Number(arg("reps", "3"));
+/** The same setting the web app was built with. */
+const MASTRA = process.env.MASTRA_BASE_URL ?? "http://localhost:4111";
 const SERVE = process.argv.includes("--serve");
 const ATTACH = process.argv.includes("--attach");
 const VERBOSE = process.argv.includes("--verbose");
@@ -33,7 +35,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (SHOTS) await mkdir(SHOTS, { recursive: true });
 
 // ---------- services ----------
-if (!ATTACH && await fetch("http://localhost:4111/api/tools").then(() => true, () => false)) throw new Error("Port 4111 is in use. Stop the Mastra dev server first: this evaluation starts its own, on the test database.");
+if (!ATTACH && await fetch(`${MASTRA}/api/tools`).then(() => true, () => false)) throw new Error("The voice server's port is in use. Stop the Mastra dev server first: this evaluation starts its own, on the test database.");
 const web = ATTACH ? { url: "http://localhost:3056", log: [], stop: async () => undefined } : await startTestServer(3056);
 const mastraLog = [];
 const mastra = ATTACH ? null : spawn(process.execPath, [path.join("node_modules", "mastra", "dist", "index.js"), "dev"], { env: { ...process.env, VOICE_INTERRUPTION: INTERRUPTION, VOICE_CONFIRMATION: CONFIRMATION, DATABASE_URL: loadTestDatabaseTarget().url, MASTRA_TELEMETRY_DISABLED: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
@@ -41,7 +43,7 @@ if (mastra) for (const s of [mastra.stdout, mastra.stderr]) s.on("data", (d) => 
 const stopMastra = () => { if (!mastra) return; try { if (process.platform === "win32") mastra.kill(); else process.kill(-mastra.pid, "SIGTERM"); } catch { /* already gone */ } };
 process.on("exit", stopMastra);
 for (let i = 0; ; i++) {
-  if (await fetch("http://localhost:4111/api/tools").then((r) => r.ok, () => false)) break;
+  if (await fetch(`${MASTRA}/api/tools`).then((r) => r.ok, () => false)) break;
   if (i > 120) throw new Error(`Mastra did not start: ${mastraLog.join("").slice(-600)}`);
   await sleep(500);
 }

@@ -61,6 +61,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
   const [holdToTalk, setHoldToTalk] = useState(false);
   const [talking, setTalking] = useState(false);
   const release = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressedAt = useRef<number | null>(null);
   /** Gate decisions of the whole call; the snapshot has only the latest. */
   const [turns, setTurns] = useState<Record<string, InputTurnView>>({});
   const [userSpeaking, setUserSpeaking] = useState(false);
@@ -265,7 +266,10 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     active.current.mic = mic;
     if (speechGate) {
       const gate = await createMicGate(mic, (e) => {
-        if (e.kind === "perhaps_speech") return setVolume(DUCKED_VOLUME);
+        if (e.kind === "perhaps_speech") {
+          setVolume(DUCKED_VOLUME);
+          return sendMetric("possible_speech", 0);
+        }
         setVolume(1);
         if (e.kind === "sound_held") return sendMetric("sound_held", e.ms);
         sendMetric(e.reason, e.ms);
@@ -312,6 +316,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
         if (pc.connectionState === "connected") {
           setPhase("connected");
           void reportClientAudio(mic, requested);
+          if (holdToTalk) sendMetric("hold_to_talk_on", 0);
         }
         if (pc.connectionState === "failed") void fail("WEBRTC_FAILED");
         if (pc.connectionState === "disconnected") setError("WEBRTC_DISCONNECTED");
@@ -416,11 +421,19 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     setMuted(false);
     setTalking(false);
     setHoldToTalk(next);
-  }, [holdToTalk]);
+    sendMetric(next ? "hold_to_talk_on" : "hold_to_talk_off", 0);
+  }, [holdToTalk, sendMetric]);
   /** Pressing also stops the assistant at once. */
   const talk = useCallback((down: boolean) => {
     if (release.current) clearTimeout(release.current);
     setTalking(down);
+    if (down && pressedAt.current === null) {
+      pressedAt.current = performance.now();
+      sendMetric("talk_pressed", 0);
+    } else if (!down && pressedAt.current !== null) {
+      sendMetric("talk_released", performance.now() - pressedAt.current);
+      pressedAt.current = null;
+    }
     if (!down) {
       release.current = setTimeout(() => { micOn(false); active.current.gate?.setForced(false); }, RELEASE_MS);
       return;
@@ -429,7 +442,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     active.current.gate?.setForced(true);
     const { sessionId, token } = active.current;
     if (sessionId && token) void fetch(`${API}/sessions/${sessionId}/interrupt`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
-  }, []);
+  }, [sendMetric]);
 
   const toggleMute = useCallback(() => {
     const tracks = active.current.mic?.getAudioTracks() ?? [];

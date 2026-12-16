@@ -10,6 +10,8 @@ import type { ApplicationStateRepository } from "../../core/state/repository";
 import type { TrustedScope } from "../../core/state/types";
 import type { ConversationBackend, ResponseKind } from "./conversation-backend";
 import { FirstNameBackend } from "./first-name-backend";
+import type { VoiceTelemetry } from "../../observability/types";
+import { providerUsage } from "../../observability/usage";
 
 // The first-name test's own texts and limits live with its backend.
 export { CLARIFY_NOTE, NAME_ATTEMPTS_BEFORE_TYPED_OFFER, RESUME_NOTE } from "./first-name-backend";
@@ -43,6 +45,12 @@ export interface TimelineEntry {
   readBack?: string;
   origin?: string;
   parts?: string;
+  asked?: string;
+  accepted?: string;
+  corrected?: string;
+  unclear?: string;
+  saved?: number;
+  count?: number;
   /** For audio_started: ms from the last speech_stopped receipt (backend-observed, not playback). */
   sinceSpeechStoppedMs?: number;
 }
@@ -117,6 +125,8 @@ export interface ControllerDeps {
   /** Returns false if the event could not be sent (sideband not open). */
   send: (event: Record<string, unknown>) => unknown;
   clock: () => number; // ms since session creation
+  /** Observability only (docs/OBSERVABILITY.md). Never throws and never changes anything. */
+  telemetry?: VoiceTelemetry;
   /** Max wait for a user transcript (gate decision, or evidence in "off" mode). */
   transcriptWaitMs?: number;
   /** "guarded" (default): server input gate. "off": VAD auto-responds (TASK-002.1). */
@@ -219,6 +229,7 @@ export class VoiceSessionController {
   record(entry: Omit<TimelineEntry, "seq" | "atMs">): void {
     this.timeline.push({ seq: ++this.seq, atMs: Math.round(this.deps.clock()), ...entry });
     if (this.timeline.length > MAX_TIMELINE) this.timeline.splice(0, this.timeline.length - MAX_TIMELINE);
+    this.deps.telemetry?.event(entry);
   }
 
   /** Opening turn (AI disclosure + first question): requested once per session. */
@@ -316,6 +327,8 @@ export class VoiceSessionController {
   private async process(event: ServerEvent): Promise<void> {
     const str = (k: string) => (typeof event[k] === "string" ? (event[k] as string) : undefined);
     const num = (k: string) => (typeof event[k] === "number" ? (event[k] as number) : null);
+    const usage = this.deps.telemetry ? providerUsage(event) : null;
+    if (usage) this.deps.telemetry?.usage(usage);
     switch (event.type) {
       case "session.created":
       case "session.updated": {

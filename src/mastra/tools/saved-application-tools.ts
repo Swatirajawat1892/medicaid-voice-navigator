@@ -4,6 +4,7 @@ import type { UtteranceTurn } from "../../core/harness/confirmation-evidence";
 import { assessTranscript } from "../../core/transcript/quality";
 import type { ApplicationConversation } from "../../core/voice/conversation";
 import { APPLICATION_TOOLS, type ApplicationToolName } from "../../core/voice/tools";
+import { inStudioTool } from "../../observability/studio";
 import { openSandboxConversation } from "../../server/applications/voice-runtime";
 import { passthroughSchema } from "./passthrough-schema";
 
@@ -55,7 +56,7 @@ function savedTool(name: ApplicationToolName) {
     description: APPLICATION_TOOLS[name].description,
     inputSchema: passthroughSchema(APPLICATION_TOOLS[name].input),
     outputSchema: z.record(z.string(), z.unknown()),
-    execute: async (input, context): Promise<Record<string, unknown>> => {
+    execute: async (input, context): Promise<Record<string, unknown>> => inStudioTool(context?.tracingContext?.currentSpan, name, async () => {
       const agent = context?.agent;
       if (!agent?.toolCallId) return { ok: false, code: "AGENT_CONTEXT_REQUIRED", message: "Only an agent conversation can use this tool." };
       try {
@@ -80,7 +81,7 @@ function savedTool(name: ApplicationToolName) {
       } catch {
         return { ok: false, code: "APPLICATION_UNREACHABLE", message: "The saved application can't be reached (npm run db:up, npm run db:migrate). Nothing was recorded." };
       }
-    },
+    }),
   });
 }
 
