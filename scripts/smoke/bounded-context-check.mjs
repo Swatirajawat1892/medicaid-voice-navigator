@@ -26,8 +26,8 @@ import { CONFIGS, configOf, notVerified, reservePerMinute, settingsFor } from ".
 import { failures, inputFingerprint, metricsOf, notPlayed } from "../testing/benchmark-measure.mjs";
 import { codeVersion, saveRun, updateRun } from "../testing/benchmark-store.mjs";
 import { callEnded, createCall, outcome, reportedSession } from "../testing/live-call.mjs";
-import { FAULTS, fakePeerConnection, startFakeRealtime } from "../testing/fake-realtime.mjs";
-import { createCaller, createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, usageNumbers } from "../testing/live-scenarios.mjs";
+import { FAULTS, fakePeerConnection, MISTAKE, startFakeRealtime } from "../testing/fake-realtime.mjs";
+import { createCaller, createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, SCENARIOS_VERSION, usageNumbers } from "../testing/live-scenarios.mjs";
 import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
@@ -41,7 +41,7 @@ const RATE = reservePerMinute(config.model, DEFAULT_PRICES);
 const FREE = process.argv.includes("--rehearse") && !process.argv.includes("--paid");
 /** Free as well, but with the whole call: only OpenAI is replaced, by scripts/testing/fake-realtime.mjs. */
 const FAKE = FREE && process.argv.includes("--fake-provider"), REHEARSE = FREE && !FAKE, FAULT = FAKE ? arg("fault", "") || null : null;
-if (FAULT && !FAULTS.includes(FAULT)) { console.error(`Unknown fault. Known: ${FAULTS.join(", ")}`); process.exit(1); }
+if (FAULT && ![...FAULTS, MISTAKE].includes(FAULT)) { console.error(`Unknown fault. Known: ${FAULTS.join(", ")}`); process.exit(1); }
 const REHEARSED = path.join(".smoke", "rehearsal", String(process.pid));
 const paid = FAKE ? new PaidRun({ script: "rehearsal", file: path.join(REHEARSED, "ledger.jsonl"), limits: { ...PAID_DEFAULTS, maxUsd: 5 } }) : REHEARSE ? null : openPaidRun({ script: "bounded-context-check", scenarios: ONLY.map((id) => ({ id, title: `${CONFIG ? `[${CONFIG}: ${config.model}, effort ${config.effort ?? "default"}, ${config.context} context, ${config.input}] ` : ""}${SCENARIOS[id].title}`, calls: 1, minutes: SCENARIOS[id].minutes, usdPerMinute: RATE })) });
 
@@ -57,7 +57,7 @@ const file = (text) => `.smoke/clips/application/${createHash("sha256").update(t
 const clips = new Map();
 /** Speech played backwards: sounds like a voice, has no words, and is the same every time. */
 const NOISE = "The children were playing in the garden and laughing all afternoon long.";
-const spokenIn = (s) => s.steps.flatMap((x) => [x.say, x.cut, x.noise && NOISE].filter(Boolean));
+const spokenIn = (s) => s.steps.flatMap((x) => [x.say, x.cut, x.request?.answer, x.noise && NOISE].filter(Boolean));
 await mkdir(".smoke/clips/application", { recursive: true });
 // An approved benchmark call is that call only. Speech that is missing would cost extra, so it needs to be asked for.
 if (CONFIG && paid && !FAKE && !process.argv.includes("--make-audio")) {
@@ -194,7 +194,7 @@ async function run(name) {
     reserved = paid.begin(scenario.minutes, { usdPerMinute: RATE }); // Throws if a limit is reached: then no call starts.
     from = Date.now();
     if (CONFIG) {
-      const run = { kind: fake ? "rehearsed" : "live", configName: CONFIG, config, scenario: name, at: new Date(from).toISOString(), ...codeVersion(), input, seconds: 0, result: notPlayed(scenario), error: "the call did not finish", timeline: [], notVerified: [], ended: false, cost: null, reconciliation: null, missingReferences: [], failedChecks: [], runner: "broke off during the call" };
+      const run = { kind: fake ? "rehearsed" : "live", configName: CONFIG, config, scenario: name, scenarios: SCENARIOS_VERSION, at: new Date(from).toISOString(), ...codeVersion(), input, seconds: 0, result: notPlayed(scenario), error: "the call did not finish", timeline: [], notVerified: [], ended: false, cost: null, reconciliation: null, missingReferences: [], failedChecks: [], runner: "broke off during the call" };
       record = { file: fake ? saveRun(run, REHEARSED) : saveRun(run), run };
       records.push(record);
     }
@@ -211,6 +211,8 @@ async function run(name) {
     const requests = (after) => timeline().filter((e) => e.seq > after && e.kind === "response_requested").length;
     caller = createCaller(scenario, judge, {
       view, history: () => history(id),
+      // What the page shows as the current question: the same for every model.
+      focus: async () => snap?.conversation?.key ?? null,
       say: async (step, cut) => {
         const mark = last();
         await speak(step.say, step.model);
@@ -265,7 +267,7 @@ async function run(name) {
   check(name, config.context === "full" ? "no provider error" : "bounded context worked, without a fallback", missing.length === 0, missing.join("; "));
   if (CONFIG) check(name, "the provider used this model and effort", unsure.length === 0, unsure.join("; "));
   else if (unsure.length) console.log(`   not verified: ${unsure.join("; ")}`);
-  if (result) console.log(`   caller: ${result.turns} turns, ${result.repeats} repetitions, ${result.denials} denials; ${result.accuracy.correct} of ${result.accuracy.expected} answers right; wrong proposals that were not saved: ${result.transient.length}`);
+  if (result) console.log(`   caller: ${result.turns} turns, ${result.repeats} repetitions, ${result.denials} denials; ${result.accuracy.correct} of ${result.accuracy.expected} answers right, ${result.accuracy.firstAttempt} at the first attempt (${result.requestRepeats} requests repeated, ${result.answersToQuestions} questions answered); wrong proposals that were not saved: ${result.transient.length}`);
   return { session, seconds, usage, timeline: timeline(), result, error: failed, ended: over, notVerified: unsure, missingReferences: missing, effective, revisions, changes, record };
 }
 

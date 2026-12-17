@@ -14,8 +14,8 @@ const names = Object.values(COVERAGE) as Name[], percent = (a: number, b: number
 function show(runs: readonly Run[]) {
   const s = summarize(runs), incomplete = s.withoutCost + s.incompleteCost, note = incomplete ? ` (INCOMPLETE: ${s.incompleteCost} of ${s.runs} calls partly known, ${s.withoutCost} unknown; unknown is not zero)` : "";
   const row = (k: string, v: string | number) => console.log(`  ${k.padEnd(36)} ${v}`);
-  console.log(`\n${s.kind.toUpperCase()}: ${s.configName}, ${s.runs} calls: ${s.verdict}`);
-  row("confirmed answers right", percent(s.correct, s.expected)); row("wrong, duplicate or unconfirmed saves", s.wrongSaves); row("scenarios completed", percent(s.completed, s.runs)); row("passed by scenario", Object.entries(s.scenarios).map(([k, v]) => `${k} ${v}`).join(", "));
+  console.log(`\n${s.kind.toUpperCase()}: ${s.configName}, ${s.runs} calls, scenarios version ${s.version}: ${s.verdict}`);
+  row("confirmed answers right", percent(s.correct, s.expected)); row("  at the first attempt", s.firstAttempt === null ? "not measured" : percent(s.firstAttempt, s.expected)); row("  only after help from the caller", s.recovered ?? "not measured"); row("requests repeated / questions answered", `${s.requestRepeats ?? "not measured"} / ${s.answersToQuestions ?? "not measured"}`); row("wrong, duplicate or unconfirmed saves", s.wrongSaves); row("scenarios completed", percent(s.completed, s.runs)); row("passed by scenario", Object.entries(s.scenarios).map(([k, v]) => `${k} ${v}`).join(", "));
   row("tool calls that succeeded", percent(s.toolCallsDone, s.toolCalls)); row("proposals refused by the harness", s.rejectedProposals); row("transient wrong proposals, not saved", s.transient);
   row("confirmations asked / answers saved", `${s.confirmationsAsked} / ${s.saved}`); row("repetitions / clarifications", `${s.repeats} / ${s.clarifications}`); row("context fallbacks", s.fallbacks);
   if (s.kind === "mocked") return;

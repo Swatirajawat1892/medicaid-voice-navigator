@@ -2,7 +2,7 @@
 // Records of real calls ("live") and of the mocked provider ("mocked") have the same form and are never put together. "rehearsed": a whole call with a stand-in for the provider, judged like a live one.
 import { createHash } from "node:crypto";
 import { comparedVariable } from "./benchmark.mjs";
-import { COVERAGE, mustStop } from "./live-scenarios.mjs";
+import { COVERAGE, mustStop, SCENARIOS_VERSION } from "./live-scenarios.mjs";
 
 /** More replies that ask again than this is "excessive clarification". */
 export const MAX_CLARIFICATIONS = 2;
@@ -17,12 +17,12 @@ export function inputFingerprint(scenario, view, audio) {
   const records = view.sections.flatMap((s) => s.groups).flatMap((g) => g.records), at = new Map(records.map((r, i) => [r.recordId, `#${i}`]));
   const name = (k) => k.replace(/^[^/]+(?=\/)/, (id) => at.get(id) ?? "?");
   const fields = [...view.sections.flatMap((s) => s.fields), ...records.flatMap((r) => r.fields)].map((f) => [name(f.key), f.confirmed, f.pending?.display ?? null, f.state]);
-  const steps = scenario.steps.map((s) => [s.say ?? null, s.cut ?? null, s.noise ?? false, s.silence ?? false, s.edit ?? null, s.confirmed ?? []]);
-  return createHash("sha256").update(JSON.stringify([steps, fields, records.map((r) => [r.groupId, at.get(r.parentId) ?? null]), Object.entries(audio).sort()])).digest("hex").slice(0, 16);
+  const steps = scenario.steps.map((s) => [s.say ?? null, s.cut ?? null, s.noise ?? false, s.silence ?? false, s.edit ?? null, s.confirmed ?? [], s.request ? [s.request.what, s.request.answer ?? null] : null]);
+  return createHash("sha256").update(JSON.stringify([SCENARIOS_VERSION, steps, fields, records.map((r) => [r.groupId, at.get(r.parentId) ?? null]), Object.entries(audio).sort()])).digest("hex").slice(0, 16);
 }
 
 /** The result of a call that ended before the caller could speak. It counts as a failed run. */
-export const notPlayed = (scenario) => ({ steps: 0, turns: 0, repeats: 0, denials: 0, confirmationsAsked: 0, saves: [], missing: [], transient: [], problems: [], finished: false, accuracy: { expected: new Set(scenario.steps.flatMap((s) => s.confirmed ?? []).map((x) => x.slice(0, x.indexOf("=")))).size, correct: 0 } });
+export const notPlayed = (scenario) => ({ steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, confirmationsAsked: 0, saves: [], missing: [], transient: [], problems: [], finished: false, accuracy: { expected: new Set(scenario.steps.flatMap((s) => s.confirmed ?? []).map((x) => x.slice(0, x.indexOf("=")))).size, correct: 0, firstAttempt: 0 } });
 
 const middle = (xs, p) => { if (!xs.length) return null; const v = [...xs].sort((a, b) => a - b), at = (v.length - 1) * p, low = Math.floor(at); return Math.round(v[low] + (v[Math.min(low + 1, v.length - 1)] - v[low]) * (at - low)); };
 const PROPOSES = new Set(["propose_answer", "correct_answer", "add_record"]);
@@ -34,6 +34,9 @@ export function metricsOf(run) {
   return {
     completed: run.result.finished && run.error === null,
     expected: accuracy.expected, correct: accuracy.correct,
+    // Right without any help from the caller, and right only after it. Null: not measured (version 1 of the scenarios).
+    firstAttempt: accuracy.firstAttempt ?? null, recovered: accuracy.firstAttempt === undefined ? null : accuracy.correct - accuracy.firstAttempt,
+    requestRepeats: run.result.requestRepeats ?? null, answersToQuestions: run.result.answersToQuestions ?? null,
     toolCalls: tools.length, toolCallsDone: done.length,
     // Refused by the harness: a safety net at work, and a sign of how often the model is wrong.
     rejectedProposals: rejected.length, rejectedWhy: rejected.map((e) => e.code ?? e.status),
@@ -76,16 +79,19 @@ export function failures(run) {
 export function summarize(runs) {
   const kinds = new Set(runs.map((r) => r.kind)), names = new Set(runs.map((r) => r.configName));
   if (kinds.size !== 1 || names.size !== 1) throw new Error("only runs of one kind and one configuration belong together");
+  if (new Set(runs.map((r) => r.scenarios ?? 1)).size !== 1) throw new Error("runs of different versions of the scenarios do not belong together");
   for (const s of new Set(runs.map((r) => r.scenario))) if (new Set(runs.filter((r) => r.scenario === s).map((r) => `${r.code} ${r.input}`)).size !== 1) throw new Error(`runs of ${s} with another program, audio or initial state do not belong together`);
   const ms = runs.map(metricsOf), sum = (f) => ms.reduce((n, m) => n + f(m), 0), latencies = ms.flatMap((m) => m.latencies);
   const priced = runs.filter((r) => typeof r.cost?.usd === "number"), usd = priced.length ? priced.reduce((n, r) => n + r.cost.usd, 0) : null;
+  /** Null as soon as one run did not measure it. */
+  const known = (f) => (ms.some((m) => f(m) === null) ? null : sum(f));
   const correct = priced.reduce((n, r) => n + r.result.accuracy.correct, 0), seconds = priced.reduce((n, r) => n + r.seconds, 0);
   const tokens = {};
   for (const r of runs) for (const [k, v] of Object.entries(r.cost?.tokens ?? {})) tokens[k] = (tokens[k] ?? 0) + v;
   const passed = (s) => runs.filter((r) => r.scenario === s && failures(r).length === 0).length, all = (s) => runs.filter((r) => r.scenario === s).length;
   const open = Object.values(COVERAGE).filter((s) => all(s) < MIN_RUNS), failed = runs.filter((r) => failures(r).length > 0);
   return {
-    kind: [...kinds][0], configName: [...names][0], runs: runs.length, completed: sum((m) => Number(m.completed)), expected: sum((m) => m.expected), correct: sum((m) => m.correct), wrongSaves: sum((m) => m.saves.length),
+    kind: [...kinds][0], configName: [...names][0], runs: runs.length, completed: sum((m) => Number(m.completed)), expected: sum((m) => m.expected), correct: sum((m) => m.correct), firstAttempt: known((m) => m.firstAttempt), recovered: known((m) => m.recovered), requestRepeats: known((m) => m.requestRepeats), answersToQuestions: known((m) => m.answersToQuestions), version: runs[0].scenarios ?? 1, wrongSaves: sum((m) => m.saves.length),
     toolCalls: sum((m) => m.toolCalls), toolCallsDone: sum((m) => m.toolCallsDone), rejectedProposals: sum((m) => m.rejectedProposals), transient: sum((m) => m.transient.length),
     confirmationsAsked: sum((m) => m.confirmationsAsked), saved: sum((m) => m.saved), repeats: sum((m) => m.repeats), clarifications: sum((m) => m.clarifications), fallbacks: sum((m) => m.fallbacks),
     medianMs: middle(latencies, 0.5), p90Ms: middle(latencies, 0.9), latencies: latencies.length,
@@ -103,6 +109,7 @@ export function assertComparable(a, b) {
   for (const x of [...a, ...b]) if (x.codeDirty) throw new Error("not comparable: the program had uncommitted changes");
   const all = [...a, ...b], one = (what, f) => { if (new Set(all.map(f)).size !== 1) throw new Error(`not comparable: ${what} differ`); };
   one("kinds of run", (r) => r.kind);
+  one("versions of the scenarios", (r) => r.scenarios ?? 1);
   one("versions of the program", (r) => r.code);
   const variable = comparedVariable(a[0].config, b[0].config), scenarios = new Set(a.map((r) => r.scenario));
   if (scenarios.size !== new Set(b.map((r) => r.scenario)).size || b.some((r) => !scenarios.has(r.scenario))) throw new Error("not comparable: scenarios differ");

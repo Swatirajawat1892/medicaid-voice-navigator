@@ -16,14 +16,14 @@ export const historyOf = (app: MemoryApplication): HistoryEvent[] => app.s.log.m
 
 type ToolCalls = NonNullable<Step["model"]>;
 export interface Played { t: SimulatedCall; before: ApplicationView; log: { say: string; wrong: string[]; sees: string[] }[]; result: CallerResult; error: string | null }
-export async function play(scenario: Scenario, o: Parameters<typeof simulatedCall>[0] & { /** Another model than the one that does everything right. `turn` counts what the caller said. */ model?: (say: string, right: ToolCalls, turn: number) => ToolCalls; /** What is transcribed instead of what was said. */ hears?: (say: string, turn: number) => string } = {}): Promise<Played> {
-  const { model = (_say: string, right: ToolCalls) => right, hears = (say: string) => say, ...call } = o;
+export async function play(scenario: Scenario, o: Parameters<typeof simulatedCall>[0] & { /** Another model than the one that does everything right. `turn` counts what the caller said. */ model?: (say: string, right: ToolCalls, turn: number) => ToolCalls; /** What is transcribed instead of what was said. */ hears?: (say: string, turn: number) => string; /** What the assistant is asking about, if it is not what the server says. */ asks?: (key: string | null, turn: number) => string | null } = {}): Promise<Played> {
+  const { model = (_say: string, right: ToolCalls) => right, hears = (say: string) => say, asks = (key: string | null) => key, ...call } = o;
   const app = memoryApplication(scenario.start === "example" ? syntheticHousehold().scenario.state : undefined);
   await scenario.setup({ view: async () => app.view(), command: async (c: ApplicationCommand) => app.onScreen(c) });
   const before = app.view(), judge = createJudge(scenario, before), t = await simulatedCall({ context: "bounded", plan: confirmationPlan, app, ...call }), log: Played["log"] = [];
   let sees: string[] = [], turn = 0;
   const caller = createCaller(scenario, judge, {
-    view: async () => app.view(), history: async () => historyOf(app),
+    view: async () => app.view(), history: async () => historyOf(app), focus: async () => asks(t.conversation.snapshot().key, turn),
     say: async (step, cut) => {
       sees = [];
       const look = () => { sees.push(t.last().sees.map((i) => i.kind).join("+")); };

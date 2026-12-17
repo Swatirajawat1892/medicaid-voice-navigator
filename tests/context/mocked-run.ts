@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { DEFAULT_PRICES, estimate } from "@/cost/pricing";
 import { configOf } from "../../scripts/testing/benchmark.mjs";
 import { inputFingerprint, type Run } from "../../scripts/testing/benchmark-measure.mjs";
-import { SCENARIOS } from "../../scripts/testing/live-scenarios.mjs";
+import { SCENARIOS, SCENARIOS_VERSION } from "../../scripts/testing/live-scenarios.mjs";
 import { play, type Played } from "./play";
 import type { SimulatedCall } from "./simulated-call";
 
@@ -11,8 +11,8 @@ export async function mockedRun(configName: string, scenario: keyof typeof SCENA
   const config = configOf(configName)!, played = await play(SCENARIOS[scenario], { context: config.context, ...o });
   const timeline = (played.t.c as unknown as { timeline: Run["timeline"] }).timeline;
   // Without recordings: the sentence stands for its audio.
-  const audio = Object.fromEntries(SCENARIOS[scenario].steps.flatMap((s) => [s.say, s.cut]).filter((x) => x !== undefined).map((x) => [x, createHash("sha256").update(x).digest("hex")]));
-  return { played, run: { kind: "mocked", configName, config, scenario, at: "mocked", code: "mocked", codeDirty: false, input: inputFingerprint(SCENARIOS[scenario], played.before, audio), seconds: secondsOf(scenario), result: played.result, error: played.error, timeline, notVerified: [], ended: true, cost: null } };
+  const audio = Object.fromEntries(SCENARIOS[scenario].steps.flatMap((s) => [s.say, s.cut, s.request?.answer]).filter((x) => x !== undefined).map((x) => [x, createHash("sha256").update(x).digest("hex")]));
+  return { played, run: { kind: "mocked", scenarios: SCENARIOS_VERSION, configName, config, scenario, at: "mocked", code: "mocked", codeDirty: false, input: inputFingerprint(SCENARIOS[scenario], played.before, audio), seconds: secondsOf(scenario), result: played.result, error: played.error, timeline, notVerified: [], ended: true, cost: null } };
 }
 /** As long as the time limits assume: 14 seconds for each step and for the greeting. */
 export const secondsOf = (scenario: keyof typeof SCENARIOS) => SCENARIOS[scenario].steps.length * 14 + 14;

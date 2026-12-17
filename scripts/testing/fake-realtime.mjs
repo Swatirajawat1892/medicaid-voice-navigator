@@ -6,10 +6,12 @@ import { WebSocketServer } from "ws";
 
 /** What can go wrong on purpose. */
 export const FAULTS = ["effort", "model", "hangup", "usage", "error", "reference", "failed", "traces", "mute"];
+/** A mistake of the model, not of the provider: the first `correct_answer` has no value, as in the failed live call. The run must recover. */
+export const MISTAKE = "arguments";
 const tokens = (s) => Math.ceil(String(s).length * 0.2211) + 13;
 
 export async function startFakeRealtime({ fault = null, model, effort, pauseMs = 60 } = {}) {
-  let socket = null, toPage = () => undefined, n = 0, active = null, queue = [], chain = Promise.resolve(), asked = 0, hungUp = 0, calls = 0;
+  let socket = null, toPage = () => undefined, n = 0, active = null, queue = [], chain = Promise.resolve(), asked = 0, hungUp = 0, calls = 0, mistaken = false;
   const items = new Map(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const emit = (e, { page = true, server = true, changed } = {}) => { if (server && socket?.readyState === 1) socket.send(JSON.stringify(e)); if (page) toPage(JSON.stringify(changed ?? e)); };
   const session = () => ({ type: "realtime", model: fault === "model" ? "gpt-realtime-2.1" : model, ...(effort && fault !== "effort" ? { reasoning: { effort } } : {}) });
@@ -26,7 +28,9 @@ export async function startFakeRealtime({ fault = null, model, effort, pauseMs =
     await sleep(pauseMs);
     const call = r.tool_choice !== "none" ? queue.shift() : undefined, output = [], text = line(r.instructions ?? "");
     if (call) {
-      const item = { id: `fc_${n}`, type: "function_call", name: call[0], call_id: `call_${n}`, arguments: JSON.stringify(typeof call[1] === "function" ? call[1](r.instructions ?? "") : call[1]), status: "completed" };
+      let args = typeof call[1] === "function" ? call[1](r.instructions ?? "") : call[1];
+      if (fault === MISTAKE && call[0] === "correct_answer" && !mistaken) { mistaken = true; args = { question: args.question }; }
+      const item = { id: `fc_${n}`, type: "function_call", name: call[0], call_id: `call_${n}`, arguments: JSON.stringify(args), status: "completed" };
       items.set(item.id, item);
       output.push(item);
     } else {

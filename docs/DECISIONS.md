@@ -156,3 +156,5 @@
 | A change the user asks for may interrupt answers that are confirmed together | Otherwise the question asked after "that didn't go through" would be about something else. The group goes on afterwards | Done (TASK-REL-001), reviewer to confirm |
 | After three failed changes in a row the user is sent to the screen | No loops | Done (TASK-REL-001) |
 | How the arguments of a tool call failed is recorded: our own argument names and the kind of fault, never content | In the failed live call it could not be found out | Done (TASK-REL-001) |
+| The caller repeats a lost request once, in the same words, and takes what the page shows as the current question for what the assistant asks | A person would repeat it. It is the same for every model and needs no judgement of the assistant's words | Done (TASK-COST-003, version 2), reviewer to confirm |
+| First-attempt and recovered answers are counted apart; older results count as "not measured" | Recovery must not hide how often a model fails | Done (TASK-COST-003, version 2) |

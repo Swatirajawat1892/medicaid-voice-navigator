@@ -146,14 +146,11 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Settings with capability check, effective configuration, configurations and comparisons. docs/MODEL_BENCHMARKING.md.
 - [x] Nine scenarios, one caller and judge for free and live runs, measures, acceptance, report, budget by model.
 - [x] Step 1 live: `mini-minimal`, `correction`. **Failed**: 1 of 2 answers, nothing wrong saved, $0.0263 recorded. docs/MODEL_BENCHMARKING.md.
-- [ ] **Owner: decide about the two faults of the application it showed** (both concern today's model as well): a correction is lost after a refused tool call, and an amount of money is accepted as a city.
-- [ ] Caller: repeat the request when the assistant asks something else, so that recovery is tested. Then step 1 again, with a new approval.
+- [x] The two faults of the application it showed: fixed in TASK-REL-001.
+- [x] Scenarios version 2: a lost request is repeated once; first-attempt and recovered answers are counted apart; the result of version 1 is kept.
+- [ ] **Owner: merge TASK-REL-001, then approve step 1 again** (reserve $0.24, limit $0.30).
+- [ ] **Owner: may a call pass that needed help from the caller?** Today it may.
 - [ ] The following steps, each with its own approval.
-
-## Open issue — A yes with the word "correct" outside a confirmation (found in TASK-COST-003, not fixed)
-While a question is open, "Yes, that's correct." can force the tool `correct_answer`, because "correct" counts as a wish to change an answer and "yes" matches every answer saved as "Yes" (`wantsOther` in `src/core/voice/conversation.ts`, `correctable` in `src/core/voice/context.ts`). The conversation may then go back to an answer nobody wanted to change. Nothing wrong is saved in the tests: a new value still has to be said and confirmed.
-- [x] Reproduced for free: `tests/voice/affirmative-outside-confirmation.test.ts`. Its test "WANTED" starts to pass when the issue is fixed.
-- [ ] **Owner: decide whether to fix it.** It changes how corrections are recognized, so it needs its own task.
 
 ## TASK-REL-001 — Conversation recovery (P0) — implemented 2026-12-17, awaiting review and a live check
 - [x] A wish to change an answer survives a refused, malformed or missing tool call. The user is told and asked about that answer.

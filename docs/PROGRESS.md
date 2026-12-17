@@ -1262,3 +1262,12 @@ Unchanged: grounding of every value, read-back, the user's own yes, revision che
 - A wrong answer of the right kind, such as another city, is found only by the read-back.
 - English only. A place called "Correct" or "March 4th" has to be typed.
 - A change with the amount in the same sentence has to be said again after a failure: the amount is asked for, not reused.
+
+### TASK-COST-003, scenarios version 2 — 2026-12-17, on `feature/model-benchmark`
+
+- TASK-REL-001 merged into this branch. PR #7 is based on it until it is in `main`.
+- The caller repeats a lost request once and answers a question about the new value. First-attempt and recovered answers are counted apart.
+- The failed live result is kept in `docs/benchmark-results` and belongs to version 1.
+- The test that was expected to fail ("Yes, that's correct.") is now a passing one.
+
+**Tests:** 1,569 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds: pass. `benchmark:rehearse`: good run, malformed tool call recovered, all 9 faults noticed. Live tests: none. API spend: $0.

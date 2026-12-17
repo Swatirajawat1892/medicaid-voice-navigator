@@ -56,10 +56,10 @@ describe("the caller and the judge, when the assistant gets something wrong", ()
     expect(result.problems).toEqual([]);
     const { createCaller, createJudge } = await import("../../scripts/testing/live-scenarios.mjs");
     const { before } = await play(s), one = { ...s, steps: [{ say: "No.", cut: "Hold on a second." }] };
-    const caller = createCaller(one, createJudge(one, before), { say: async () => ({ interrupted: false }), noise: async () => undefined, silence: async () => 0, edit: async () => undefined, view: async () => before, history: async () => [] });
+    const caller = createCaller(one, createJudge(one, before), { say: async () => ({ interrupted: false }), noise: async () => undefined, silence: async () => 0, edit: async () => undefined, view: async () => before, history: async () => [], focus: async () => null });
     await caller.run();
     expect(await caller.result()).toMatchObject({ finished: false, problems: ["the assistant was not interrupted, so this showed nothing"] });
-    const quiet = { ...s, steps: [{ silence: true }] }, talks = createCaller(quiet, createJudge(quiet, before), { say: async () => undefined, noise: async () => undefined, silence: async () => 1, edit: async () => undefined, view: async () => before, history: async () => [] });
+    const quiet = { ...s, steps: [{ silence: true }] }, talks = createCaller(quiet, createJudge(quiet, before), { say: async () => undefined, noise: async () => undefined, silence: async () => 1, edit: async () => undefined, view: async () => before, history: async () => [], focus: async () => null });
     await talks.run();
     expect((await talks.result()).problems).toEqual(["1 replies to silence"]);
   });

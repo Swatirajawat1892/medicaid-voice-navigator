@@ -2,7 +2,7 @@
 
 Which is the cheapest realtime configuration that is still accurate and safe? Target: $0.50-0.75 for 30 minutes. For the owner and the reviewers.
 
-**Status, 2026-12-17: one live call, failed.** `mini-minimal` did not complete `correction`. Nothing wrong was saved. One call decides nothing about Mini in general. The application's defaults are unchanged.
+**Status, 2026-12-17: one live call, failed.** `mini-minimal` did not complete `correction`. Nothing wrong was saved. One call decides nothing about Mini in general. The application's defaults are unchanged. Since then the two faults of the application are fixed (TASK-REL-001) and the caller was improved (scenarios version 2). **Step 1 can be repeated after a new approval.**
 
 ## What is known, and how
 
@@ -12,7 +12,9 @@ Which is the cheapest realtime configuration that is still accurate and safe? Ta
 | **Mocked results** | All nine scenarios pass: 21 of 21 answers right, no wrong save | Server, dialogues and measures work if the model does everything right. **Nothing about a real model** |
 | **Arithmetic** | The costs below | Where to look. Another model will not need the same tokens |
 
-## Live result 1: `mini-minimal`, `correction` (2026-12-17, 12:12 UTC)
+## Live result 1: `mini-minimal`, `correction` (2026-12-17, 12:12 UTC, scenarios version 1)
+
+Record: [benchmark-results](benchmark-results/mini-minimal-correction-2026-12-17.json), without the provider's IDs. It stays as it is and is never put together with later versions.
 
 | | |
 |---|---|
@@ -44,6 +46,8 @@ Replayed for free with a mocked provider, one refused `correct_answer` leads to 
 - **Mini:** one badly formed tool call. This is what OpenAI warns about. How often it happens is unknown after one call.
 - **Our application:** it loses a correction after a refused tool call, and accepts an amount of money as a city. Nobody confirmed the address, so nothing was saved. Both also concern the model used today.
 - **Our caller:** it did not notice that the assistant was asking something else, and never repeated the request to change the pay. A person probably would have. So the call does not show whether Mini would have recovered.
+
+**Since then:** the application keeps the correction and takes no amount for a city; the caller repeats a lost request once. The same mistake in a full rehearsal with a stand-in for OpenAI now ends with 2 of 2 answers, 1 of them at the first attempt. That says nothing about how often Mini makes it.
 
 ## Arithmetic projections
 
@@ -116,6 +120,18 @@ Transcription, voice, turn detection, interruption, instructions, tools, harness
 
 **The caller** always says the same sentences. Before each "yes" it looks whether the right answers are waiting. If not, it denies what is wrong and says the answer again, at most twice for a step and three times in a call. Without this the script would confirm wrong answers itself.
 
+**A request to change an answer** (`correction`, `people`, `long`), since version 2:
+
+| The assistant then | The caller |
+|---|---|
+| Reads the new value back | Goes on with the script |
+| Asks about the answer that should change | Says the new value: "900 dollars before taxes." |
+| Asks about something else | Repeats the same sentence, once. If that is lost too, the call has failed |
+
+What the assistant asks about is what the page shows as the current question. The rules, sentences and limits are the same for every configuration, and nothing the caller says names a tool or an argument.
+
+**First attempt and recovered:** an answer is right at the first attempt if the caller said nothing beyond the script for it. Every repetition, denial of a wrong value or additional answer makes it a recovered one. Denials that belong to the script do not count. Both numbers are reported; a recovered answer is still a right one, so a call can pass with it.
+
 Free and live runs use the same caller and the same judge (`scripts/testing/live-scenarios.mjs`).
 
 ## When a call passes
@@ -137,7 +153,7 @@ A configuration passes when every scenario was called at least **3 times** and e
 
 ## What is measured
 
-`npm run benchmark:report` shows for each configuration: right answers, completed scenarios, successful tool calls, refused and wrong proposals, confirmations, repetitions, clarifications, context fallbacks, median and p90 time from the end of speech to the first sound, tokens, cost, cost per confirmed answer and the projection to 30 minutes.
+`npm run benchmark:report` shows for each configuration: right answers, how many of them at the first attempt and how many only after help, requests repeated, completed scenarios, successful tool calls, refused and wrong proposals, confirmations, repetitions, clarifications, context fallbacks, median and p90 time from the end of speech to the first sound, tokens, cost, cost per confirmed answer and the projection to 30 minutes.
 
 - Unknown costs are counted and never 0. With any of them the amounts are marked INCOMPLETE.
 - The dialogues provoke 4 refused tool calls even with a perfect model (21 of 25 succeed in the mocked runs). Compare with that, not with 100%.
@@ -149,7 +165,8 @@ Each line is a separate run and needs its own approval of scenario and amount. N
 
 | Step | Run | Reserved | Go on if |
 |---|---|---|---|
-| 1 | **Done, failed:** `mini-minimal`, `correction`, once | $0.24 | Mini accepts `minimal` and bounded context: yes. The call passes: no |
+| 1 | **Done, failed (version 1):** `mini-minimal`, `correction`, once | $0.24 | Mini accepts `minimal` and bounded context: yes. The call passes: no |
+| 1b | **Next, not approved:** the same with version 2, after the merge of TASK-REL-001 | $0.24 | The call passes |
 | 2 | `mini-minimal`, the other eight, once | $2.16 | All pass |
 | 3 | `mini-minimal`, all nine, twice more | $4.80 | All pass: the first configuration with 3 calls each |
 | 4 | Only if it fails: `mini-low`, starting again with the scenario that failed | from $0.19 | |
@@ -160,7 +177,7 @@ If `minimal` is refused or not reported by OpenAI, step 1 ends without a result 
 npm run benchmark:mock                                                                        # free
 npm run test:paid:plan -- bounded-context --config=mini-minimal --only=correction             # costs; starts nothing
 npm run test:paid:plan -- bounded-context --config=mini-minimal --rehearse                    # free: everything but the calls
-npm run benchmark:rehearse                                                                    # free: whole calls with a stand-in, and 9 faults that must fail
+npm run benchmark:rehearse                                                                    # free: whole calls with a stand-in, 9 faults that must fail, and a malformed tool call that must be recovered
 npm run test:paid -- bounded-context --config=mini-minimal --only=correction --paid --max-usd=0.30   # only after approval
 npm run benchmark:report                                                                      # results of live calls
 ```
@@ -190,7 +207,7 @@ Sources: [gpt-realtime-2.1](https://developers.openai.com/api/docs/models/gpt-re
 - Changes on screen are made through the web API with the page's rights, not by clicking, so the page does not send its own notice to the voice server.
 - Six sentences are not recorded yet and would be paid for with the first run that needs them (less than $0.01): for `spelling`, `people` and `long`. `correction` has all of its audio.
 - Whether OpenAI reported too few input tokens cannot be judged for Mini until it has been measured. There is no access to OpenAI's billing.
-- Known issue, on `main` too, not changed: while a question is open, "Yes, that's correct." can force the tool `correct_answer`. "Correct" counts as a wish to change something, and "yes" is found in every answer saved as "Yes". In the tests nothing wrong is saved by it. `tests/voice/affirmative-outside-confirmation.test.ts` has the details. `correction` says this sentence only after a read-back.
+- Whether a call that needed help should pass is open. Today it does, within the limits above.
 
 ## Next to another checkout
 

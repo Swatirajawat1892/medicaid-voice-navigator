@@ -7,6 +7,8 @@ export interface Run {
   kind: "live" | "mocked" | "rehearsed"; configName: string; config: Config; scenario: string; at: string;
   /** Version of src, forms and the test scripts. */
   code: string; codeDirty: boolean;
+  /** SCENARIOS_VERSION. Missing: 1. */
+  scenarios?: number;
   /** inputFingerprint. */
   input: string;
   /** Only live, and required there. runner: "finished", or why it did not finish. */
@@ -21,13 +23,13 @@ export const MIN_RUNS: number;
 export function inputFingerprint(scenario: Scenario, view: ApplicationView, audio: Readonly<Record<string, string>>): string;
 export function notPlayed(scenario: Scenario): CallerResult;
 export interface Metrics {
-  completed: boolean; expected: number; correct: number; toolCalls: number; toolCallsDone: number; rejectedProposals: number; rejectedWhy: string[]; confirmationsAsked: number; readBacks: number; saved: number;
+  completed: boolean; expected: number; correct: number; firstAttempt: number | null; recovered: number | null; requestRepeats: number | null; answersToQuestions: number | null; toolCalls: number; toolCallsDone: number; rejectedProposals: number; rejectedWhy: string[]; confirmationsAsked: number; readBacks: number; saved: number;
   repeats: number; denials: number; clarifications: number; fallbacks: number; latencies: number[]; transient: string[]; saves: string[];
 }
 export function metricsOf(run: Run): Metrics;
 export function failures(run: Run): string[];
 export interface Summary {
-  kind: string; configName: string; runs: number; completed: number; expected: number; correct: number; wrongSaves: number; toolCalls: number; toolCallsDone: number; rejectedProposals: number; transient: number;
+  kind: string; configName: string; runs: number; completed: number; expected: number; correct: number; firstAttempt: number | null; recovered: number | null; requestRepeats: number | null; answersToQuestions: number | null; version: number; wrongSaves: number; toolCalls: number; toolCallsDone: number; rejectedProposals: number; transient: number;
   confirmationsAsked: number; saved: number; repeats: number; clarifications: number; fallbacks: number; medianMs: number | null; p90Ms: number | null; latencies: number; tokens: Record<string, number>;
   usd: number | null; perConfirmed: number | null; per30Minutes: number | null; withoutCost: number; incompleteCost: number; inputUnknown: number; scenarios: Record<string, string>; failed: { scenario: string; at: string; why: string[] }[]; verdict: string;
 }

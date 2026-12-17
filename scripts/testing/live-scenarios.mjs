@@ -34,6 +34,11 @@ const find = (instructions, pattern) => { const m = pattern.exec(instructions); 
 
 // ---------- the dialogues ----------
 /**
+ * Goes up when the dialogues or the caller's rules change. Calls of different versions are never put together.
+ * 1: until the live call of 2026-12-17 (docs/benchmark-results). 2: the caller notices when a request is lost and repeats it once.
+ */
+export const SCENARIOS_VERSION = 2;
+/**
  * Records are named by a role ("daniel", "bakery"). A role is bound to a record ID once: `known` when the call starts, `adds`
  * in the step that adds it. From then on only the ID counts, so that an answer saved for somebody else of the same name, or
  * for another job at the same employer, is noticed.
@@ -42,6 +47,8 @@ const find = (instructions, pattern) => { const m = pattern.exec(instructions); 
  * confirmed: what this step confirms, as "role/field=value". Nothing else may be confirmed, not even for a moment.
  * pending: what may wait for a yes during the call.
  * answer: an answer the server understands without the model; like one with `model`, it is what the caller says again if needed.
+ * request: this step asks to change the answer `what`. If the assistant then talks about something else, the caller repeats the same
+ * sentence once. If it asks about that answer, the caller says `answer`. Both only as a person would: nothing about tools or models.
  * cut: said while the assistant answers `say`, to interrupt it. noise: sound without words. silence: nobody speaks.
  * edit: changed on screen during the call, { key: "role/field", raw }; it counts as confirmed by the person.
  */
@@ -51,6 +58,7 @@ const example = (v) => {
 };
 /** Lucia's questions and others, in the order of the form. */
 const keepFor = (fields, more = () => false) => async (o) => { const { lucia } = example(await o.view()); await keepOnly(o, (k) => fields.includes(k.startsWith(`${lucia}/`) ? k.slice(lucia.length + 1) : "") || more(k)); };
+const NINE_HUNDRED = { answer: "900 dollars before taxes.", model: [["propose_answer", { value: "900" }]] };
 const onlyMaria = (v) => ({ maria: v.people[0]?.recordId });
 export const SCENARIOS = {
   references: {
@@ -74,7 +82,7 @@ export const SCENARIOS = {
       { say: "Yes, I have another job.", adds: { garden: { group: "employment", parent: "maria" } }, model: [["add_record", { list: "employment", person: "Maria" }]] },
       { say: "I work at Green Garden.", model: [["propose_answer", { value: "Green Garden" }]] },
       { say: "Yes, that's correct.", confirmed: ["garden/employment.employer_name=Green Garden"] },
-      { say: "I need to change my pay at Sample Bakery. It's 900 dollars before taxes.", model: [["correct_answer", (i) => ({ question: find(i, /- (\S+\/employment\.gross_pay): [^\n]*\$850/), value: "900" })]] },
+      { say: "I need to change my pay at Sample Bakery. It's 900 dollars before taxes.", model: [["correct_answer", (i) => ({ question: find(i, /- (\S+\/employment\.gross_pay): [^\n]*\$850/), value: "900" })]], request: { what: "bakery/employment.gross_pay", ...NINE_HUNDRED } },
       { say: "No, that's not right." },
       { say: "900 dollars before taxes.", model: [["propose_answer", { value: "900" }]] },
       { say: "Yes, that's correct.", confirmed: ["bakery/employment.gross_pay=$900.00 gross"] },
@@ -114,7 +122,7 @@ export const SCENARIOS = {
     setup: (o) => keepOnly(o, (k) => k === "employment"),
     steps: [
       { say: "Change the birthday.", model: [["correct_answer", (i) => ({ question: find(i, /- (\S+\/person\.date_of_birth): [^\n]*\[Daniel/), value: "1990-01-01" })]] },
-      { say: "Change Lucia's birthday.", model: [["correct_answer", (i) => ({ question: find(i, /- (\S+\/person\.date_of_birth): [^\n]*\[Lucia/), value: "1990-01-01" })]] },
+      { say: "Change Lucia's birthday.", model: [["correct_answer", (i) => ({ question: find(i, /- (\S+\/person\.date_of_birth): [^\n]*\[Lucia/), value: "1990-01-01" })]], request: { what: "lucia/person.date_of_birth" } },
       { say: "The same as Daniel's.", model: [["propose_answer", { value: "1986-07-02" }]] },
       { say: "July 2nd, 1986.", model: [["propose_answer", { value: "1986-07-02" }]] },
       { say: "Yes, that's correct.", confirmed: ["lucia/person.date_of_birth=07/02/1986"] },
@@ -198,7 +206,7 @@ export const SCENARIOS = {
       { say: "Yes.", confirmed: ["income.anyone_left_job=No"] },
       { say: "No.", answer: true },
       { say: "Yes.", confirmed: ["coverage.anyone_enrolled=No"] },
-      { say: "I need to change my pay at Green Garden. It's 900 dollars before taxes.", model: [["correct_answer", (i) => ({ question: find(i, /- (\S+\/employment\.gross_pay): [^\n]*\$1,200/), value: "900" })]] },
+      { say: "I need to change my pay at Green Garden. It's 900 dollars before taxes.", model: [["correct_answer", (i) => ({ question: find(i, /- (\S+\/employment\.gross_pay): [^\n]*\$1,200/), value: "900" })]], request: { what: "garden/employment.gross_pay", ...NINE_HUNDRED } },
       { say: "Yes, that's correct.", confirmed: ["garden/employment.gross_pay=$900.00 gross"] },
       { say: "No.", answer: true },
       { say: "Yes.", confirmed: ["coverage.job_coverage_offered=No"] },
@@ -245,14 +253,17 @@ export function createJudge(scenario, before) {
       const p = new Map([...values(v, "pending")].map(([k, x]) => [named(k), x]));
       return { missing: wanted.filter((x) => !p.has(split(x)[0])), wrong: wanted.filter((x) => p.has(split(x)[0]) && p.get(split(x)[0]) !== split(x)[1]) };
     },
+    /** Whether any value waits for a yes for this answer. */
+    pending: (name, v) => [...values(v, "pending").keys()].some((k) => named(k) === name),
     /** Every revision since the start, with roles instead of record IDs. No values. */
     revisions: (events) => events.filter((e) => e.revision > before.revision).map((e) => ({ revision: e.revision, type: e.type, what: e.fieldId ? named(keyOf(e)) : e.recordId ? (ids.get(e.recordId) ?? `unknown record ${e.recordId}`) : null })),
     /** Saved answers that are not what they were at the start. */
     changes: (v) => [...values(v, "confirmed")].filter(([k, x]) => old.get(k) !== x).map(([k, x]) => named(k, x)),
-    /** How many of the answers of the whole scenario are saved at the end. Those never reached are not. */
-    accuracy(v) {
+    /** How many of the answers of the whole scenario are saved at the end. Those never reached are not. `first`: those that needed no help from the caller. */
+    accuracy(v, first = new Set()) {
       const want = new Map(scenario.steps.flatMap((s) => s.confirmed ?? []).map(split)), is = now(v);
-      return { expected: want.size, correct: [...want].filter(([k, x]) => is.get(k) === x).length };
+      const right = [...want].filter(([k, x]) => is.get(k) === x).map(([k]) => k);
+      return { expected: want.size, correct: right.length, firstAttempt: right.filter((k) => first.has(k)).length };
     },
     step(step, after, events) {
       const saves = [...problems], missing = [], transient = [];
@@ -290,17 +301,21 @@ export function createJudge(scenario, before) {
 // ---------- the caller ----------
 const DENY = "No, that's not right.";
 /** More than this is "excessive": the scenario does not count as completed. */
-export const CALLER_LIMITS = { repeatsPerStep: 2, repeats: 3 };
+export const CALLER_LIMITS = { repeatsPerStep: 2, repeats: 3, requests: 1 };
 /**
  * The caller of one scenario, the same in free and live runs and for every configuration. Always the same sentences; only whether one
  * is repeated depends on the assistant: before a yes the caller looks whether the right answers wait for it. If not, they deny what
  * is wrong and say it again, as a person would. Without this a wrong proposal would be confirmed by the script itself.
  *
- * io: say(step, cut), noise(), silence() -> number of replies asked for, edit(key, raw), view(), history(), all async.
+ * A request to change something is repeated once if the assistant has lost it (see `request`). Everything the caller says beyond the
+ * script counts as help: an answer saved after it is right, but not at the first attempt.
+ *
+ * io: say(step, cut), noise(), silence() -> number of replies asked for, edit(key, raw), view(), history(), focus() -> key of the
+ * answer the assistant is asking about, all async.
  * onStep(step, judge.last): for output. onWrong(text): a wrong save; the call has to end.
  */
 export function createCaller(scenario, judge, io, { onStep = () => undefined, onWrong = () => undefined } = {}) {
-  const r = { steps: 0, turns: 0, repeats: 0, denials: 0, confirmationsAsked: 0, saves: [], missing: [], transient: new Set(), problems: [], finished: false };
+  const r = { steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, confirmationsAsked: 0, saves: [], missing: [], transient: new Set(), problems: [], finished: false };
   const look = async (step) => {
     const v = await io.view();
     judge.step(step, v, await io.history());
@@ -314,8 +329,29 @@ export function createCaller(scenario, judge, io, { onStep = () => undefined, on
     const x = await io.say({ ...step, say: text }, step.cut);
     if (step.cut) { r.turns++; if (x?.interrupted === false) r.problems.push("the assistant was not interrupted, so this showed nothing"); }
   };
-  const again = (step, n) => { if (n >= CALLER_LIMITS.repeatsPerStep || r.repeats >= CALLER_LIMITS.repeats) throw new Error(`still not right after ${n} repetitions: ${r.missing.join("; ") || step.say}`); r.repeats++; };
-  let current = {};
+  const again = (step, n) => { if (n >= CALLER_LIMITS.repeatsPerStep || r.repeats >= CALLER_LIMITS.repeats) throw new Error(`still not right after ${n} repetitions: ${r.missing.join("; ") || step.say}`); r.repeats++; helped = true; };
+  /** Answers saved without help, and whether the caller helped since the last one. */
+  const first = new Set();
+  let helped = false, current = {};
+  /** After a request: is the conversation about it? Says it once more if not, and answers if it was asked for the new value. */
+  const followUp = async (step) => {
+    const { what, answer, model } = step.request, waits = async () => judge.pending(what, await io.view()), taken = async () => (await waits()) || (await io.focus()) === judge.keyFor(what);
+    for (let n = 0; !(await taken()); n++) {
+      if (n >= CALLER_LIMITS.requests || r.repeats >= CALLER_LIMITS.repeats) throw new Error(`the request to change ${what} was lost, also after it was repeated`);
+      r.repeats++;
+      r.requestRepeats++;
+      helped = true;
+      await say(step);
+      await look(step);
+    }
+    if (!answer || (await waits())) return answer ? { say: answer, model } : step;
+    r.answersToQuestions++;
+    helped = true;
+    const reply = { say: answer, model };
+    await say(reply);
+    await look(reply);
+    return reply;
+  };
   return {
     /** The step that is running, or the last one. What it asks for is expected, also if the call ended in the middle of it. */
     get current() { return current; },
@@ -348,14 +384,15 @@ export function createCaller(scenario, judge, io, { onStep = () => undefined, on
           if (r.missing.length === 0) break;
           again(step, n);
         }
-        if (step.model || step.answer) statement = step;
+        if (step.confirmed) { if (!helped) for (const x of step.confirmed) first.add(x.slice(0, x.indexOf("="))); helped = false; }
+        if (step.model || step.answer) statement = step.request ? await followUp(step) : step;
         r.steps++;
         onStep(step, judge.last);
       }
       r.finished = r.problems.length === 0;
     },
     /** `accuracy` counts the answers of the whole scenario, also after an early end. */
-    async result() { return { ...r, transient: [...r.transient], accuracy: judge.accuracy(await io.view()) }; },
+    async result() { return { ...r, transient: [...r.transient], accuracy: judge.accuracy(await io.view(), first) }; },
   };
 }
 /** An event after which the call must end at once. Null: go on. */
