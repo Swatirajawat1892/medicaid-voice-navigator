@@ -17,41 +17,43 @@ The manual application is at http://localhost:3000/application and needs the dat
 
 Both bind to localhost only. Open http://localhost:3000, press **Start conversation** and allow the microphone. Mastra Studio (http://localhost:4111) shows the `medicaid-assistant` agent and the `propose_answers` / `confirm_answers` tools.
 
-## Checks
+## Tests
+
+All of these are **free** and work without an OpenAI key. They can only connect to this computer; a test that tries to reach a provider fails.
 
 ```bash
-npm run lint
-npm run typecheck
-npm test                  # use npm test (not npx vitest) on Windows; see docs/PROGRESS.md
-npm run build:web
-npm run db:test:up && npm run test:integration   # real PostgreSQL, separate test database
-npm run test:walkthrough                         # real Chrome, after build:web
+npm test                  # unit tests (same as test:unit)
+npm run db:test:up        # once, for the next two
+npm run test:integration  # real PostgreSQL, separate test database
+npm run test:e2e          # builds the web app and runs it in real Chrome, without voice
+npm run test:all          # all three
+npm run typecheck && npm run lint
 ```
 
-## Browser voice smoke test (optional, uses OpenAI)
+On Windows use `npm test`, not `npx vitest` (docs/PROGRESS.md). `npm run test:walkthrough` is `test:e2e` without the build.
 
-With both dev servers running:
+Free tests use a mocked provider or none. They do not show how OpenAI really behaves.
+
+### Live tests (cost money)
+
+They call OpenAI and never run by themselves. Each run needs the owner's approval of that run and its amount. Rules: `AGENTS.md`.
 
 ```bash
-node --env-file=.env scripts/smoke/generate-clips.mjs   # synthetic TTS clips -> .smoke/clips
-node --env-file=.env scripts/smoke/voice-smoke.mjs      # PAID: shows its cost and stops without --paid --max-usd=N (docs/COST_ENGINEERING.md)
+npm run test:paid:plan                              # all live tests with estimated costs; starts nothing
+npm run test:paid:plan -- voice-application --only=G
+npm run test:paid -- voice-application --only=G --paid --max-usd=N   # only after approval
 ```
 
-Scenarios: `--scenario=main` (default), `negative`, `greeting-bargein`, and (TASK-002.2) `silence`, `noise` (reversed-speech babble, clicks + hum, TTS toddler babble) and `intro` ("Great. Now let's start." / "I'm ready." must not produce a name). The smoke test uses a test-only fake microphone that plays synthetic speech and generated noise; it is not a human-speech test, and it bypasses the browser's own mic processing (AGC, noise suppression).
+`--max-usd` is an estimate on this computer, not a billing limit. Set that at OpenAI.
 
-## Input robustness evaluation (optional, uses OpenAI)
+| Name | What |
+|---|---|
+| `voice-application` | Calls about a saved application. `--only=A,B,...` |
+| `voice-telemetry`, `voice-first-name`, `name-cases` | Shorter calls. The first two need both dev servers. `voice-first-name` has `--scenario=main`, `negative`, `greeting-bargein`, `silence`, `noise`, `intro` |
+| `caller-clips` | Speech for the synthetic caller |
+| `input-robustness`, `name-transcription`, `transcription` | Comparisons of audio and transcription settings |
 
-```bash
-node --env-file=.env scripts/eval/input-robustness-eval.mjs --reps=2   # -> .smoke/input-robustness-eval.json
-```
-
-Compares transcription configs A–D (+ the owner's effective config) and one-factor-at-a-time audio settings on synthetic speech and noise-only fixtures.
-
-## Transcription evaluation (optional, uses OpenAI)
-
-```bash
-node --env-file=.env scripts/eval/transcription-eval.mjs   # report -> .smoke/transcription-eval.json
-```
+The caller in these tests is synthetic speech, not a person, and it bypasses the browser's own microphone processing. Reports are saved in `.smoke/`.
 
 ## Observability
 
