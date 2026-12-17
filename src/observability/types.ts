@@ -35,6 +35,8 @@ export interface VoiceSessionInfo {
   sessionId: string;
   savedApplication: boolean;
   model: string;
+  /** As asked for. "default": nothing was sent. */
+  reasoningEffort?: string | undefined;
   transcriptionModel: string;
   interruptionMode?: "controlled" | "provider" | undefined;
   confirmationMode?: "grouped" | "immediate" | undefined;

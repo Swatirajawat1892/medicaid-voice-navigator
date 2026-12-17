@@ -102,7 +102,7 @@ export class VoiceRecorder implements VoiceTelemetry {
 
   constructor(private readonly signals: Signals, private readonly info: VoiceSessionInfo, prices: PriceCatalog = DEFAULT_PRICES) {
     this.ledger = new SessionLedger(prices, { assistant: info.model, transcription: info.transcriptionModel });
-    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, transcriptionModel: info.transcriptionModel, interruptionMode: info.interruptionMode, confirmationMode: info.confirmationMode, contextMode: info.contextMode, applicationRef: info.applicationRef });
+    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, reasoningEffort: info.reasoningEffort, transcriptionModel: info.transcriptionModel, interruptionMode: info.interruptionMode, confirmationMode: info.confirmationMode, contextMode: info.contextMode, applicationRef: info.applicationRef });
     this.sessionScope = { signals, at: this.session, channel: "voice", limiter: new LogLimiter(), memory: { planned: null } };
   }
 
@@ -394,6 +394,12 @@ export class VoiceRecorder implements VoiceTelemetry {
         if (responseId) remember(this.responses, responseId, r);
         r.unfinished = true;
         this.touch(r.turn);
+        return;
+      }
+      case "provider_session": {
+        const parts = [str("status"), str("code")], configAgreement = parts.includes("different") ? "different" : parts.includes("not_reported") ? "not_reported" : "as_requested";
+        this.session.set({ effectiveModel: e.model === "not_reported" ? undefined : str("model"), effectiveEffort: str("effort"), configAgreement });
+        if (configAgreement === "different") log(this.sessionScope, "error", "session.different", { configAgreement });
         return;
       }
       case "context_selected": {

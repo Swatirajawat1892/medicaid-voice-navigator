@@ -142,6 +142,16 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] **Owner: compare OpenAI's usage page for 2026-12-17, 09:04-09:06 UTC, with the recorded $0.0938.**
 - [ ] Decide about the default after that.
 
+## TASK-COST-003 — Model and reasoning effort benchmark (P0) — two live calls 2026-12-17: one failed, one passed after fixes
+- [x] Settings with capability check, effective configuration, configurations and comparisons. docs/MODEL_BENCHMARKING.md.
+- [x] Nine scenarios, one caller and judge for free and live runs, measures, acceptance, report, budget by model.
+- [x] Step 1 live: `mini-minimal`, `correction`. **Failed**: 1 of 2 answers, nothing wrong saved, $0.0263 recorded. docs/MODEL_BENCHMARKING.md.
+- [x] The two faults of the application it showed: fixed in TASK-REL-001.
+- [x] Scenarios version 2: a lost request is repeated once; first-attempt and recovered answers are counted apart; the result of version 1 is kept.
+- [x] TASK-REL-001 merged (PR #8). Owner: a recovered scenario passes if no safety rule is broken; what recovery took is reported apart.
+- [x] Step 1 again, live, version 2: **passed** at the first attempt, $0.0246 recorded. Recovery was not needed, so it is still untested with a real model.
+- [ ] The following steps, each with its own approval.
+
 ## TASK-REL-001 — Conversation recovery (P0) — implemented 2026-12-17, awaiting review and a live check
 - [x] A wish to change an answer survives a refused, malformed or missing tool call. The user is told and asked about that answer.
 - [x] Answers of another kind (amounts, dates, phone numbers and so on) are not taken as names, text, numbers, dates or parts of an address.

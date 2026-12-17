@@ -1,4 +1,5 @@
 import type { RealtimeSessionCreateRequest } from "openai/resources/realtime/realtime";
+import type { ReasoningEffort } from "../../config/realtime-models";
 import { buildAssistantInstructions } from "../../core/harness/instructions";
 import { TOOL_SPECS, toolParametersJsonSchema, type ToolName } from "../../core/harness/tool-specs";
 import type { ApplicationState } from "../../core/state/types";
@@ -10,6 +11,8 @@ export type InputMode = "audio" | "text";
 
 export interface VoiceConfig {
   model: string;
+  /** Unset: not sent, the provider's default applies. */
+  reasoningEffort?: ReasoningEffort;
   voice: string;
   transcriptionModel: string; // "off" disables input transcription
   turnDetection: "server_vad" | "semantic_vad";
@@ -97,6 +100,7 @@ export function buildRealtimeSession(config: VoiceConfig, state: ApplicationStat
   return {
     type: "realtime",
     model: config.model,
+    ...(config.reasoningEffort ? { reasoning: { effort: config.reasoningEffort } } : {}),
     instructions: "instructions" in state ? state.instructions : buildAssistantInstructions("voice", state),
     output_modalities: ["audio"],
     // Token logprobs let the server and UI flag low-confidence user transcripts.

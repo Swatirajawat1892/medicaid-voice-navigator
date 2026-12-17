@@ -158,6 +158,11 @@ describe("approval", () => {
   it("is asked for in every script that can reach the provider, before it can", () => {
     const scripts = readdirSync("scripts", { recursive: true, encoding: "utf8" }).filter((f) => /\.(mjs|ts)$/.test(f)).map((f) => path.join("scripts", f));
     const paid = scripts.filter((f) => /from "openai"|api\.openai\.com|Start (voice|conversation)" \}\)/.test(readFileSync(f, "utf8")));
+    // This one only redirects that address to this computer, for rehearsals (tests/testing-policy.test.ts).
+    const route = path.join("scripts", "testing", "fake-route.mjs");
+    expect(paid).toContain(route);
+    expect(readFileSync(route, "utf8")).toContain('host: "127.0.0.1"');
+    paid.splice(paid.indexOf(route), 1);
     expect(paid.length).toBe(9);
     for (const f of paid) {
       const s = readFileSync(f, "utf8"), gate = s.indexOf("openPaidRun({");
@@ -190,12 +195,12 @@ describe("approval", () => {
 describe("isolation", () => {
   it("gives each checkout its own project, ports, volume and estimates", () => {
     const files = readdirSync(".").filter((f) => /^compose.*\.yaml$/.test(f)).map((f) => readFileSync(f, "utf8"));
-    expect(files).toHaveLength(4);
+    expect(files.length).toBeGreaterThanOrEqual(5);
     const ports = files.flatMap((s) => [...s.matchAll(/127\.0\.0\.1:(\d+):5432/g)].map((m) => m[1]));
-    expect(ports).toHaveLength(8);
-    expect(new Set(ports).size).toBe(8);
+    expect(ports).toHaveLength(files.length * 2);
+    expect(new Set(ports).size).toBe(ports.length);
     const names = files.map((s) => /^name: (.+)$/m.exec(s)?.[1]);
-    expect(new Set(names).size).toBe(4);
+    expect(new Set(names).size).toBe(files.length);
     expect(paidLedgerFile("/a")).not.toBe(paidLedgerFile("/b"));
     expect(paidLedgerFile()).toBe(path.join(process.cwd(), "data", "local", "paid-tests", "ledger.jsonl"));
   });

@@ -2,6 +2,7 @@ import type {
   AnyExportedSpan, CorrelationContext, ExportedLog, ExportedMetric, InitExporterOptions, LogEvent, MetricEvent, ObservabilityExporter, TracingEvent, UsageStats,
 } from "@mastra/core/observability";
 import { CATEGORIES, TRAFFIC } from "../cost/ledger";
+import { REASONING_EFFORTS } from "../config/realtime-models";
 import { CONTEXT_MODES, WHOLE_REASONS } from "../core/voice/selection";
 import { COST_STATUS, LANES } from "../cost/pricing";
 import { isMetric, METRICS } from "./metrics";
@@ -44,7 +45,7 @@ export const FIELDS: Readonly<Record<string, Check>> = {
   channel: oneOf("voice", "studio"), kind: oneOf(...LANES),
   // Estimated cost. Amounts are whole micro-dollars in metadata.
   category: oneOf(...CATEGORIES), traffic: oneOf(...TRAFFIC), component: oneOf("assistant", "transcription"), costStatus: oneOf(...COST_STATUS), pricesVersion: pattern(/^\d{4}-\d{2}-\d{2}(\.\d{1,3})?$/), applicationRef: pattern(/^app_[0-9a-f]{16}$/), reachedEnd: flag,
-  model, transcriptionModel: model, pricedModel: model,
+  model, effectiveModel: model, reasoningEffort: oneOf("default", ...REASONING_EFFORTS), effectiveEffort: oneOf("not_reported", ...REASONING_EFFORTS), configAgreement: oneOf("as_requested", "different", "not_reported"), transcriptionModel: model, pricedModel: model,
   // Confirmation: the read-back it belongs to, its candidates, and the user turns that were looked at ("12-13")
   candidates: pattern(/^cand_\d{4,8}(\+cand_\d{4,8}){0,2}$/), userTurns: pattern(/^(\d{1,6}-\d{1,6}|none)$/), readBackState: oneOf("needed", "delivered", "interrupted"), grouping: oneOf("single", "group"), retries: oneOf("0", "1", "2", "3+"),
   // Structured answers: names and states of parts, never what was said

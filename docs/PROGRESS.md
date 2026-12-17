@@ -1207,6 +1207,35 @@ The new parts of the live script have been rehearsed, not used in a call.
 
 Free tests: 1,308 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds, rehearsal of the five scenarios. Live tests: none. Not shown: the new ending in a real call.
 
+## 2026-12-17 — TASK-COST-003 Model and effort benchmark — on `feature/model-benchmark`, one live call
+
+**Paid API use: $0.** No results: no live call was made.
+
+**Added:** `OPENAI_REALTIME_REASONING` with a check of the model; model and effort as the provider reports them, next to what was asked for; six configurations and the comparisons between them, one variable each; `--config` in the live check. Details: [MODEL_BENCHMARKING.md](MODEL_BENCHMARKING.md).
+
+Defaults are unchanged: without the setting the same requests are sent as before.
+
+**Added after the rest of the task:**
+- Five more scenarios (yes/no, group, interruption with noise and silence, change on screen, long call), so that all nine topics are covered.
+- One caller for free and live runs. It says yes only if the right answers wait, and otherwise denies and repeats, within limits.
+- The judge separates wrong saves, missing answers and wrong proposals that nobody confirmed.
+- Measures, acceptance criteria and a report; records with a fingerprint of audio, initial application and program. Unequal calls cannot be compared.
+- Budget by model: $0.10 a minute for Mini instead of $0.30.
+
+Found by the tests: after a misheard "No." the first version of the caller would have confirmed the wrong answer itself.
+
+**Checks:** 1,360 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint, both builds, rehearsal of all ten scenarios with `--config=mini-minimal`. Live tests: none. Still needed live: everything about Mini and effort, and the speaking part of the script.
+
+**Live call, 2026-12-17, approved by the owner for exactly this one:** `mini-minimal`, bounded context, `correction`. It failed: 1 of 2 answers, nothing wrong saved, recorded $0.0263. Findings in [MODEL_BENCHMARKING.md](MODEL_BENCHMARKING.md).
+
+**Before it, for free:**
+- A benchmark record is a failed one from the start of the call and passes only with all evidence: usage compared, references accepted, checks passed, runner finished.
+- The configuration is checked before the caller speaks. The check prepared earlier could never have worked: OpenAI sends the session's configuration to the browser only, not to our server.
+- `npm run benchmark:rehearse`: whole calls with a stand-in for OpenAI, and nine faults that must be noticed. All are.
+- The known issue with "Yes, that's correct." outside a confirmation is reproduced in a test and not fixed.
+
+Checks before the call: 1,375 unit tests and one expected failure, 106 PostgreSQL tests, in both context modes; both walkthroughs, typecheck, lint, both builds.
+
 ## 2026-12-17 — TASK-REL-001 Conversation recovery — implemented on `feature/conversation-recovery`, awaiting review
 
 Cause: the first live benchmark call (PR #7). Mini sent a malformed `correct_answer`; the application then lost the change and took "900 dollars before taxes" for a city. All of it was reproduced for free, and none of it depends on the model.
@@ -1235,3 +1264,14 @@ Unchanged: grounding of every value, read-back, the user's own yes, revision che
 - English only. A place called "Correct" or "March 4th" has to be typed.
 - Requests in words that no question uses ("my job at Sample Bakery") lead to a question. It is one more turn, on purpose.
 - A change with the amount in the same sentence has to be said again after a failure: the amount is asked for, not reused.
+
+### TASK-COST-003, scenarios version 2 — 2026-12-17, on `feature/model-benchmark`
+
+- TASK-REL-001 is in `main` (PR #8) and in this branch.
+- A scenario that was completed after help passes (owner). Clarifications, extra time, extra cost and malformed calls are reported apart.
+- One approved live call, `mini-minimal`, `correction`, version 2: passed at the first attempt, $0.0246 recorded.
+- The caller repeats a lost request once and answers a question about the new value. First-attempt and recovered answers are counted apart.
+- The failed live result is kept in `docs/benchmark-results` and belongs to version 1.
+- The test that was expected to fail ("Yes, that's correct.") is now a passing one.
+
+**Tests:** 1,603 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds: pass. `benchmark:rehearse`: good run, malformed tool call recovered, all 9 faults noticed. Live tests: 1 call, passed. API spend: $0.0246 recorded, possibly about $0.002 more.

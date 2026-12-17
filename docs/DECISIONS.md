@@ -144,6 +144,12 @@
 | Input that OpenAI did not or only partly report is "unknown" and is counted, not estimated | A guess would look like a measurement. The length of the instructions is used only to doubt a number | Done (TASK-COST-002.1), reviewer to confirm |
 | Free tests and live check share their dialogues and checks | What is paid for has been proven for free first, and both mean the same by "passed" | Done (TASK-COST-002.1) |
 | A fallback in the live check is a failure | It works for the caller, but shows nothing about bounded context | Done (TASK-COST-002.1), as the owner required |
+| A configured effort is sent with the session and with every reply | The documentation gives a reply its own default and does not say which comes first | Done (TASK-COST-003), to be checked live |
+| A model or effort the provider does not report is "not verified", and the result does not count | Otherwise a result could be put down to a configuration that was never used | Done (TASK-COST-003) |
+| All new configurations use bounded context; full context is a variant | By arithmetic nothing else reaches the target | Done (TASK-COST-003), as the owner recommended |
+| A wrong proposal that nobody confirmed is reported, and is no failure. This also applies to the live check of bounded context, which failed on it before | The owner's criteria. Read-back and harness are there to catch it | Done (TASK-COST-003) |
+| The synthetic caller looks at what is pending before it says yes | A fixed script would confirm wrong answers, and the model would be blamed for a save the script made | Done (TASK-COST-003), reviewer to confirm |
+| One failed call rejects a configuration; at least 3 calls for each scenario before it passes | Wrong saves in a Medicaid application are not averaged away | Done (TASK-COST-003), **owner to confirm** |
 | After a failed change the server asks for the new answer itself. It does not let the model try again, and does not record a value from the words alone | A second model call for each failure costs time and money; recording without the model's agreement would weaken grounding | Done (TASK-REL-001), reviewer to confirm |
 | Which answer a change is about is decided by the user's words alone (`target.ts`), also when the tool call is well formed. If several fit, or the words name none, the user is asked | The model's reference could open the first name when the user said "my name", or one of two jobs. The read-back would be the only safeguard | Done (TASK-REL-001), as the owner required |
 | Entries with the same name are called "Sample Bakery number 2", also in the read-back | Otherwise a yes does not say which job it is about | Done (TASK-REL-001), reviewer to confirm |
@@ -151,3 +157,5 @@
 | A change the user asks for may interrupt answers that are confirmed together | Otherwise the question asked after "that didn't go through" would be about something else. The group goes on afterwards | Done (TASK-REL-001), reviewer to confirm |
 | After three failed changes in a row the user is sent to the screen | No loops | Done (TASK-REL-001) |
 | How the arguments of a tool call failed is recorded: our own argument names and the kind of fault, never content | In the failed live call it could not be found out | Done (TASK-REL-001) |
+| The caller repeats a lost request once, in the same words, and takes what the page shows as the current question for what the assistant asks | A person would repeat it. It is the same for every model and needs no judgement of the assistant's words | Done (TASK-COST-003, version 2), reviewer to confirm |
+| First-attempt and recovered answers are counted apart; older results count as "not measured" | Recovery must not hide how often a model fails | Done (TASK-COST-003, version 2) |

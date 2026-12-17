@@ -8,6 +8,7 @@ import { VoiceTurnTracker, type ResponseRecord } from "../../core/harness/voice-
 import { randomUUID } from "node:crypto";
 import type { ApplicationStateRepository } from "../../core/state/repository";
 import type { TrustedScope } from "../../core/state/types";
+import { compareSession, type ProviderSession, type ReasoningEffort } from "../../config/realtime-models";
 import type { Selection, WholeReason } from "../../core/voice/selection";
 import type { ConversationBackend, ResponseKind } from "./conversation-backend";
 import { FirstNameBackend } from "./first-name-backend";
@@ -31,6 +32,9 @@ export interface TimelineEntry {
   status?: string;
   reason?: string;
   code?: string;
+  /** For provider_session. */
+  model?: string;
+  effort?: string;
   durationMs?: number;
   version?: number;
   /** Which question or record, never its content. */
@@ -123,6 +127,8 @@ const EDITS_SETTLE_MS = 1500;
 /** Max wait for each provider acknowledgement while replacing audio with text. */
 const REPLACE_ACK_TIMEOUT_MS = 3000;
 export interface ControllerDeps {
+  /** What the session was created with: the effort goes with every reply too, and both are compared with the provider's report. */
+  requested?: { model: string; reasoningEffort?: ReasoningEffort | undefined };
   /** What the conversation is about. Without it: the isolated first-name test, built from the three below. */
   backend?: ConversationBackend;
   scope?: TrustedScope;
@@ -198,6 +204,8 @@ export class VoiceSessionController {
   private eventCounter = 0;
   /** Provider-reported effective input config (from session.created/updated). */
   providerAudio: Record<string, unknown> | null = null;
+  /** Model and effort as the provider reports them, compared with what was asked for. Null: nothing was reported yet. */
+  providerSession: ProviderSession | null = null;
 
   constructor(private readonly deps: ControllerDeps) {
     if (!deps.backend && !(deps.scope && deps.repo && deps.execute)) throw new Error("VoiceSessionController needs a backend");
@@ -402,6 +410,11 @@ export class VoiceSessionController {
           };
         }
         this.record({ kind: event.type });
+        if (this.deps.requested) {
+          const now = compareSession(this.deps.requested, event.session), before = this.providerSession;
+          this.providerSession = now;
+          if (now.model !== before?.model || now.reasoningEffort !== before?.reasoningEffort || before === null) this.record({ kind: "provider_session", status: now.modelAgreement, code: now.effortAgreement, model: now.model ?? "not_reported", effort: now.reasoningEffort ?? "not_reported" });
+        }
         return;
       }
       case "input_audio_buffer.speech_started":
@@ -792,6 +805,9 @@ export class VoiceSessionController {
       throw e;
     }
     if (kind === "turn" || kind === "clarify") this.turnCalls = [];
+    // The documentation gives a reply a default of its own and does not say whether the session's effort comes first. So it is sent with both.
+    const effort = this.deps.requested?.reasoningEffort;
+    if (effort && plan.response) plan = { ...plan, response: { ...plan.response, reasoning: { effort } } };
     const chosen = plan.select && plan.response && this.guarded ? this.resolve(plan.select) : null;
     const picked = chosen && "items" in chosen ? chosen.items : null;
     const response = picked ? { ...plan.response, input: picked.map((i) => ({ type: "item_reference", id: i.id })) } : plan.response;

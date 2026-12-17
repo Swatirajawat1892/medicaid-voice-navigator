@@ -84,7 +84,10 @@ describe("commands", () => {
     expect(s).toContain('arg("only", process.argv.includes("--paid") ? "references"');
     expect(s).toContain("maxRetries: 0");
     expect(s.indexOf("paid.begin(")).toBeLessThan(s.indexOf('name: "Start voice" }).click()'));
-    expect(s).toMatch(/const REHEARSE = process\.argv\.includes\("--rehearse"\) && !process\.argv\.includes\("--paid"\)/);
+    // Everything free is off as soon as --paid is there, and only free runs get the stand-in.
+    expect(s).toContain("const FAKE = FREE && process.argv.includes(\"--fake-provider\"), REHEARSE = FREE && !FAKE");
+    expect(readFileSync("scripts/testing/fake-route.mjs", "utf8")).toContain("A rehearsal must not have a provider key.");
+    expect(s).toMatch(/const FREE = process\.argv\.includes\("--rehearse"\) && !process\.argv\.includes\("--paid"\)/);
   });
   it("the plan shows every live test and starts none", () => {
     const r = spawnSync(process.execPath, ["scripts/testing/paid.mjs", "plan"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } });
