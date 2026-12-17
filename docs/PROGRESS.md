@@ -1220,16 +1220,18 @@ Cause: the first live benchmark call (PR #7). Mini sent a malformed `correct_ans
 | Names, free text, counts, partial dates, amounts and phone numbers had the same gap: "dollars before taxes" as a name, 1988 as a number of babies, digits of an amount in a phone number | The same check for each type. Questions that ask for such words still get them |
 | An amount or a date could become a new household member | Refused |
 | "correct" always counted as a wish to change, and "yes" matched every saved "Yes" | `intent.ts` tells agreeing from asking. Yes and no no longer find answers |
+| The model's reference decided which answer was opened: "change my name" fits four answers, and any of them was accepted. Two jobs at the same employer could not be told apart | Only the user's words decide (`target.ts`). If several fit, the user is asked, and the model cannot answer for them. Found in the check before the merge; the first version of this PR still let the model choose between equal matches |
 | A change during answers that are confirmed together was asked for only after the group | The change comes first, then the group goes on |
 
 Also fixed: "March 2006" was refused where the form takes a month and year. Place names keep small words ("King of Prussia").
 
 Unchanged: grounding of every value, read-back, the user's own yes, revision checks, models, defaults. No additional model call.
 
-**Tests:** written first; 98 of 185 failed before the change. Then 1,496 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint, both builds: pass. Live tests: none. API spend: $0. The provider was mocked.
+**Tests:** written first; 98 of 185 failed before the change, and 20 of 30 tests about the target before that was fixed. Then 1,527 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint, both builds: pass. Live tests: none. API spend: $0. The provider was mocked.
 
 **Not covered**
 - Real models and real speech. Why Mini's arguments were malformed is still unknown; the next call will record the kind of fault.
 - A wrong answer of the right kind, such as another city, is found only by the read-back.
 - English only. A place called "Correct" or "March 4th" has to be typed.
+- Requests in words that no question uses ("my job at Sample Bakery") lead to a question. It is one more turn, on purpose.
 - A change with the amount in the same sentence has to be said again after a failure: the amount is asked for, not reused.

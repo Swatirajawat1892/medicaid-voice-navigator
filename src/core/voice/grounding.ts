@@ -36,6 +36,8 @@ export interface GroundingInput {
   /** An amount from an earlier turn that only lacked its basis, and whether the basis was just asked. */
   amount: number | null;
   basisAsked: boolean;
+  /** The user asked to change this very answer: "change my employer to Green Garden" has the new one in it. */
+  correcting?: boolean;
   people: readonly PersonView[];
   speakerIsPrimary: boolean;
   /** Spoken alternatives for choices: option value -> phrases. */
@@ -110,7 +112,7 @@ export function ground(given: GroundingInput): Grounding {
   if ((postponed.later || (postponed.blank && i.field.dataType !== "multi_select")) && i.field.dataType !== "money") return no("USER_POSTPONED", "The user does not know or does not want to answer. Use defer_question.");
 
   const kind = wrongKind(i.field, latest);
-  if (kind) { const lead = soundedLike(kind); return no("WRONG_KIND", "The user said something else than an answer to this question. Ask the question again.", lead ? { lead: `${lead}.` } : {}); }
+  if (kind && !(kind === "request" && i.correcting)) { const lead = soundedLike(kind); return no("WRONG_KIND", "The user said something else than an answer to this question. Ask the question again.", lead ? { lead: `${lead}.` } : {}); }
 
   switch (i.field.dataType) {
     case "person_name": return groundName(i);
@@ -367,6 +369,7 @@ function groundText(i: GroundingInput): Grounding {
   if (!value) return no("INVALID_VALUE", "Ask the question again.");
   // "Yes." to "How is June related to you?" is no relationship.
   if (readYesNo(value) !== "unclear" && readPlainYesNo(value) !== "unclear") return no("NOT_WHAT_WAS_SAID", "The user only said yes or no. Ask the question again.");
+  if (kindOf(value) !== null && wrongKind(i.field, value)) return no("NOT_WHAT_WAS_SAID", "Say what you heard is not clear and ask the user to repeat it.");
   const turns = i.turns.slice(-2);
   const t = [...turns].reverse().find((x) => saidTogether(x.transcript!, value));
   if (!t) return no("NOT_WHAT_WAS_SAID", "Say what you heard is not clear and ask the user to repeat it.");

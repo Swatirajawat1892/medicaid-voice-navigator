@@ -146,6 +146,7 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] A wish to change an answer survives a refused, malformed or missing tool call. The user is told and asked about that answer.
 - [x] Answers of another kind (amounts, dates, phone numbers and so on) are not taken as names, text, numbers, dates or parts of an address.
 - [x] "Yes, that's correct." never asks for a change.
+- [x] The answer to change is never chosen by the model's reference: ambiguous fields of one person and ambiguous records are asked about.
 - [x] The failed call of 2026-12-17 replayed with eight kinds of malformed arguments, with full and with bounded context.
 - [ ] **Owner: review and merge.** Not shown: how a real model and real speech behave with it.
 

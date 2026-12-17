@@ -7,12 +7,13 @@ import { evaluateEvidence, normalizeWords, type UtteranceTurn } from "../harness
 import { resolveNameEvidence } from "../harness/name-evidence";
 import { valueTokenMinProb } from "../transcript/quality";
 import { ADDRESS_PARTS, NAMES_A_PART, otherThanAddress, partsFromDisplay, readAddress } from "./address";
-import { answerLine, asksCurrent, buildContext, correctable, matching, type VoiceContext } from "./context";
+import { answerLine, asksCurrent, buildContext, correctable, type VoiceContext } from "./context";
 import { callsOff, wantsChange } from "./intent";
 import { kindOf, soundedLike } from "./plausible";
 import { type ContextMode, MAX_TURNS, PARTIAL_VIEW, refersBack, type Selection } from "./selection";
 import { doubtfulIn, ground, type GroundingInput, heardTogether, readPeople, soundsLikeAnswer, voiceSupport } from "./grounding";
-import { asksForSomething, ownerOf, promptFor } from "./prompts";
+import { asksForSomething, entryNameOf, mentions, ownerOf, plainWords, promptFor } from "./prompts";
+import { fitsOf } from "./target";
 import { buildGroupReadBack, buildReadBack, normalizeAddressWords, type ReadBack, saysBack, speakable } from "./read-back";
 import { asksToHearQuestion, readAmounts, readDigits, readPayBasis, readPlainYesNo, readPostpone, readYesNo } from "./speech";
 import { type ConfirmationPlan, IMMEDIATE_ONLY, policyOf } from "./policy";
@@ -194,7 +195,7 @@ export class ApplicationConversation {
    * until the answer is found, they call it off, or it failed too often. It records nothing: the new value still needs grounding,
    * read-back and a yes. `said`: everything said about it. `asking`: what the assistant asks to find the answer that is meant.
    */
-  private wish: { said: string; since: number; turn: number; asking: string | null; hint: string | null } | null = null;
+  private wish: { said: string; since: number; turn: number; asking: string | null; /** Answers that were offered, in the order they were said. */ options: string[] } | null = null;
   private changeTries = 0;
   /** Turns that asked for a change of something else: no part of the open question's answer. */
   private readonly asides = new Set<number>();
@@ -357,6 +358,7 @@ export class ApplicationConversation {
       field: f, turns: this.replyTurns(step, turns), allTurns: turns,
       asked: step.kind === "answer" && step.field.key === f.key && askedAt !== undefined && last > askedAt,
       amount: partial?.amount ?? null, basisAsked: partial !== null && partial.basisAskedAt !== null && last > partial.basisAskedAt,
+      correcting: this.reopened === f.key,
       people: this.ix.people, speakerIsPrimary: this.ix.view.speakerIsPrimary, phrases: this.deps.phrases[f.address.fieldId] ?? {},
     };
   }
@@ -590,7 +592,7 @@ export class ApplicationConversation {
   }
   /** The reply has to be the tool call for this change. */
   private forWish(w: { said: string; since: number; turn: number }): Reply {
-    this.wish = { ...w, asking: null, hint: null };
+    this.wish = { ...w, asking: null, options: this.wish?.options ?? [] };
     this.asides.add(w.turn);
     return this.reply(this.compose({ said: w.said, acts: true }), { type: "function", name: "correct_answer" });
   }
@@ -604,8 +606,14 @@ export class ApplicationConversation {
       this.deps.record({ kind: "change_request", status: "called_off" });
       return speak();
     }
+    const chosen = last.quality?.uncertain ? null : this.ix.fields.get(w.options[position(said, w.options.length)] ?? "");
+    if (chosen) {
+      this.openForChange(chosen, w.said);
+      this.lead = "Sure.";
+      return speak();
+    }
     const fresh = wantsChange(said) && correctable(this.ix, said, 1).length > 0;
-    const helps = fresh || correctable(this.ix, said, 1).length > 0 || this.peopleNamed(said).ids.length > 0;
+    const helps = fresh || correctable(this.ix, said, 1).length > 0 || this.peopleNamed(said).ids.length > 0 || NUMBERED.test(said);
     if (helps && !last.quality?.uncertain) return this.forWish({ said: fresh ? said : `${w.said} ${said}`.trim(), since: fresh ? last.userTurnSeq : w.since, turn: last.userTurnSeq });
     // Nothing of the request was understood before, so this may as well answer the open question.
     if (!w.said && !asksToHearQuestion(said) && !last.quality?.uncertain) {
@@ -626,22 +634,28 @@ export class ApplicationConversation {
   }
   /** Nothing took up the user's wish. Says so, and asks for the new answer, or which answer is meant if their words fit several. */
   private recover() {
-    const w = this.wish!;
+    const w = this.wish!, meant = this.intended(w.said);
+    if (!("field" in meant)) return this.askWhich(w.said, w.since, w.turn, meant, "Say that the change did not go through and nothing was changed yet. ");
     if (++this.changeTries >= CHANGE_TRIES) return this.giveUpChange();
-    const meant = this.intended(w.said, w.hint);
-    if (typeof meant === "string") {
-      w.asking = `Say that the change did not go through and nothing was changed yet. ${meant}`;
-      this.instead = w.asking;
-      this.deps.record({ kind: "change_request", status: "unclear" });
-      return;
-    }
-    this.wish = null;
-    this.focusKey = meant.key;
-    this.reopened = meant.key;
-    this.askForPart(meant, w.said);
-    this.deps.record({ kind: "change_request", status: "reopened", ...whereIs(meant) });
+    this.openForChange(meant.field, w.said);
+    this.deps.record({ kind: "change_request", status: "reopened", ...whereIs(meant.field) });
     this.purpose = "The user wants to change this confirmed answer. It stays until a new one is confirmed.";
     this.lead = "Sorry, that change didn't go through, so nothing was changed yet.";
+  }
+  /** Keeps the wish and asks which answer it is about. Fewer possible answers than before is progress, not a failure. */
+  private askWhich(said: string, since: number, turn: number, o: { ask: string; options: string[] }, first = "") {
+    const before = this.wish?.options.length ?? 0;
+    if (!(o.options.length > 0 && o.options.length < before) && ++this.changeTries >= CHANGE_TRIES) return this.giveUpChange();
+    this.wish = { said, since, turn, asking: `${first}${o.ask}`, options: o.options };
+    this.asides.add(turn);
+    this.instead = this.wish.asking;
+    this.deps.record({ kind: "change_request", status: "unclear" });
+  }
+  private openForChange(f: FieldView, said: string) {
+    this.wish = null;
+    this.focusKey = f.key;
+    this.reopened = f.key;
+    this.askForPart(f, said);
   }
   /** "Change my ZIP code": asks for that part only. */
   private askForPart(f: FieldView, said: string) {
@@ -650,18 +664,30 @@ export class ApplicationConversation {
     if (part) c.asking = part.key;
   }
   /**
-   * The confirmed answer these words are about, or what to ask. Only the user's words decide. `hint`: what the model named; it
-   * only chooses between answers that fit the words equally well.
+   * The one confirmed answer these words are about, or what to ask. What the model named plays no part: not for the field, not for
+   * the person, not for the entry, and not to choose between answers that fit equally well.
    */
-  private intended(said: string, hint: string | null): FieldView | string {
-    const all = matching(this.ix, said).filter((x) => x.topic > 0 && voiceSupport(x.field) === "voice");
-    const best = all.filter((x) => x.hits === all[0]!.hits).map((x) => x.field);
-    const fits = best.filter((f) => this.wrongTarget(f, said) === null);
-    if (fits.length === 1) return fits[0]!;
-    const hinted = fits.find((f) => f.key === hint);
-    if (hinted) return hinted;
-    const problem = fits.length === 0 && best[0] ? this.wrongTarget(best[0], said) : null;
-    return problem ?? "Ask which answer the user wants to change.";
+  private intended(said: string): { field: FieldView; top: string[] } | { ask: string; options: string[]; top: string[] } {
+    const people = this.peopleNamed(said).ids, primary = this.ix.people.find((p) => p.isPrimary)?.recordId;
+    // "Lucia's coverage" is no question about the whole application.
+    const about = fitsOf(this.ix, said).filter((x) => voiceSupport(x.field) === "voice" && (this.ix.personOf(x.field) !== null || people.every((id) => id === primary)));
+    // Answers of somebody or something else that was named are out. Those that only lack a name stay: they keep it open.
+    const possible = about.filter((x) => !this.namesAnotherThan(x.field, said, people));
+    const best = possible.filter((x) => x.score === possible[0]!.score).map((x) => x.field), top = best.map((f) => f.key);
+    const lacking = best.find((f) => this.wrongTarget(f, said) !== null);
+    if (best.length === 1 && !lacking) return { field: best[0]!, top };
+    if (best.length > 1 && best.length <= MOST_OPTIONS && !lacking) {
+      const place = (f: FieldView) => (best.some((x) => x !== f && x.question === f.question) ? ` in "${this.ix.view.sections.find((s) => s.sectionId === f.sectionId)!.title}"` : "");
+      return { ask: `Ask which one is meant, in this order: ${best.map((f, n) => `${ORDER[n]!}, "${f.question}"${place(f)}`).join("; ")}.`, options: top, top };
+    }
+    const unclear = lacking ?? (best.length === 0 ? about[0]?.field : undefined);
+    return { ask: (unclear ? this.wrongTarget(unclear, said) : null) ?? "Ask which answer the user wants to change.", options: [], top };
+  }
+  /** The user named another person or another entry of the same list, and not this one. */
+  private namesAnotherThan(f: FieldView, said: string, people: readonly string[]): boolean {
+    const owner = this.ix.personOf(f), group = [...this.ix.groups.values()].find((g) => !g.isPeople && g.records.some((r) => r.recordId === f.address.recordId));
+    if (owner && people.length > 0 && !people.includes(owner.recordId)) return true;
+    return group !== undefined && !this.mentionsEntry(f, said) && group.records.some((r) => r.recordId !== f.address.recordId && r.fields[0] && this.mentionsEntry(r.fields[0], said));
   }
   private namesEntry(step: Extract<Step, { kind: "add" | "more" }>, said: string): boolean {
     if (step.group.isPeople) return this.namesAnother(said);
@@ -1262,7 +1288,7 @@ export class ApplicationConversation {
     const turn = call.turns.at(-1)?.userTurnSeq ?? 0;
     if (code === "TRANSCRIPT_UNCERTAIN") {
       // Words that were heard badly must not choose an answer. The user is asked for the whole request again.
-      this.wish = { said: "", since: turn, turn, asking: `Say exactly: "${UNCLEAR_LEAD} Could you say that again?" Then stop and wait.`, hint: null };
+      this.wish = { said: "", since: turn, turn, asking: `Say exactly: "${UNCLEAR_LEAD} Could you say that again?" Then stop and wait.`, options: [] };
       this.lead = null;
       this.instead = this.wish.asking;
       return;
@@ -1270,14 +1296,9 @@ export class ApplicationConversation {
     if (!["INVALID_ARGUMENTS", "NOT_A_CONFIRMED_ANSWER", "APPLICATION_CHANGED"].includes(code ?? "")) return;
     const said = this.lastReply(call.turns);
     if (!this.wish && (wantsChange(said) || /\b(?:wrong|incorrect|mistake)\b/i.test(said))) {
-      this.wish = { said, since: turn, turn, asking: null, hint: null };
+      this.wish = { said, since: turn, turn, asking: null, options: [] };
       this.asides.add(turn);
     }
-    if (!this.wish) return;
-    let raw = call.rawArguments;
-    try { if (typeof raw === "string") raw = JSON.parse(raw); } catch { return; }
-    const named = raw !== null && typeof raw === "object" ? (raw as { question?: unknown }).question : null;
-    if (typeof named === "string" && this.ix.fields.has(named)) this.wish.hint = named;
   }
   /** Nothing was done. The user hears that, and how the arguments failed is recorded: names and kinds of faults only. */
   private invalidArguments(call: ToolCall, name: ApplicationToolName, raw: unknown, fields: readonly PropertyKey[]): ToolOutcome {
@@ -1387,16 +1408,21 @@ export class ApplicationConversation {
       this.lead = "That answer can only be changed on screen.";
       return this.refused("NEEDS_SCREEN", "This one can only be changed on screen.");
     }
-    const said = this.lastReply(call.turns), problem = this.wrongTarget(f, said);
+    const said = this.lastReply(call.turns), turn = call.turns.at(-1)?.userTurnSeq ?? 0, since = this.wish?.since ?? turn;
+    // "Change it to 950" while this very answer is being asked for needs no more words, unless they name another person or entry.
+    const open = this.step, asked = open.kind === "answer" && open.field.key === key && this.reopened === key, named = this.peopleNamed(said);
+    const problem = this.wrongTarget(f, asked && named.ids.length === 0 && !named.unknown ? `${said} ${this.ix.personOf(f)?.label ?? ""} ${f.address.recordId && !this.ix.people.some((p) => p.recordId === f.address.recordId) ? this.entryName(f) : ""}` : said);
     if (problem) {
-      const turn = call.turns.at(-1)?.userTurnSeq ?? 0;
-      if (++this.changeTries >= CHANGE_TRIES) this.giveUpChange();
-      else {
-        this.wish = { said, since: this.wish?.since ?? turn, turn, asking: problem, hint: null };
-        this.asides.add(turn);
-        this.instead = problem;
-      }
+      this.askWhich(said, since, turn, { ask: problem, options: [] });
       return this.refused("PERSON_UNCLEAR", "It is not clear which answer is meant. Nothing was changed.");
+    }
+    // The reference is only a suggestion: the user's words have to mean this answer and no other.
+    const meant = this.intended(said);
+    if (!("field" in meant && meant.field.key === key) && !(asked && (meant.top.length === 0 || meant.top.includes(key)))) {
+      // Their words mean another answer: the next reply opens that one (see `continue`).
+      if ("field" in meant) this.wish = { said, since, turn, asking: null, options: [] };
+      else this.askWhich(said, since, turn, meant);
+      return this.refused("TARGET_UNCLEAR", "The user's words do not say that this is the answer to change. Nothing was changed. Follow the new context.");
     }
     // From here on the conversation is about this answer, also if the new value was not clear yet.
     this.wish = null;
@@ -1458,12 +1484,12 @@ export class ApplicationConversation {
   private reopened: string | null = null;
   private entryName(f: FieldView): string {
     const r = [...this.ix.groups.values()].flatMap((g) => g.records).find((x) => x.recordId === f.address.recordId);
-    return r?.fields.find((x) => x.confirmed && x.dataType === "text")?.confirmed ?? `number ${r?.number ?? 1}`;
+    return entryNameOf(this.ix, f.address.recordId) ?? `number ${r?.number ?? 1}`;
   }
+  /** "Sample Bakery number 2" needs the name somewhere and the number. */
   private mentionsEntry(f: FieldView, said: string): boolean {
-    const w = ` ${normalizeWords(said).join(" ")} `;
-    const name = normalizeWords(this.entryName(f)).join(" ");
-    return name !== "" && w.includes(` ${name} `);
+    const w = plainWords(said).map((x) => DIGITS[x] ?? x), [name, number] = this.entryName(f).split(/ ?\bnumber (?=\d+$)/);
+    return (!name || mentions(w, name)) && (number === undefined || mentions(w, `number ${number}`));
   }
 
   private async defer(step: Step, as: "later" | "blank" | "does_not_apply", call: ToolCall, turnId: string): Promise<ToolOutcome> {
@@ -1699,6 +1725,18 @@ const names = (key: "accepted" | "corrected" | "unclear", parts: readonly string
 /** The speaker says it about themselves. "I think", "I don't know" and "my mother" are not that. */
 const ownAnswer = (said: string): boolean =>
   /\b(?:i['’]?m\b(?! (?:not sure|sure|sorry|afraid|helping|calling|here))|i am\b(?! (?:not sure|sure|sorry|afraid|helping|calling|here))|i was|i work|i make|i earn|i get|i live|i do\b(?! not (?:know|think|remember|believe))|i don['’]?t(?! (?:know|think|remember|believe|want to|have (?:it|that|her|his)))|i receive|my (?:own|birthday|date of birth|address|phone|number|cell|email|pay|income|job|employer|last name|social))\b/i.test(said);
+
+/** More answers than this are not read out; the user is asked to say it in other words. */
+const MOST_OPTIONS = 4;
+const ORDER = ["first", "second", "third", "fourth"];
+const DIGITS: Record<string, string> = { one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9" };
+const NUMBERED = /\bnumber (?:\d+|one|two|three|four|five|six|seven|eight|nine)\b/i;
+/** "The second one." -> 1. Only with "one" or "option": "first" alone may be the first name. -1: none. */
+function position(said: string, of: number): number {
+  const m = /^(?:(?:um|uh|okay|yes|its|it is|i mean|the) )*(first|second|third|fourth|last) (?:one|option)(?: please)?$/.exec(normalizeWords(said).join(" "));
+  const n = m ? (m[1] === "last" ? of - 1 : ORDER.indexOf(m[1]!)) : -1;
+  return n < of ? n : -1;
+}
 
 const UNCLEAR_LEAD = "Sorry, I didn't catch that clearly.";
 /** Why a reply did not count as a yes. Said before the value is read back again. */
