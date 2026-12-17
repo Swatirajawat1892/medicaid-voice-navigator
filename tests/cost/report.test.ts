@@ -16,7 +16,7 @@ describe("the cost report", () => {
     expect(g.cacheShare).toBeCloseTo(0.2, 10);
   });
   it("adds all calls of an application that was completed", () => {
-    expect(completedApplications(human)).toEqual({ completed: 1, priced: 1, averageUsd: 3, lowerBound: false });
+    expect(completedApplications(human)).toEqual({ completed: 1, priced: 1, averageUsd: 3, incomplete: false });
     // One of its calls has no amount: then the application has none either.
     expect(completedApplications([{ ...human[0]!, usd: null, status: "unknown" }, human[1]!])).toMatchObject({ completed: 1, priced: 0, averageUsd: null });
   });
@@ -25,7 +25,7 @@ describe("the cost report", () => {
     expect(text).toContain("PEOPLE: 4 sessions");
     expect(text).toContain("AUTOMATED TESTS (synthetic caller): 2 sessions");
     expect(text).toContain("model gpt-realtime-2.1-mini: $0.20 in 1");
-    expect(text).toContain("100 such sessions a month = $150.00 or more");
+    expect(text).toContain("100 such sessions a month = $150.00 (incomplete)");
   });
   it("never shows an unknown amount as zero", () => {
     expect(money(null)).toBe("unknown");
@@ -37,6 +37,13 @@ describe("the cost report", () => {
   });
   it("reads a session that was recorded before costs were as not measured", () => {
     expect(sessionFrom({ startedAt: "2026-12-17T05:00:00Z", endedAt: "2026-12-17T05:10:00Z", metadata: { sessionId: "vs_1", model: "gpt-realtime-2.1", responses: 5 } })).toMatchObject({ status: "not_measured", usd: null, traffic: "unlabelled", durationMs: 600_000 });
+  });
+  it("shows a range where the split was assumed, and claims no bound where something is missing", () => {
+    const s = sessionFrom({ startedAt: "2026-12-17T05:00:00Z", metadata: { costStatus: "uncertain", costMicroUsd: 2_000_000, costLowMicroUsd: 1_000_000, costHighMicroUsd: 4_000_000, traffic: "human", durationMs: 60_000 } });
+    const text = costReport([s, human[0]!], { title: "x", sessionsPerMonth: 1 });
+    expect(text).toContain("total between $2.00 and $5.00");
+    expect(groupOf([s, human[2]!]).range).toBeNull();
+    expect(exampleReport()).not.toMatch(/or more|lower bound/);
   });
   it("finds percentiles between values", () => {
     expect([percentile([], 0.5), percentile([3], 0.9), percentile([1, 2], 0.5), percentile([4, 1, 3, 2], 0.5)]).toEqual([null, 3, 1.5, 2.5]);

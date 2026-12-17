@@ -1,5 +1,5 @@
 import { TRAFFIC, type Traffic } from "./ledger";
-import { LANES, type LaneName } from "./pricing";
+import { COST_STATUS, type Estimate, LANES, type LaneName } from "./pricing";
 import type { LedgerLine } from "./budget";
 
 /** One voice session as its trace describes it. Null: not known. Never 0 instead. */
@@ -10,8 +10,10 @@ export interface SessionCost {
   model: string;
   traffic: Traffic;
   /** not_measured: recorded before costs were recorded. */
-  status: "complete" | "partial" | "unknown" | "not_measured";
+  status: Estimate["status"] | "not_measured";
   usd: number | null;
+  /** Only for status "uncertain". */
+  range?: readonly [number, number] | null;
   transcriptionUsd: number | null;
   cancelledUsd: number | null;
   responses: number | null;
@@ -40,7 +42,8 @@ export function sessionFrom(span: { startedAt: string; endedAt?: string | null; 
   return {
     sessionId: word("sessionId") ?? "unknown", startedAt: span.startedAt, durationMs: ms, model: word("model") ?? "unknown",
     traffic: (TRAFFIC as readonly string[]).includes(traffic ?? "") ? (traffic as Traffic) : "unlabelled",
-    status: status === "complete" || status === "partial" || status === "unknown" ? status : "not_measured",
+    status: (COST_STATUS as readonly string[]).includes(status ?? "") ? (status as Estimate["status"]) : "not_measured",
+    range: usd("costLowMicroUsd") !== null && usd("costHighMicroUsd") !== null ? [usd("costLowMicroUsd")!, usd("costHighMicroUsd")!] : null,
     usd: status ? usd("costMicroUsd") : null, transcriptionUsd: usd("transcriptionMicroUsd"), cancelledUsd: usd("cancelledMicroUsd"),
     responses: num("responses"), cancelled: num("cancelled"), recoveries: num("recoveries"), confirmations: num("confirmations"), confirmedFields: num("confirmedFields"),
     reachedEnd: m.reachedEnd === true, applicationRef: word("applicationRef"), cacheHitPercent: num("cacheHitPercent"), pricesVersion: word("pricesVersion"),
@@ -59,8 +62,12 @@ export interface Group {
   sessions: number;
   /** Sessions with an amount. Every figure below is made from these. */
   priced: number;
-  /** Of these, lower bounds: something in them has no complete price. */
+  /** Of these, incomplete: something in them has no price, and nobody can say how much that is. */
   partial: number;
+  /** Of these, resting on an assumed split of the cached tokens. */
+  uncertain: number;
+  /** Lowest and highest total. Null if a session is incomplete. */
+  range: readonly [number, number] | null;
   /** Without any amount. Not part of averages and totals. */
   unpriced: number;
   totalUsd: number | null;
@@ -90,7 +97,8 @@ export function groupOf(all: readonly SessionCost[]): Group {
   const lane = (...ls: LaneName[]) => xs.reduce((n, s) => n + ls.reduce((m, l) => m + (s.tokens?.[l] ?? 0), 0), 0);
   const input = lane("input_text", "input_text_cached", "input_audio", "input_audio_cached");
   return {
-    sessions: all.length, priced: xs.length, partial: xs.filter((s) => s.status === "partial").length, unpriced: all.length - xs.length,
+    sessions: all.length, priced: xs.length, partial: xs.filter((s) => s.status === "partial").length, uncertain: xs.filter((s) => s.status === "uncertain").length,
+    range: xs.length && xs.every((s) => s.status === "complete" || s.range) ? [xs.reduce((n, s) => n + (s.range?.[0] ?? s.usd!), 0), xs.reduce((n, s) => n + (s.range?.[1] ?? s.usd!), 0)] : null, unpriced: all.length - xs.length,
     totalUsd: usd, averageUsd: usd === null ? null : usd / xs.length, p50Usd: percentile(amounts, 0.5), p90Usd: percentile(amounts, 0.9),
     perMinuteUsd: minutes > 0 ? total(timed, (s) => s.usd) / minutes : null, perConfirmedFieldUsd: usd !== null && fields > 0 ? usd / fields : null,
     transcriptionUsd: known(xs, (s) => s.transcriptionUsd), cancelledUsd: known(xs, (s) => s.cancelledUsd), minutes,
@@ -104,11 +112,11 @@ export function groupOf(all: readonly SessionCost[]): Group {
  * questions. All its calls count, also the ones before. Without an amount for
  * every call there is no honest amount for the application.
  */
-export function completedApplications(sessions: readonly SessionCost[]): { completed: number; priced: number; averageUsd: number | null; lowerBound: boolean } {
+export function completedApplications(sessions: readonly SessionCost[]): { completed: number; priced: number; averageUsd: number | null; incomplete: boolean } {
   const by = new Map<string, SessionCost[]>();
   for (const s of sessions) if (s.applicationRef) by.set(s.applicationRef, [...(by.get(s.applicationRef) ?? []), s]);
   const done = [...by.values()].filter((xs) => xs.some((s) => s.reachedEnd)), priced = done.filter((xs) => xs.every((s) => s.usd !== null));
-  return { completed: done.length, priced: priced.length, averageUsd: priced.length ? priced.flat().reduce((n, s) => n + s.usd!, 0) / priced.length : null, lowerBound: priced.flat().some((s) => s.status === "partial") };
+  return { completed: done.length, priced: priced.length, averageUsd: priced.length ? priced.flat().reduce((n, s) => n + s.usd!, 0) / priced.length : null, incomplete: priced.flat().some((s) => s.status === "partial") };
 }
 
 export const paidTestUsd = (lines: readonly LedgerLine[], since: Date) => {
@@ -135,15 +143,16 @@ export function costReport(sessions: readonly SessionCost[], o: ReportOptions): 
   for (const t of TRAFFIC) {
     const mine = sessions.filter((s) => s.traffic === t);
     if (mine.length === 0) continue;
-    const g = groupOf(mine), done = completedApplications(mine), low = g.partial ? " or more" : "";
+    const g = groupOf(mine), done = completedApplications(mine), low = g.partial ? " (incomplete)" : g.uncertain ? " (uncertain)" : "";
     lines.push(`${{ human: "PEOPLE", synthetic: "AUTOMATED TESTS (synthetic caller)", unlabelled: "NOT LABELLED (ended before the page reported, or recorded earlier)" }[t]}: ${g.sessions} session${g.sessions === 1 ? "" : "s"}`);
     if (g.unpriced) lines.push(`  without any amount: ${g.unpriced} (in no figure below)`);
-    if (g.partial) lines.push(`  lower bounds: ${g.partial} of ${g.priced} (some usage was missing or has no price)`);
+    if (g.partial) lines.push(`  incomplete: ${g.partial} of ${g.priced} (some usage was missing or has no price; the amounts show only what is known)`);
+    if (g.uncertain) lines.push(`  uncertain: ${g.uncertain} of ${g.priced} (cached tokens were not split into text and audio)${g.range ? `; total between ${money(g.range[0])} and ${money(g.range[1])}` : ""}`);
     if (g.priced) {
       lines.push(
         `  total ${money(g.totalUsd)}${low}; per session: average ${money(g.averageUsd)}, p50 ${money(g.p50Usd)}, p90 ${money(g.p90Usd)} (n=${g.priced}${g.priced < 10 ? ", too few for a p90" : ""})`,
         `  per minute ${money(g.perMinuteUsd)} (${g.minutes.toFixed(1)} min); per confirmed question ${g.confirmedFields ? money(g.perConfirmedFieldUsd) : "-"} (${g.confirmedFields})`,
-        `  per completed application ${done.priced ? `${money(done.averageUsd)}${done.lowerBound ? " or more" : ""} (n=${done.priced})` : "-"}${done.completed > done.priced ? `; ${done.completed - done.priced} completed without a full amount` : ""}`,
+        `  per completed application ${done.priced ? `${money(done.averageUsd)}${done.incomplete ? " (incomplete)" : ""} (n=${done.priced})` : "-"}${done.completed > done.priced ? `; ${done.completed - done.priced} completed without a full amount` : ""}`,
         `  replies ${g.responses}, cancelled ${g.cancelled} (${money(g.cancelledUsd)} known), repeated ${g.recoveries}, confirmations by voice ${g.confirmations}`,
         `  transcription ${money(g.transcriptionUsd)}; input from the cache ${percent(g.cacheShare)}`,
         `  projection: ${o.sessionsPerMonth} such sessions a month = ${money(g.averageUsd! * o.sessionsPerMonth)}${low} (average times an assumed volume)`,

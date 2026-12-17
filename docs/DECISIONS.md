@@ -130,7 +130,7 @@
 | A single short word does not interrupt | It is as short as a short cough. Longer voiced coughs do get through (TASK-INT-001). Longer speech or the talk button does | Done (TASK-003D.2), owner to confirm |
 | A change on screen is no longer announced | The owner made the edits deliberately | Done (TASK-003D.2) |
 | Cost is estimated from the provider's token counts and a versioned list of prices in the code, replaceable by a file | There is no access to billing here, and an old estimate must stay explainable after a price change | Done (TASK-COST-001), reviewer to confirm |
-| An unknown price or a missing usage makes an amount "unknown" or a lower bound, never zero | Zero would look like a free call and pull averages down | Done (TASK-COST-001) |
+| An unknown price or a missing usage makes an amount "unknown" or "incomplete", never zero and never a guaranteed lower bound. A missing split of cached tokens gives a range | Zero would look like a free call and pull averages down | Done (TASK-COST-001) |
 | People and automated tests are told apart by what the browser says about itself | No new setting, and it can be wrong without any effect on a call | Done (TASK-COST-001), reviewer to confirm |
 | Calls of one application are linked by a one-way reference in telemetry | Cost per completed application needs the link; the ID itself stays out of telemetry | Done (TASK-COST-001), reviewer to confirm |
 | Scripts that reach OpenAI start only with `--paid --max-usd=N` on the command line | Live tests were run often and without saying what they cost. An environment variable could be left switched on | Done (TASK-COST-001) |

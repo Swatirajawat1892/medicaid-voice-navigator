@@ -17,9 +17,11 @@ export function categoryOf(r: { trigger: string; step: string | null; calledTool
 }
 
 export interface Summary {
-  /** Null if nothing at all could be priced. With status "partial" the real amount is higher. */
+  /** Null if nothing at all could be priced. With status "partial" only what is known: the real amount differs by an unknown sum. */
   usd: number | null;
-  status: "complete" | "partial" | "unknown";
+  status: Estimate["status"];
+  /** Lowest and highest amount, if everything is known except how cached tokens were split. */
+  range: readonly [number, number] | null;
   /** These three: null if there were some, but none with an amount. 0 only if there were none. */
   assistantUsd: number | null;
   transcriptionUsd: number | null;
@@ -80,6 +82,8 @@ export class SessionLedger {
     const tokens = Object.fromEntries(LANES.map((l) => [l, replies.reduce((n, e) => n + e.estimate.tokens[l], 0)])) as Record<LaneName, number>;
     const cached = tokens.input_text_cached + tokens.input_audio_cached, input = cached + tokens.input_text + tokens.input_audio;
     const unpriced = all.filter((e) => e.estimate.status !== "complete").length, priced = all.some((e) => e.estimate.usd !== null);
+    const has = (s: Estimate["status"]) => all.some((e) => e.estimate.status === s);
+    const status = !priced ? "unknown" : has("partial") || has("unknown") ? "partial" : has("uncertain") ? "uncertain" : "complete";
     const byCategory: Summary["byCategory"] = {};
     for (const e of replies) {
       const c = (byCategory[e.category!] ??= { responses: 0, usd: 0 });
@@ -87,7 +91,8 @@ export class SessionLedger {
       c.usd += e.estimate.usd ?? 0;
     }
     return {
-      usd: priced ? sum(all) : null, status: !priced ? "unknown" : unpriced ? "partial" : "complete",
+      usd: priced ? sum(all) : null, status,
+      range: status === "complete" || status === "uncertain" ? [all.reduce((n, e) => n + e.estimate.range![0], 0), all.reduce((n, e) => n + e.estimate.range![1], 0)] : null,
       assistantUsd: part(replies), transcriptionUsd: part(transcripts), cancelledUsd: part(replies.filter((e) => e.status === "cancelled")),
       responses: replies.length, cancelled: replies.filter((e) => e.status === "cancelled").length, failed: replies.filter((e) => ["failed", "incomplete"].includes(e.status)).length, transcriptions: transcripts.length,
       unpriced, reasons: [...new Set(all.flatMap((e) => e.estimate.reasons))], tokens, cacheShare: input ? cached / input : null, byCategory, confirmedFields: this.confirmed.size,

@@ -5,14 +5,27 @@ const count = (o: unknown, key: string): number => {
   return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0;
 };
 
+/** The audio part of the cached tokens. Undefined: not reported, and not to be derived from what was. */
+function cachedAudioOf(details: unknown, cached: number): number | undefined {
+  if (cached === 0) return 0;
+  const has = (key: string) => typeof (details as Record<string, unknown> | null | undefined)?.[key] === "number";
+  const text = count(details, "text_tokens"), audio = count(details, "audio_tokens"), image = count(details, "image_tokens");
+  if (has("text_tokens") && has("audio_tokens")) return text + audio + image === cached ? audio : undefined;
+  // One of the two is enough if it leaves a possible rest.
+  if (has("audio_tokens") && audio + image <= cached) return audio;
+  if (has("text_tokens") && text + image <= cached) return cached - text - image;
+  return undefined;
+}
+
 function tokens(u: unknown): TokenUsage | null {
   if (!u || typeof u !== "object" || typeof (u as { input_tokens?: unknown }).input_tokens !== "number") return null;
   const { input_token_details: i, output_token_details: o } = u as Record<string, unknown>;
+  const cached = count(i, "cached_tokens"), cachedAudio = cachedAudioOf((i as Record<string, unknown> | undefined)?.cached_tokens_details, cached);
   return {
     inputTokens: count(u, "input_tokens"), outputTokens: count(u, "output_tokens"),
-    inputText: count(i, "text_tokens"), inputAudio: count(i, "audio_tokens"), cached: count(i, "cached_tokens"), cachedAudio: count((i as Record<string, unknown> | undefined)?.cached_tokens_details, "audio_tokens"),
+    inputText: count(i, "text_tokens"), inputAudio: count(i, "audio_tokens"), cached, cachedAudio: cachedAudio ?? 0,
     outputText: count(o, "text_tokens"), outputAudio: count(o, "audio_tokens"),
-    ...(count(i, "cached_tokens") > 0 && !(i as Record<string, unknown>).cached_tokens_details ? { cacheSplitKnown: false } : {}),
+    ...(cachedAudio === undefined ? { cacheSplit: "unknown" as const } : {}),
   };
 }
 

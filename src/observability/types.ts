@@ -19,8 +19,11 @@ export interface TokenUsage {
   /** Part of the input that was served from the provider's cache. */
   cached: number;
   cachedAudio: number;
-  /** False: the provider did not say how much of `cached` was audio. */
-  cacheSplitKnown?: boolean;
+  /**
+   * What the provider did not say. "unknown": how much of `cached` was text and how much audio, so `cachedAudio` means
+   * nothing. "cached_only": the same, but `inputText` and `inputAudio` were recorded after the cached part was taken out.
+   */
+  cacheSplit?: "unknown" | "cached_only";
   outputText: number;
   outputAudio: number;
 }

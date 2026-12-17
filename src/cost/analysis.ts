@@ -21,7 +21,7 @@ export function repliesFrom(spans: readonly Span[]): Reply[] {
     const n = (k: string) => (typeof m[k] === "number" ? (m[k] as number) : undefined);
     const calledTool = s.attributes?.resultType === "tool_selection", cached = u?.inputDetails?.cacheRead ?? 0, cachedAudio = n("inputAudioCachedTokens");
     const usage: TokenUsage | null = u ? {
-      inputTokens: u.inputTokens, outputTokens: u.outputTokens, cached, cachedAudio: cachedAudio ?? 0, ...(cachedAudio === undefined && cached > 0 ? { cacheSplitKnown: false } : {}),
+      inputTokens: u.inputTokens, outputTokens: u.outputTokens, cached, cachedAudio: cachedAudio ?? 0, ...(cached > 0 && m.costStatus === "uncertain" ? { cacheSplit: "unknown" as const } : cachedAudio === undefined && cached > 0 ? { cacheSplit: "cached_only" as const } : {}),
       inputText: (u.inputDetails?.text ?? 0) + cached - (cachedAudio ?? 0), inputAudio: (u.inputDetails?.audio ?? 0) + (cachedAudio ?? 0),
       outputText: u.outputDetails?.text ?? 0, outputAudio: u.outputDetails?.audio ?? 0,
     } : null;
@@ -69,7 +69,7 @@ export function whatIf(prices: PriceCatalog, model: string, replies: readonly Re
     const u = r.usage;
     if (!u) return n;
     const less = o.latestTurnOnly && u.inputTokens > HISTORY_TOKENS;
-    return n + (estimate(prices, model, less ? { ...u, inputTokens: LATEST_TURN.text + LATEST_TURN.audio, inputText: LATEST_TURN.text, inputAudio: LATEST_TURN.audio, cached: 0, cachedAudio: 0, cacheSplitKnown: true } : u).usd ?? 0);
+    return n + (estimate(prices, model, less ? { ...u, inputTokens: LATEST_TURN.text + LATEST_TURN.audio, inputText: LATEST_TURN.text, inputAudio: LATEST_TURN.audio, cached: 0, cachedAudio: 0, cacheSplit: undefined } : u).usd ?? 0);
   }, 0);
 }
 

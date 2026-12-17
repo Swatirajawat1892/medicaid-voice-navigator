@@ -48,6 +48,8 @@ interface Response {
 const TALK: Readonly<Record<string, string>> = { talk_pressed: "pressed", talk_released: "released", hold_to_talk_on: "on", hold_to_talk_off: "off" };
 /** Whole micro-dollars: metadata keeps three decimals, too few for one reply. Undefined: no amount is known. */
 const micro = (usd: number | null): number | undefined => (usd === null ? undefined : Math.round(usd * 1e6));
+/** Only where the amount rests on an assumption. */
+const rangeOf = (c: { status: string; range: readonly [number, number] | null }) => (c.status === "uncertain" && c.range ? { costLowMicroUsd: micro(c.range[0]), costHighMicroUsd: micro(c.range[1]) } : {});
 const usageStats = (u: TokenUsage): UsageStats => ({
   inputTokens: u.inputTokens, outputTokens: u.outputTokens,
   // Mastra counts cached tokens separately from the rest.
@@ -556,7 +558,7 @@ export class VoiceRecorder implements VoiceTelemetry {
       this.signals.metric("cache_hit_percent", hit, { category }, r.op);
     }
     return {
-      category, costStatus: c.status, costMicroUsd: micro(c.usd), pricesVersion: this.ledger.version, cacheHitPercent: hit,
+      category, costStatus: c.status, costMicroUsd: micro(c.usd), ...rangeOf(c), pricesVersion: this.ledger.version, cacheHitPercent: hit,
       ...(usage ? { inputTextTokens: t.input_text, inputTextCachedTokens: t.input_text_cached, inputAudioTokens: t.input_audio, inputAudioCachedTokens: t.input_audio_cached, outputTextTokens: t.output_text, outputAudioTokens: t.output_audio } : {}),
     };
   }
@@ -569,7 +571,7 @@ export class VoiceRecorder implements VoiceTelemetry {
     }
     const t = s.tokens;
     return {
-      costMicroUsd: micro(s.usd), costStatus: s.status, pricesVersion: this.ledger.version, traffic, durationMs: ms, reachedEnd: this.reachedEnd,
+      costMicroUsd: micro(s.usd), costStatus: s.status, ...rangeOf(s), pricesVersion: this.ledger.version, traffic, durationMs: ms, reachedEnd: this.reachedEnd,
       assistantMicroUsd: micro(s.assistantUsd), transcriptionMicroUsd: micro(s.transcriptionUsd), cancelledMicroUsd: micro(s.cancelledUsd), cancelled: s.cancelled, failed: s.failed, unpriced: s.unpriced, transcriptions: s.transcriptions,
       confirmedFields: s.confirmedFields, confirmations: this.confirmations, recoveries: this.recoveries, cacheHitPercent: s.cacheShare === null ? undefined : Math.round(s.cacheShare * 1000) / 10,
       inputTextTokens: t.input_text, inputTextCachedTokens: t.input_text_cached, inputAudioTokens: t.input_audio, inputAudioCachedTokens: t.input_audio_cached, outputTextTokens: t.output_text, outputAudioTokens: t.output_audio,

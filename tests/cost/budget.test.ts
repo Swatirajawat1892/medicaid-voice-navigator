@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { limitsFrom, openPaidRun, PaidRun, PAID_DEFAULTS, paidLedgerFile, readLedger, spent } from "@/cost/budget";
+import { limitsFrom, openPaidRun, PaidRun, PAID_DEFAULTS, paidLedgerFile, proposal, readLedger, spent } from "@/cost/budget";
 import { paidTestUsd } from "@/cost/report";
 
 /** TASK-COST-001. Nothing here can reach a provider: only the gate in front of the paid scripts is tested. */
@@ -58,6 +58,39 @@ describe("limits of paid runs", () => {
   });
 });
 
+describe("several scripts at once", () => {
+  const budget = JSON.stringify(new URL("../../src/cost/budget.ts", import.meta.url).href);
+  /** Own processes, started together. Each tries to reserve $1 three times. They call nothing. */
+  const racer = (limits: object, start: number) => new Promise<string[]>((done, fail) => {
+    const code = `const { PaidRun, PAID_DEFAULTS } = await import(${budget}); while (Date.now() < ${start}); const r = new PaidRun({ script: "race", file: ${JSON.stringify(file)}, limits: { ...PAID_DEFAULTS, usdPerMinute: 1, ...${JSON.stringify(limits)} } }); const out = []; for (let i = 0; i < 3; i++) try { r.begin(1); out.push("started"); } catch (e) { out.push(e.code); } console.log(JSON.stringify(out));`;
+    execFile(process.execPath, ["--input-type=module", "-e", code], (e, out) => (e ? fail(e) : done(JSON.parse(out) as string[])));
+  });
+  it("never reserve more than the daily budget together", async () => {
+    const start = Date.now() + 1500;
+    const all = (await Promise.all(Array.from({ length: 8 }, () => racer({ maxUsd: 3, maxUsdPerDay: 5 }, start)))).flat();
+    expect(all.filter((x) => x === "started")).toHaveLength(5);
+    expect(all.filter((x) => x === "DAILY_BUDGET_REACHED")).toHaveLength(19);
+    expect(spent(readLedger(file), new Date(0))).toBe(5);
+    expect(existsSync(`${file}.lock`)).toBe(false);
+  }, 30_000);
+  it("start nothing while the lock stays or the estimates cannot be read", () => {
+    writeFileSync(`${file}.lock`, "");
+    const r = new PaidRun({ script: "test", file, lockWaitMs: 30, limits: { ...PAID_DEFAULTS, maxUsd: 1 } });
+    expect(code(() => r.begin(1))).toBe("LEDGER_BUSY");
+    expect(code(() => r.tts("hello"))).toBe("LEDGER_BUSY");
+    expect(existsSync(file)).toBe(false);
+    const other = `${file}2`;
+    appendFileSync(other, '{"id":"a","usd":\n');
+    expect(code(() => new PaidRun({ script: "test", file: other, limits: { ...PAID_DEFAULTS, maxUsd: 1 } }).begin(1))).toBe("LEDGER_DAMAGED");
+  });
+  it("do not count a refused call", () => {
+    const r = run({ maxCalls: 1 });
+    expect(code(() => r.begin(50))).toBe("BUDGET_REACHED");
+    expect(code(() => r.begin(0))).toBe("INVALID_LIMIT");
+    expect(code(() => r.begin(1))).toBe("no error");
+  });
+});
+
 describe("approval", () => {
   const open = (argv: string[], env = {}) => {
     const said: string[] = [];
@@ -94,6 +127,21 @@ describe("approval", () => {
       // This one makes no calls, only speech.
       expect(s, f).toContain(f.endsWith("generate-clips.mjs") ? "paid.tts(" : "paid.begin(");
     }
+  });
+  it("makes every one of them stop and only show its cost when run without the flags", async () => {
+    const env = { PATH: process.env.PATH ?? "", NODE_ENV: "test" as const }; // no key
+    const results = await Promise.all(readdirSync("scripts", { recursive: true, encoding: "utf8" }).map((f) => path.join("scripts", f)).filter((f) => f.endsWith(".mjs") && readFileSync(f, "utf8").includes("openPaidRun("))
+      .map((f) => new Promise<{ f: string; exit: unknown; out: string }>((done) => execFile(process.execPath, ["--import", "tsx", f], { env, timeout: 30_000 }, (e, out) => done({ f, exit: e?.code, out })))));
+    expect(results).toHaveLength(8);
+    for (const r of results) {
+      expect(r.exit, r.f).toBe(2);
+      expect(r.out, r.f).toContain("Nothing was started");
+    }
+  }, 60_000);
+  it("names every limit that has to be raised", () => {
+    const text = proposal("x", [{ id: "a", title: "t", calls: 24, minutes: 40 }], PAID_DEFAULTS);
+    expect(text).toContain("--max-usd=12.00 --max-calls=24 --max-minutes=45");
+    expect(text).toContain("More than the daily limit of $5.00");
   });
   it("can be loaded by plain Node, as the scripts do", () => {
     expect(execFileSync(process.execPath, ["--input-type=module", "-e", `const m = await import(${JSON.stringify(new URL("../../src/cost/budget.ts", import.meta.url).href)}); console.log(typeof m.openPaidRun)`], { encoding: "utf8" }).trim()).toBe("function");

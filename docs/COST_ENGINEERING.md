@@ -40,7 +40,7 @@ npm run obs:report -- --hours=168 --session=vs_ae891e4f-4546-4c5b-ac25-4afb7efb1
 | Transcription: 7,371 text in, 3,587 audio in, 1,012 out | 11,970 | 2.50 / 6.00 / 10.00 | $0.05 |
 | **Total** | | | **$5.15** |
 
-Cached by modality was not stored for this call. It makes no difference here, because both cached rates of this model are the same.
+How the cached tokens were split was not stored, but both cached rates of this model are equal. The uncached counts were stored after the split reported by OpenAI was taken out. This can be seen in the data: replies with a large cached part have only 20 to 101 uncached audio tokens (one has 559), while the full replies before them had 777 to 2,995.
 
 | Replies | Count | Cost | Share |
 |---|---|---|---|
@@ -75,7 +75,7 @@ Noise: 3 turns were discarded without any reply. The browser filter held back 12
 |---|---|
 | What OpenAI billed | There is no access to the account's usage page from here. **The "$5" itself comes from our own earlier estimate of this call ($5.14), not from a bill.** Please compare with the usage page for 17 December, 05:40-06:10 UTC |
 | Other use of the same key at the time | This computer's telemetry has no other voice session in its window, and the other checkout last wrote telemetry on 16 December. Other computers and programs are not visible |
-| Exact cost of 6 replies | OpenAI reported 0 input tokens for them: 5 cancelled and 1 silent. The total is therefore a lower bound |
+| Exact cost of 6 replies | OpenAI reported 0 input tokens for them: 5 cancelled and 1 silent. What they cost is missing from the total |
 | Whether a cancelled reply is billed in full | The cost guide does not say |
 | Split of instructions, tools and conversation inside the input | The provider reports only sums. Estimate below |
 
@@ -132,7 +132,11 @@ An example with invented numbers: [examples/cost-report-example.txt](examples/co
 In Mastra Studio, open **Traces**, then a `voice.session` or a `realtime.response`: the values are in its metadata, amounts in millionths of a dollar (`costMicroUsd`). Studio's own cost column stays "Not priced" for this model.
 
 Rules:
-- **Unknown is never zero.** `costStatus` is `complete`, `partial` (a lower bound) or `unknown`. Unknown sessions are in no average, and the report counts them.
+- **Unknown is never zero.** Unknown sessions are in no average, and the report counts them. `costStatus` is:
+  - `complete`: everything reported has a price.
+  - `uncertain`: OpenAI did not say how the cached tokens split into text and audio. This matters, because the rest then costs $4 or $32. The amount assumes the same share as in the whole input, and the lowest and highest possible amounts are given with it.
+  - `partial`: usage or prices are missing. The amount is only what is known. **It is not a guaranteed lower bound**: counts may contradict each other, and real prices may differ.
+  - `unknown`: no amount.
 - Cached tokens are taken out of the input before it is priced. A reply or transcript counts once, even if its event arrives twice.
 - "Completed" means a call reached the end of the questions. All calls of that application count, linked by a one-way reference instead of its ID.
 - "Test" means the browser says it is automated. Anything that ends before the page reports is "not labelled".
@@ -192,7 +196,18 @@ npm run eval:voice-application -- --only=G --paid --max-usd=1.20  # after approv
 
 When a limit is reached, no new call starts. Recorded speech is reused, and only missing clips are paid for. Estimates are kept by kind (caller's speech, assistant with transcription, evaluation) in `data/local/paid-tests/`.
 
-**This is not a billing limit.** A running call goes on until it ends, estimates can be wrong, and other programs may use the key. Recommended at OpenAI: one project with its own key and monthly budget each for **development**, **evaluation** and **production**. Then the usage page also separates people from tests.
+**This is not a billing limit.** What it does and does not do:
+
+- Scripts in the same checkout share one file of estimates. Checking and reserving happen under a lock, so scripts started together cannot both use the same free amount (tested with 8 processes).
+- If the lock stays after a crash, or the file cannot be read, nothing starts until somebody looks at it.
+- **Each checkout and each computer has its own file.** Two worktrees can each use their full daily limit. Deleting the file resets it.
+- `--max-usd` and the limits for calls, minutes and repetitions count one run. The daily limit counts all runs of the checkout.
+- A running call goes on until it ends, even past its reservation. Other runs see its extra time only after it ended.
+- The time limit ends the script. If its browser or connection does not close cleanly, the call can go on until the server ends it.
+- Amounts are assumed prices per minute. Real cost can be higher, and the OpenAI library repeats failed speech requests by itself, up to twice.
+- Calls made by a person on the page, and other programs with the same key, are not counted at all.
+
+Recommended at OpenAI, and the only real limit: one project with its own key and monthly budget each for **development**, **evaluation** and **production**. Then the usage page also separates people from tests.
 
 Earlier test costs: reports on this computer show 60 live application runs on 15 and 16 December, 316 minutes and 2,096 replies. At the $0.17 a minute of the owner's call that would be about $54; tokens were not recorded, and shorter calls cost less per minute, so it is probably lower. Other live scripts are not included.
 

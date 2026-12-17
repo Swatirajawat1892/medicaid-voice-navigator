@@ -1108,6 +1108,16 @@ It stays one command per answer. When an atomic command becomes necessary: DECIS
 
 **Limitations**
 - **No real call has been recorded with the new fields yet**, so human and test labels are only tested with mocked events.
-- The eight paid scripts were changed but not run, not even to show their cost. The gate is covered by unit tests and by a check that it comes first in each file.
+- The eight paid scripts were only run without their approval flags, without a key and without network. All stopped with code 2 and wrote nothing. What they do after approval was not run.
 - In storage, a mocked reply that started and ended in the same millisecond lost its details. All 214 replies of the real call have theirs.
 - The savings in the roadmap are arithmetic, not results.
+
+**Review of PR #2, 2026-12-17 (still $0):**
+
+| Found | Now |
+|---|---|
+| Without OpenAI's split of cached tokens, all of them were taken as text and the amount was called complete. The rest costs $4 or $32, so it could be far off. The $5.15 is not affected | An assumed split with the lowest and highest possible amount, marked `uncertain` |
+| Incomplete amounts were called lower bounds | "Incomplete", without a claim in either direction |
+| Two scripts started together could both use the same free budget | Checked and reserved under a lock; 8 processes at once reserved exactly the limit |
+| Unreadable lines in the estimates were skipped, so spent money could be missed | Nothing starts |
+| The printed command could stop at a default limit halfway | It names every limit that must be raised |

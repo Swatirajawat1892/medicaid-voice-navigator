@@ -39,7 +39,7 @@ describe("cost of a voice call", () => {
     await t.replies(t.line(), { usage: USAGE });
     const c = await end(t), s = sessionFrom({ startedAt: new Date(0).toISOString(), metadata: c.named("voice.session")[0]!.metadata });
     expect(s).toMatchObject({ traffic: "synthetic", responses: 4, confirmedFields: 1, confirmations: 1, reachedEnd: false, sessionId: SESSION });
-    // The mocked transcripts carry no usage: the total is a lower bound, not complete.
+    // The mocked transcripts carry no usage: the total is incomplete.
     expect(s.status).toBe("partial");
     expect(s.usd).toBeCloseTo(4 * COST, 6);
     expect(s.transcriptionUsd).toBeNull(); // not $0

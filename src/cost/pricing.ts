@@ -61,10 +61,19 @@ export function priceFor(prices: PriceCatalog, model: string): z.infer<typeof Mo
 export const LANES = ["input_text", "input_text_cached", "input_audio", "input_audio_cached", "output_text", "output_audio"] as const;
 export type LaneName = (typeof LANES)[number];
 export type Reason = "missing_usage" | "unknown_model" | "no_price_for_kind" | "inconsistent_usage" | "zero_usage" | "unknown_cache_split";
+/** In order of how little is known. */
+export const COST_STATUS = ["complete", "uncertain", "partial", "unknown"] as const;
 export interface Estimate {
-  /** complete: everything that was reported has a price. partial: `usd` is a lower bound. unknown: no amount at all, and never zero. */
-  status: "complete" | "partial" | "unknown";
+  /**
+   * complete: everything that was reported has a price.
+   * uncertain: the cached tokens were not split into text and audio. `usd` assumes a split, `range` has all possible ones.
+   * partial: only the known parts. How far the real amount is off, and in which direction, is not known.
+   * unknown: no amount at all, and never zero.
+   */
+  status: (typeof COST_STATUS)[number];
   usd: number | null;
+  /** Lowest and highest amount at these prices. Null if that cannot be said. */
+  range: readonly [number, number] | null;
   reasons: Reason[];
   tokens: Record<LaneName, number>;
   byLane: Record<LaneName, number>;
@@ -72,34 +81,52 @@ export interface Estimate {
 const none = () => Object.fromEntries(LANES.map((l) => [l, 0])) as Record<LaneName, number>;
 
 /** Splits the counts into lanes that do not overlap. The provider counts cached tokens inside the input tokens. */
-export function lanesOf(u: TokenUsage): Record<LaneName, number> {
-  const cachedText = Math.max(0, u.cached - u.cachedAudio);
-  return { input_text: Math.max(0, u.inputText - cachedText), input_text_cached: cachedText, input_audio: Math.max(0, u.inputAudio - u.cachedAudio), input_audio_cached: u.cachedAudio, output_text: u.outputText, output_audio: u.outputAudio };
+export function lanesOf(u: TokenUsage, cachedAudio = assumedCachedAudio(u)): Record<LaneName, number> {
+  const cachedText = Math.max(0, u.cached - cachedAudio);
+  return { input_text: Math.max(0, u.inputText - cachedText), input_text_cached: cachedText, input_audio: Math.max(0, u.inputAudio - cachedAudio), input_audio_cached: cachedAudio, output_text: u.outputText, output_audio: u.outputAudio };
+}
+/** How many of the cached tokens can have been audio: no more than there was audio, and the rest must fit into the text. */
+const possibleCachedAudio = (u: TokenUsage): readonly [number, number] => {
+  const high = Math.min(u.cached, u.inputAudio);
+  return [Math.min(high, Math.max(0, u.cached - u.inputText)), high];
+};
+/** Without a reported split: the same share as in the whole input. An assumption, which is why there is a range. */
+function assumedCachedAudio(u: TokenUsage): number {
+  if (u.cacheSplit !== "unknown") return u.cachedAudio;
+  const [low, high] = possibleCachedAudio(u), input = u.inputText + u.inputAudio;
+  return input ? Math.min(high, Math.max(low, Math.round((u.cached * u.inputAudio) / input))) : 0;
 }
 
 export function estimate(prices: PriceCatalog, model: string, u: TokenUsage | null): Estimate {
-  if (!u) return { status: "unknown", usd: null, reasons: ["missing_usage"], tokens: none(), byLane: none() };
-  const tokens = lanesOf(u), byLane = none();
-  const p = priceFor(prices, model);
-  if (!p) return { status: "unknown", usd: null, reasons: ["unknown_model"], tokens, byLane };
+  if (!u) return { status: "unknown", usd: null, range: null, reasons: ["missing_usage"], tokens: none(), byLane: none() };
+  const p = priceFor(prices, model), tokens = lanesOf(u);
+  if (!p) return { status: "unknown", usd: null, range: null, reasons: ["unknown_model"], tokens, byLane: none() };
   const reasons = new Set<Reason>();
   const rate: Record<LaneName, number | null> = {
     input_text: p.text.input, input_text_cached: p.text.cached, output_text: p.text.output,
     input_audio: p.audio?.input ?? null, input_audio_cached: p.audio?.cached ?? null, output_audio: p.audio?.output ?? null,
   };
-  for (const l of LANES) {
-    if (tokens[l] === 0) continue;
-    const r = rate[l];
-    if (r === null) reasons.add("no_price_for_kind");
-    else byLane[l] = (tokens[l] * r) / 1e6;
-  }
+  const priced = (t: Record<LaneName, number>) => Object.fromEntries(LANES.map((l) => {
+    if (t[l] > 0 && rate[l] === null) reasons.add("no_price_for_kind");
+    return [l, (t[l] * (rate[l] ?? 0)) / 1e6];
+  })) as Record<LaneName, number>;
+  const add = (b: Record<LaneName, number>) => LANES.reduce((n, l) => n + b[l], 0);
+  const byLane = priced(tokens), sum = add(byLane);
   // The parts must add up, or something is counted twice or not at all.
-  if (u.inputText + u.inputAudio !== u.inputTokens || u.outputText + u.outputAudio !== u.outputTokens || u.cached > u.inputTokens || u.cachedAudio > u.cached) reasons.add("inconsistent_usage");
+  if (u.inputText + u.inputAudio !== u.inputTokens || u.outputText + u.outputAudio !== u.outputTokens || u.cached > u.inputTokens || u.cachedAudio > u.cached || u.cachedAudio > u.inputAudio) reasons.add("inconsistent_usage");
   // Seen for cancelled and for silent replies (2026-12-16 and -17): there was input, but the provider reports none.
   if (u.inputTokens === 0) reasons.add("zero_usage");
-  if (u.cacheSplitKnown === false && u.cached > 0 && p.text.cached !== p.audio?.cached) reasons.add("unknown_cache_split");
-  const sum = LANES.reduce((n, l) => n + byLane[l], 0);
-  if (reasons.size === 0) return { status: "complete", usd: sum, reasons: [], tokens, byLane };
+  let range: readonly [number, number] = [sum, sum];
+  if (u.cacheSplit && u.cached > 0) {
+    // The amount changes evenly with the split, so the two extremes are the lowest and the highest amount.
+    const ends = u.cacheSplit === "unknown"
+      ? possibleCachedAudio(u).map((a) => add(priced(lanesOf(u, a))))
+      : [0, u.cached].map((a) => add(priced({ ...tokens, input_text_cached: u.cached - a, input_audio_cached: a })));
+    range = [Math.min(...ends), Math.max(...ends)];
+    if (range[1] - range[0] > 1e-12) reasons.add("unknown_cache_split");
+  }
+  if (reasons.size === 0) return { status: "complete", usd: sum, range, reasons: [], tokens, byLane };
+  if (reasons.size === 1 && reasons.has("unknown_cache_split")) return { status: "uncertain", usd: sum, range, reasons: [...reasons], tokens, byLane };
   // Nothing known at all is not "free".
-  return { status: sum > 0 ? "partial" : "unknown", usd: sum > 0 ? sum : null, reasons: [...reasons], tokens, byLane };
+  return { status: sum > 0 ? "partial" : "unknown", usd: sum > 0 ? sum : null, range: null, reasons: [...reasons], tokens, byLane };
 }

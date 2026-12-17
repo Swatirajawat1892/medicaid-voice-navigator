@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { SessionLedger } from "@/cost/ledger";
 import { DEFAULT_PRICES, estimate, loadPrices, NO_PRICES, priceFor } from "@/cost/pricing";
+import { providerUsage } from "@/observability/usage";
 import type { TokenUsage } from "@/observability/types";
 
 /** TASK-COST-001. Invented token counts. */
@@ -43,14 +44,41 @@ describe("prices", () => {
     expect(estimate(NO_PRICES, RT, usage({ inputText: 5 })).usd).toBeNull();
     expect(priceFor(DEFAULT_PRICES, "constructor")).toBeNull();
   });
-  it("says when an amount is only a lower bound", () => {
+  it("says when an amount is incomplete, without a range", () => {
     expect(estimate(DEFAULT_PRICES, "gpt-4o-transcribe", usage({ inputText: 1000, cached: 500 }))).toMatchObject({ status: "partial", reasons: ["no_price_for_kind"] });
     expect(estimate(DEFAULT_PRICES, RT, usage({ outputText: 20 }))).toMatchObject({ status: "partial", reasons: ["zero_usage"] });
     expect(estimate(DEFAULT_PRICES, RT, { ...usage({ inputText: 10 }), inputTokens: 99 })).toMatchObject({ status: "partial", reasons: ["inconsistent_usage"] });
-    // Both cached rates of this model are equal, so the split does not matter. On the small one it does.
-    const split = { ...usage({ inputText: 100, cached: 50 }), cacheSplitKnown: false };
-    expect(estimate(DEFAULT_PRICES, RT, split).status).toBe("complete");
-    expect(estimate(DEFAULT_PRICES, "gpt-realtime-2.1-mini", split).reasons).toEqual(["unknown_cache_split"]);
+    expect(estimate(DEFAULT_PRICES, RT, { ...usage({ inputText: 10 }), inputTokens: 99 }).range).toBeNull();
+  });
+  it("gives a range when the split of the cached tokens is missing, because the rest costs 4 or 32", () => {
+    const e = estimate(DEFAULT_PRICES, RT, { ...usage({ inputText: 1000, inputAudio: 500, cached: 900 }), cacheSplit: "unknown" });
+    expect(e).toMatchObject({ status: "uncertain", reasons: ["unknown_cache_split"] });
+    // All 500 audio tokens cached, or none.
+    expect(e.range![0]).toBeCloseTo((600 * 4 + 900 * 0.4) / M, 12);
+    expect(e.range![1]).toBeCloseTo((100 * 4 + 500 * 32 + 900 * 0.4) / M, 12);
+    expect(e.usd).toBeCloseTo((400 * 4 + 200 * 32 + 900 * 0.4) / M, 12); // the same share as in the input: 300
+    expect(Object.values(e.tokens).reduce((a, b) => a + b, 0)).toBe(1500);
+  });
+  it("keeps the range inside what is possible, and needs none if only one split is", () => {
+    const more = estimate(DEFAULT_PRICES, RT, { ...usage({ inputText: 100, inputAudio: 1000, cached: 900 }), cacheSplit: "unknown" });
+    expect(more.range![1]).toBeCloseTo((200 * 32 + 900 * 0.4) / M, 12); // at least 800 were audio
+    expect(more.usd!).toBeLessThanOrEqual(more.range![1]);
+    expect(more.usd!).toBeGreaterThanOrEqual(more.range![0]);
+    expect(estimate(DEFAULT_PRICES, RT, { ...usage({ inputText: 1000, cached: 900 }), cacheSplit: "unknown" }).status).toBe("complete");
+    expect(estimate(DEFAULT_PRICES, RT, { ...usage({ inputText: 10, inputAudio: 10, cached: 20 }), cacheSplit: "unknown" }).status).toBe("complete");
+  });
+  it("needs no range for old recordings of a model whose two cached rates are equal", () => {
+    const old = { ...usage({ inputText: 900, inputAudio: 100, cached: 500 }), cacheSplit: "cached_only" as const };
+    expect(estimate(DEFAULT_PRICES, RT, old).status).toBe("complete");
+    expect(estimate(DEFAULT_PRICES, "gpt-realtime-2.1-mini", old).status).toBe("uncertain");
+  });
+  it("reads every form of the cached breakdown", () => {
+    const read = (cached_tokens_details?: unknown) => {
+      const u = providerUsage({ type: "response.done", response: { id: "r", usage: { input_tokens: 1500, output_tokens: 0, input_token_details: { text_tokens: 1000, audio_tokens: 500, cached_tokens: 900, ...(cached_tokens_details === undefined ? {} : { cached_tokens_details }) }, output_token_details: {} } } })!.usage;
+      return u.cacheSplit ?? u.cachedAudio;
+    };
+    expect([read({ text_tokens: 600, audio_tokens: 300 }), read({ audio_tokens: 300 }), read({ text_tokens: 600 })]).toEqual([300, 300, 300]);
+    expect([read(), read(null), read({}), read({ text_tokens: 1, audio_tokens: 1 }), read({ audio_tokens: 5000 }), read({ text_tokens: "600" })]).toEqual(Array(6).fill("unknown"));
   });
   it("accepts a dated snapshot and nothing else that looks similar", () => {
     expect(priceFor(DEFAULT_PRICES, `openai/${RT}-2026-09-01`)).toBe(priceFor(DEFAULT_PRICES, RT));
@@ -84,6 +112,17 @@ describe("the ledger of a session", () => {
     expect(l.summary()).toMatchObject({ usd: null, status: "unknown", unpriced: 1, assistantUsd: null, transcriptionUsd: 0 });
     l.response({ id: "r1", usage: usage({ inputText: M }), status: "completed", category: "question" });
     expect(l.summary()).toMatchObject({ usd: 4, status: "complete", responses: 1, unpriced: 0 });
+  });
+  it("has a range for the session only if nothing is missing", () => {
+    const l = ledger();
+    l.response({ id: "a", usage: { ...usage({ inputText: 1000, inputAudio: 500, cached: 900 }), cacheSplit: "unknown" }, status: "completed", category: "question" });
+    l.response({ id: "b", usage: usage({ inputText: 1000 }), status: "completed", category: "question" });
+    const s = l.summary();
+    expect(s.status).toBe("uncertain");
+    expect(s.range![0]).toBeLessThan(s.usd!);
+    expect(s.range![1]).toBeGreaterThan(s.usd!);
+    l.response({ id: "c", usage: null, status: "cancelled", category: "question" });
+    expect(l.summary()).toMatchObject({ status: "partial", range: null });
   });
   it("adds up cancelled replies, categories, cache and confirmed questions", () => {
     const l = ledger();

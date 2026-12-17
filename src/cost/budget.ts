@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -9,8 +9,8 @@ import { randomUUID } from "node:crypto";
  *
  * These are limits on what OUR scripts start, based on estimates. They are not
  * a billing cap: a running call goes on until it ends, estimates can be wrong,
- * and other programs may use the same key. A real cap belongs in the
- * provider's project settings.
+ * other checkouts and computers keep estimates of their own, and other programs
+ * may use the same key. A real cap belongs in the provider's project settings.
  */
 export interface PaidLimits {
   maxUsd: number;
@@ -62,6 +62,37 @@ export function readLedger(file: string): LedgerLine[] {
   return readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as LedgerLine]; } catch { return []; } });
 }
 
+/** For decisions about money: a line that cannot be read could be a reservation, so it is an error and not skipped. */
+function checkedLedger(file: string): LedgerLine[] {
+  const lines = readLedger(file), raw = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).length : 0;
+  if (raw > lines.length || lines.some((l) => !Number.isFinite(l.usd) || l.usd < 0 || Number.isNaN(Date.parse(l.at)))) throw new PaidLimitError("LEDGER_DAMAGED", `${file} has lines that cannot be read, so the money already used is unknown. Nothing is started.`);
+  return lines;
+}
+/**
+ * One process at a time checks the budget and reserves from it. Otherwise two
+ * scripts could both see the same free amount. If the lock stays, nothing is
+ * started: guessing that it is stale could let both in.
+ */
+function exclusively<T>(file: string, waitMs: number, work: () => T): T {
+  const lock = `${file}.lock`, until = Date.now() + waitMs;
+  mkdirSync(path.dirname(file), { recursive: true });
+  for (;;) {
+    try {
+      closeSync(openSync(lock, "wx"));
+      break;
+    } catch (e) {
+      if ((e as { code?: string }).code !== "EEXIST") throw e;
+      if (Date.now() >= until) throw new PaidLimitError("LEDGER_BUSY", `${lock} is held by another paid script. If none is running, delete it. Nothing is started.`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  try {
+    return work();
+  } finally {
+    unlinkSync(lock);
+  }
+}
+
 const flag = (argv: readonly string[], name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 function amount(name: string, v: string | undefined, fallback: number, max: number): number {
   if (v === undefined || v === "") return fallback;
@@ -93,9 +124,10 @@ export class PaidRun {
   private readonly mine = new Set<string>();
   private calls = 0;
   private retries = 0;
-  private ttsUsd = 0;
+  private readonly lockWaitMs: number;
 
-  constructor(o: { script: string; limits: PaidLimits; file: string; now?: () => number }) {
+  constructor(o: { script: string; limits: PaidLimits; file: string; now?: () => number; lockWaitMs?: number }) {
+    this.lockWaitMs = o.lockWaitMs ?? 5_000;
     this.script = o.script;
     this.limits = o.limits;
     this.file = o.file;
@@ -112,13 +144,14 @@ export class PaidRun {
   }
   /** Estimated dollars of this run so far, with what is reserved for running calls. */
   get usd(): number {
-    return spent(readLedger(this.file).filter((l) => this.mine.has(l.id)), new Date(0)) + this.ttsUsd + this.overrun;
+    return spent(readLedger(this.file).filter((l) => this.mine.has(l.id)), new Date(0)) + this.overrun;
   }
+  /** Only inside `exclusively`. */
   private assertRoom(next: number) {
-    const { limits } = this;
+    const { limits } = this, all = checkedLedger(this.file);
     if (this.usd + next > limits.maxUsd) throw new PaidLimitError("BUDGET_REACHED", `Budget reached: about $${this.usd.toFixed(2)} used or reserved, $${next.toFixed(2)} more needed, $${limits.maxUsd.toFixed(2)} allowed. Nothing new is started.`);
     // Other scripts and earlier runs of the last 24 hours count too.
-    const day = spent(readLedger(this.file), new Date(this.now() - 24 * 3_600_000)) + this.overrun;
+    const day = spent(all, new Date(this.now() - 24 * 3_600_000)) + this.overrun;
     if (day + next > limits.maxUsdPerDay) throw new PaidLimitError("DAILY_BUDGET_REACHED", `Daily budget reached: about $${day.toFixed(2)} in 24 hours, $${limits.maxUsdPerDay.toFixed(2)} allowed.`);
     if ((this.now() - this.startedAt) / 60_000 >= limits.maxMinutes) throw new PaidLimitError("TIME_LIMIT", `Time limit reached: ${limits.maxMinutes} minutes.`);
   }
@@ -127,13 +160,16 @@ export class PaidRun {
     if (o.retry && this.retries >= this.limits.maxRetries) throw new PaidLimitError("RETRY_LIMIT", `No more repetitions: ${this.limits.maxRetries} allowed.`);
     if (this.calls >= this.limits.maxCalls) throw new PaidLimitError("CALL_LIMIT", `Call limit reached: ${this.limits.maxCalls}.`);
     const reserved = minutes * this.limits.usdPerMinute;
-    this.assertRoom(reserved);
+    if (!Number.isFinite(reserved) || reserved <= 0) throw new PaidLimitError("INVALID_LIMIT", "A paid call needs an expected length above 0 minutes.");
     const id = randomUUID(), component = o.component ?? "assistant_and_transcription";
+    exclusively(this.file, this.lockWaitMs, () => {
+      this.assertRoom(reserved);
+      this.write({ id, component, state: "reserved", usd: reserved });
+    });
     this.calls++;
     if (o.retry) this.retries++;
     this.mine.add(id);
     this.open.set(id, { at: this.now(), reserved, component });
-    this.write({ id, component, state: "reserved", usd: reserved });
     return id;
   }
   /** After it. `usd`: the estimate from its reported usage, if there is one; otherwise its length counts. */
@@ -148,10 +184,12 @@ export class PaidRun {
   }
   /** Before speech is synthesized for the caller. Cached clips cost nothing and need no call. */
   tts(text: string): void {
-    const usd = text.length * TTS_USD_PER_CHARACTER;
-    this.assertRoom(usd);
-    this.ttsUsd += usd;
-    this.write({ id: randomUUID(), component: "synthetic_caller", state: "done", usd });
+    const usd = text.length * TTS_USD_PER_CHARACTER, id = randomUUID();
+    exclusively(this.file, this.lockWaitMs, () => {
+      this.assertRoom(usd);
+      this.write({ id, component: "synthetic_caller", state: "done", usd });
+    });
+    this.mine.add(id);
   }
   summary(): string {
     return `paid run: ${this.calls} calls, ${this.retries} repetitions, about $${this.usd.toFixed(2)} (estimate, of $${this.limits.maxUsd.toFixed(2)} allowed), ${((this.now() - this.startedAt) / 60_000).toFixed(1)} minutes`;
@@ -160,12 +198,15 @@ export class PaidRun {
 
 /** The text to show the person who has to approve the cost. */
 export function proposal(script: string, scenarios: readonly PaidScenario[], limits: PaidLimits): string {
-  const max = estimateOf(scenarios, limits);
+  const max = estimateOf(scenarios, limits), calls = scenarios.reduce((n, s) => n + s.calls, 0), minutes = Math.ceil(scenarios.reduce((n, s) => n + s.minutes, 0));
+  // Without these the run would stop halfway at a default limit.
+  const more = `${calls > limits.maxCalls ? ` --max-calls=${calls}` : ""}${minutes >= limits.maxMinutes ? ` --max-minutes=${minutes + 5}` : ""}`;
   return [
     `PAID TEST: ${script} uses the real OpenAI API and costs money. Nothing was started.`,
     ...scenarios.map((s) => `  ${s.id.padEnd(10)} ${s.title}: ${s.calls} call${s.calls === 1 ? "" : "s"}, about ${s.minutes} min, up to $${(s.minutes * limits.usdPerMinute).toFixed(2)}`),
     `  Estimated maximum: $${max.toFixed(2)} at $${limits.usdPerMinute.toFixed(2)} a minute. An estimate, not a billing limit.`,
-    `  To run it after approval: add --paid --max-usd=${Math.max(0.1, Math.ceil(max * 10) / 10).toFixed(2)}`,
+    `  To run it after approval: add --paid --max-usd=${Math.max(0.1, Math.ceil(max * 10) / 10).toFixed(2)}${more}`,
+    ...(max > limits.maxUsdPerDay ? [`  More than the daily limit of $${limits.maxUsdPerDay.toFixed(2)} (PAID_TESTS_MAX_USD_PER_DAY): it would stop there.`] : []),
     `  Also: --max-calls (${limits.maxCalls}) --max-minutes (${limits.maxMinutes}) --max-retries (${limits.maxRetries})`,
   ].join("\n");
 }

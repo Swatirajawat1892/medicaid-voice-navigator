@@ -2,7 +2,7 @@ import type {
   AnyExportedSpan, CorrelationContext, ExportedLog, ExportedMetric, InitExporterOptions, LogEvent, MetricEvent, ObservabilityExporter, TracingEvent, UsageStats,
 } from "@mastra/core/observability";
 import { CATEGORIES, TRAFFIC } from "../cost/ledger";
-import { LANES } from "../cost/pricing";
+import { COST_STATUS, LANES } from "../cost/pricing";
 import { isMetric, METRICS } from "./metrics";
 import { knownCode, knownCompletion, knownEvent, knownField, knownGroup, knownParts, knownSection, knownTool, UNLISTED } from "./vocabulary";
 
@@ -42,7 +42,7 @@ export const FIELDS: Readonly<Record<string, Check>> = {
   repeatedEvent: listed(knownEvent),
   channel: oneOf("voice", "studio"), kind: oneOf(...LANES),
   // Estimated cost. Amounts are whole micro-dollars in metadata.
-  category: oneOf(...CATEGORIES), traffic: oneOf(...TRAFFIC), component: oneOf("assistant", "transcription"), costStatus: oneOf("complete", "partial", "unknown"), pricesVersion: pattern(/^\d{4}-\d{2}-\d{2}(\.\d{1,3})?$/), applicationRef: pattern(/^app_[0-9a-f]{16}$/), reachedEnd: flag,
+  category: oneOf(...CATEGORIES), traffic: oneOf(...TRAFFIC), component: oneOf("assistant", "transcription"), costStatus: oneOf(...COST_STATUS), pricesVersion: pattern(/^\d{4}-\d{2}-\d{2}(\.\d{1,3})?$/), applicationRef: pattern(/^app_[0-9a-f]{16}$/), reachedEnd: flag,
   model, transcriptionModel: model, pricedModel: model,
   // Confirmation: the read-back it belongs to, its candidates, and the user turns that were looked at ("12-13")
   candidates: pattern(/^cand_\d{4,8}(\+cand_\d{4,8}){0,2}$/), userTurns: pattern(/^(\d{1,6}-\d{1,6}|none)$/), readBackState: oneOf("needed", "delivered", "interrupted"), grouping: oneOf("single", "group"), retries: oneOf("0", "1", "2", "3+"),
@@ -50,7 +50,7 @@ export const FIELDS: Readonly<Record<string, Check>> = {
   part: member(knownParts), asked: member(knownParts), accepted: member(knownParts), corrected: member(knownParts), unclear: member(knownParts), parts: member(knownCompletion),
   origin: oneOf("voice", "screen", "reconciled"), interruptionMode: oneOf("controlled", "provider"), confirmationMode: oneOf("grouped", "immediate"),
   // Measurements
-  ...Object.fromEntries(["durationMs", "waitMs", "speechMs", "sinceSpeechStoppedMs", "applicationRevision", "expectedRevision", "contextCharacters", "confirmedFacts", "toolsOffered", "turns", "responses", "toolCalls", "count", "statusCode", "inputTokens", "outputTokens", "audioTokens", "attempt", "retry", "saved", "costMicroUsd", "assistantMicroUsd", "transcriptionMicroUsd", "cancelledMicroUsd", "inputTextTokens", "inputTextCachedTokens", "inputAudioTokens", "inputAudioCachedTokens", "outputTextTokens", "outputAudioTokens", "cacheHitPercent", "confirmedFields", "confirmations", "recoveries", "cancelled", "failed", "unpriced", "transcriptions"].map((k) => [k, number])),
+  ...Object.fromEntries(["durationMs", "waitMs", "speechMs", "sinceSpeechStoppedMs", "applicationRevision", "expectedRevision", "contextCharacters", "confirmedFacts", "toolsOffered", "turns", "responses", "toolCalls", "count", "statusCode", "inputTokens", "outputTokens", "audioTokens", "attempt", "retry", "saved", "costMicroUsd", "costLowMicroUsd", "costHighMicroUsd", "assistantMicroUsd", "transcriptionMicroUsd", "cancelledMicroUsd", "inputTextTokens", "inputTextCachedTokens", "inputAudioTokens", "inputAudioCachedTokens", "outputTextTokens", "outputAudioTokens", "cacheHitPercent", "confirmedFields", "confirmations", "recoveries", "cancelled", "failed", "unpriced", "transcriptions"].map((k) => [k, number])),
   synthetic: flag, savedApplication: flag, readBack: flag, replayed: flag, forced: flag, durationMeasured: flag, overlapsAssistant: flag,
 };
 
