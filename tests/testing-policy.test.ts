@@ -65,9 +65,9 @@ describe("commands", () => {
     for (const n of ["test", "test:unit", "test:integration", "test:e2e", "test:all", "test:walkthrough"]) expect(scripts[n], n).toMatch(/^node scripts\/testing\/free\.mjs (unit|integration|e2e|all|walkthrough)$/);
   });
   it("no other command contains or starts a live test", () => {
-    const live = /--paid|testing\/paid|voice-eval|voice-smoke|name-eval|generate-clips|scripts\/eval|run (test:paid|eval:)/;
+    const live = /--paid|testing\/paid|voice-eval|voice-smoke|name-eval|generate-clips|bounded-context-check|scripts\/eval|run (test:paid|eval:)/;
     for (const [n, c] of Object.entries(scripts)) if (!["test:paid", "test:paid:plan", "eval:voice-application"].includes(n)) expect(c, n).not.toMatch(live);
-    expect(readFileSync("scripts/testing/free.mjs", "utf8")).not.toMatch(/voice-eval|voice-smoke|name-eval|generate-clips|scripts\/eval/);
+    expect(readFileSync("scripts/testing/free.mjs", "utf8")).not.toMatch(/bounded-context-check|voice-eval|voice-smoke|name-eval|generate-clips|scripts\/eval/);
   });
   it("the free ones refuse --paid, the live one refuses everything but one named test with both flags", () => {
     const run = (...args: string[]) => spawnSync(process.execPath, args, { encoding: "utf8", env: { PATH: process.env.PATH ?? "", NODE_ENV: "test", OPENAI_API_KEY: "sk-invented" } });
@@ -79,10 +79,18 @@ describe("commands", () => {
     }
     expect(run("scripts/testing/paid.mjs", "plan", "voice-application", "--paid", "--max-usd=1").status).toBe(2);
   });
+  it("a live run of the bounded-context check without a name is one scenario, not all of them", () => {
+    const s = readFileSync("scripts/smoke/bounded-context-check.mjs", "utf8");
+    expect(s).toContain('arg("only", process.argv.includes("--paid") ? "references"');
+    expect(s).toContain("maxRetries: 0");
+    expect(s.indexOf("paid.begin(")).toBeLessThan(s.indexOf('name: "Start voice" }).click()'));
+    expect(s).toMatch(/const REHEARSE = process\.argv\.includes\("--rehearse"\) && !process\.argv\.includes\("--paid"\)/);
+  });
   it("the plan shows every live test and starts none", () => {
     const r = spawnSync(process.execPath, ["scripts/testing/paid.mjs", "plan"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } });
     expect(r.status).toBe(0);
-    expect(r.stdout.match(/Nothing was started\.$/gm)).toHaveLength(8);
+    expect(r.stdout.match(/Nothing was started\.$/gm)).toHaveLength(Object.keys(PAID_SCRIPTS).length);
+    for (const n of Object.keys(PAID_SCRIPTS)) expect(r.stdout, n).toContain(`== ${n}: `);
     expect(r.stdout).toContain("Estimated API spend: $0");
   }, 60_000);
 });
@@ -161,7 +169,7 @@ describe("CI", () => {
     expect(ask({ CI: "true", GITHUB_EVENT_NAME: "workflow_dispatch" })).toBeNull();
   });
   /** A workflow with live tests or a provider key may only have the manual trigger. */
-  const allowed = (yaml: string) => !/test:paid(?!:plan)|eval:voice|--paid|_API_KEY|scripts\/eval|voice-eval|voice-smoke|name-eval|generate-clips/.test(yaml) || (/workflow_dispatch/.test(yaml) && !/\b(push|pull_request|pull_request_target|schedule|workflow_run|workflow_call|repository_dispatch|merge_group)\s*[:,\]]/.test(yaml));
+  const allowed = (yaml: string) => !/test:paid(?!:plan)|eval:voice|--paid|_API_KEY|scripts\/eval|bounded-context-check|voice-eval|voice-smoke|name-eval|generate-clips/.test(yaml) || (/workflow_dispatch/.test(yaml) && !/\b(push|pull_request|pull_request_target|schedule|workflow_run|workflow_call|repository_dispatch|merge_group)\s*[:,\]]/.test(yaml));
   it("every workflow in the repository follows that", () => {
     const dir = ".github/workflows";
     for (const f of existsSync(dir) ? readdirSync(dir) : []) expect(allowed(readFileSync(path.join(dir, f), "utf8")), f).toBe(true);

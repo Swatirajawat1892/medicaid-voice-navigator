@@ -136,8 +136,10 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Fallback to the whole conversation, counted with its reason.
 - [x] Regression tests first; both suites pass in both modes.
 - [x] Comparison of both modes on the same synthetic calls (estimates).
-- [ ] **Owner: approve the live check (at most about $4.20, first step $0.60).**
-- [ ] Scenario for names and references between people has to be written for it.
+- [x] Live check, step 1: references to audio, tool call with result and assistant's words are accepted.
+- [x] TASK-COST-002.1: findings documented, unknown input reported as unknown, repeatable live check `bounded-context`, four more scenarios prepared and passed with a mocked provider.
+- [ ] **Owner: approve `correction`, `address`, `spelling`, `people` (at most about $2.58).**
+- [ ] **Owner: compare OpenAI's usage page for 2026-12-17, 09:04-09:06 UTC, with the recorded $0.0938.**
 - [ ] Decide about the default after that.
 
 ## TASK-003E — Voice experience and UI redesign (P0, parallel branch) — implemented 2026-12-17, awaiting review

@@ -17,6 +17,7 @@ import path from "node:path";
 import OpenAI from "openai";
 import { chromium } from "playwright-core";
 import { openPaidRun } from "../../src/cost/budget.ts";
+import { callEnded } from "../testing/live-call.mjs";
 import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { startTestServer } from "./_test-server.mjs";
 
@@ -221,11 +222,17 @@ async function startVoice() {
   await waitFor(() => snap?.session?.sidebandStatus === "open", 25_000, "the voice connection");
   await settled();
 }
+/** Gives the reservation back only if the server confirms the end. Otherwise it stays, and this run starts no other call. */
+async function settleCall() {
+  await waitFor(() => callEnded(snap), 5000, "the confirmed end of the call").catch(() => undefined);
+  paid.settle(paidCall, callEnded(snap));
+  paidCall = null;
+}
 async function endVoice() {
-  paid.end(paidCall);
   harvest();
   await page.getByRole("button", { name: "End voice" }).click();
   await page.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 10_000 });
+  await settleCall();
 }
 async function openApplication(start) {
   await page.goto(`${web.url}/application`);
@@ -297,6 +304,7 @@ async function scenario(name, work) {
   }
   harvest();
   await page.getByRole("button", { name: "End voice" }).click({ timeout: 1500 }).catch(() => undefined);
+  if (paidCall) await settleCall();
 }
 
 // ---------- A: scenarios 1, 2, 3 and 8 ----------
@@ -708,13 +716,17 @@ await scenario("C", async () => {
 
   // A second tab takes over.
   const second = await context.newPage();
+  let ended = null;
+  // Only the last state counts: whether the server ended this call.
+  second.on("response", async (r) => { if (r.url().endsWith("/state") && r.ok()) ended = await r.json().catch(() => ended); });
   await second.goto(page.url());
   const paidSecond = paid.begin(0.5);
   await second.getByRole("button", { name: "Start voice" }).click();
   await page.getByText("Voice was started somewhere else").waitFor({ timeout: 25_000 });
   check("replacement", "starting voice in another tab ends it here", true);
   await second.getByRole("button", { name: "End voice" }).click();
-  paid.end(paidSecond);
+  await waitFor(() => callEnded(ended), 8000);
+  paid.settle(paidSecond, callEnded(ended));
   await second.close();
 });
 

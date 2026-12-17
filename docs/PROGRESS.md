@@ -1189,3 +1189,50 @@ It stays one command per answer. When an atomic command becomes necessary: DECIS
 - One observability test got 20 seconds instead of 5. It also ran out of time before this task on a busy computer; alone it takes 1.3 seconds.
 
 **Still needs a live check:** one call with a real microphone in the new page: start, interruption, pause and resume, sound in every view, noisy place.
+
+## 2026-12-17 — TASK-COST-002.1 Live findings, unknown usage, repeatable check — implemented on `feature/bounded-context-compatibility`, awaiting review
+
+**Paid API use in this task: $0.** The live call described here was approved and made before it (recorded: $0.0938, incomplete).
+
+**Live check, step 1:** OpenAI accepted all four bounded replies; no fallback, no wrong save. Details and limits: [CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md).
+
+**Missing token counts:** OpenAI reports no or too little input for many silent replies, in full context too. The first report after the live call said this happened in 1 of 42 earlier tool replies, which made it look special to bounded context. With the recordings of 16 December it is 60 of 92 silent replies. Details: [COST_ENGINEERING.md](COST_ENGINEERING.md).
+
+**Changed**
+- Such input is "unknown" in traces and reports. Replies with too few reported tokens were called complete before. `total_tokens` is checked.
+- A selection records the kinds of its items, so a test can show what was accepted.
+- New live test `bounded-context` with five scenarios and a free rehearsal. `test:paid:plan` uses the ports of the checkout.
+
+Defaults, model, instructions, confirmations and saving are unchanged.
+
+**Limits**
+- The new script has only been rehearsed. It has not made a call.
+- Mocked dialogues show that the server does the right thing when the model does. They do not test the model.
+- The mocked caller and the plausibility limit were fitted to `gpt-realtime-2.1`.
+
+**Tests that failed by chance, fixed:** a privacy test looked for the invented house number "4711" and sometimes found it inside a random trace ID (80 repeated calls: every match was inside an ID, none was a leak). It now leaves out whole IDs only. Unit tests may take 20 s instead of 5 s, because two long ones ran out of time when all files ran at once.
+
+**Free tests:** 1,265 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, type check, lint and both builds pass.
+
+**Review of PR #5, 2026-12-17 ($0):** all six findings were confirmed and fixed.
+
+| Found | Now |
+|---|---|
+| The check for too few input tokens used numbers of `gpt-realtime-2.1` for every model | Only measured models are judged; the report says when one was not |
+| Usage was compared by input only | Ten counts per reply, and missing, unmatched or repeated replies |
+| A scenario that failed was caught, and the rehearsal still reported success | It fails, also if a scenario is missing without an error. Shown with a scenario broken on purpose |
+| The time limit's timer was never cleared, and ending a call twice came back before it was over | One ending that everybody waits for; the page must show that the call is over |
+| Wrong saves were looked for in the last state only | Every revision in the application's history |
+| People and jobs were recognized by name | By record ID |
+
+The new parts of the live script have been rehearsed, not used in a call.
+
+**Budget reservations, 2026-12-17 ($0):** checked before the merge, and it was a real fault.
+
+| Found | Now |
+|---|---|
+| The reservation was given back although the end of the call was not confirmed, or the script stopped or crashed during it | It stays counted in full, and the run starts no other call |
+| "Start voice" on the page was taken as proof, but it appears also when hanging up failed | Only `call_hangup` or `call_already_ended` from the server counts |
+| Two older paid scripts gave it back before hanging up, two never | All of them use the same proof |
+
+Free tests: 1,308 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds, rehearsal of the five scenarios. Live tests: none. Not shown: the new ending in a real call.

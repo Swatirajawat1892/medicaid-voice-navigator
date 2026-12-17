@@ -19,6 +19,7 @@ AUTOMATED TESTS (synthetic caller): 2 sessions
   replies 120, cancelled 4 ($0.0200 known), repeated 2, confirmations by voice 30
   transcription $0.0400; input from the cache 20.0%
   projection: 100 such sessions a month = $30.00 (average times an assumed volume)
+  NOT CHECKED for gpt-realtime-2.1-mini: whether too few input tokens were reported. It was never measured for this model, so more input may be unknown
   model gpt-realtime-2.1: $0.40 in 1, average $0.40
   model gpt-realtime-2.1-mini: $0.20 in 1, average $0.20
 

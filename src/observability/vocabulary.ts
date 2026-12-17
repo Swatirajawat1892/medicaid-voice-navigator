@@ -33,7 +33,7 @@ const CODES = new Set<string>([
   // Answer types
   ...words("boolean enum multi_select record_refs date integer money phone email address text person_name"),
   // Cost (src/cost)
-  ...words("missing_usage unknown_model no_price_for_kind inconsistent_usage zero_usage unknown_cache_split"),
+  ...words("missing_usage unknown_model no_price_for_kind inconsistent_usage zero_usage unknown_cache_split less_than_instructions total_mismatch"),
   // Bounded context (src/core/voice/selection.ts)
   ...WHOLE_REASONS, ...words("selected whole"),
   // TASK-003D.2: notices, revisions, parts, groups, interruptions

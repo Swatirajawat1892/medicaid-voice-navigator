@@ -8,12 +8,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import OpenAI from "openai";
 import { chromium } from "playwright-core";
 import { openPaidRun } from "../../src/cost/budget.ts";
+import { callEnded } from "../testing/live-call.mjs";
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
 const LABEL = arg("label", "run");
-const CALLS = Number(arg("calls", "1"));
-const paid = openPaidRun({ script: "observability voice-eval", scenarios: [{ id: "calls", title: "real calls to fill telemetry", calls: CALLS, minutes: CALLS * 2 }] });
 const REPLACE = process.argv.includes("--replace");
+const CALLS = Number(arg("calls", "1"));
+const paid = openPaidRun({ script: "observability voice-eval", scenarios: [{ id: "calls", title: "real calls to fill telemetry", calls: CALLS * (REPLACE ? 2 : 1), minutes: CALLS * (REPLACE ? 2.5 : 2) }] });
 const WEB = (process.env.APP_ORIGINS ?? "http://localhost:3001").split(",")[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const waitFor = async (fn, ms, what) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(60); } throw new Error(`timed out: ${what}`); };
@@ -72,7 +73,7 @@ function split(events) {
 const sessions = [];
 
 async function call(n) {
-  paid.begin(2);
+  const paidCall = paid.begin(2);
   const page = await context.newPage();
   let snap = null;
   const seen = new Map(), measured = new Map();
@@ -147,17 +148,25 @@ async function call(n) {
 
   if (REPLACE) {
     const second = await context.newPage();
+    let ended = null;
+    // Only the last state counts: whether the server ended this call.
+    second.on("response", async (r) => { if (r.url().endsWith("/state") && r.ok()) ended = await r.json().catch(() => ended); });
     await second.goto(page.url());
     await second.locator(".save.saved").waitFor();
+    const paidSecond = paid.begin(0.5);
     await second.getByRole("button", { name: "Start voice" }).click();
     await waitFor(async () => (await second.getByRole("button", { name: "End voice" }).count()) > 0, 25_000, "the second call");
     await sleep(6000);
     await second.getByRole("button", { name: "End voice" }).click();
+    await waitFor(() => callEnded(ended), 8000, "the confirmed end of the second call").catch(() => undefined);
+    paid.settle(paidSecond, callEnded(ended));
     await second.close();
   } else await page.getByRole("button", { name: "End voice" }).click();
   await sleep(1500);
   for (const m of measured.values()) (m.kind === "first_audible_after_speech_stopped" ? latency.firstAudible : latency.interruption).push(Math.round(m.valueMs));
   split(timeline());
+  await waitFor(() => callEnded(snap), 8000, "the confirmed end of the call").catch(() => undefined);
+  paid.settle(paidCall, callEnded(snap)); // Not confirmed: the reservation stays, and no other call starts.
   await page.close();
   console.log(`call ${n} finished`);
 }

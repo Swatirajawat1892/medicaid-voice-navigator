@@ -1,5 +1,5 @@
 import type { TokenUsage } from "../observability/types";
-import { type Estimate, estimate, LANES, type LaneName, type PriceCatalog, type Reason } from "./pricing";
+import { type Estimate, estimate, inputUnknown, LANES, type LaneName, type PriceCatalog, type Reason } from "./pricing";
 
 /** What a reply was for. A reply that calls a tool is "tool_call", whatever question it belongs to. */
 export const CATEGORIES = ["greeting", "question", "read_back", "tool_call", "clarification", "closing", "other"] as const;
@@ -38,6 +38,8 @@ export interface Summary {
   cacheShare: number | null;
   byCategory: Partial<Record<Category, { responses: number; usd: number }>>;
   confirmedFields: number;
+  /** Replies whose input was not or only partly reported. Its cost is unknown and in no amount. */
+  inputUnknown: number;
   /** The largest input of one reply. */
   maxInputTokens: number;
 }
@@ -60,8 +62,8 @@ export class SessionLedger {
   }
 
   /** Null: already counted. A missing usage may still be filled in once. */
-  response(r: { id: string; usage: TokenUsage | null; status: string; category: Category }): Estimate | null {
-    return this.add(this.responses, r.id, { estimate: estimate(this.prices, this.models.assistant, r.usage), category: r.category, status: r.status });
+  response(r: { id: string; usage: TokenUsage | null; status: string; category: Category; instructionCharacters?: number | undefined }): Estimate | null {
+    return this.add(this.responses, r.id, { estimate: estimate(this.prices, this.models.assistant, r.usage, { instructionCharacters: r.instructionCharacters }), category: r.category, status: r.status });
   }
   transcription(t: { id: string; usage: TokenUsage | null }): Estimate | null {
     return this.add(this.transcripts, t.id, { estimate: estimate(this.prices, this.models.transcription, t.usage), category: null, status: "completed" });
@@ -98,6 +100,7 @@ export class SessionLedger {
       assistantUsd: part(replies), transcriptionUsd: part(transcripts), cancelledUsd: part(replies.filter((e) => e.status === "cancelled")),
       responses: replies.length, cancelled: replies.filter((e) => e.status === "cancelled").length, failed: replies.filter((e) => ["failed", "incomplete"].includes(e.status)).length, transcriptions: transcripts.length,
       unpriced, reasons: [...new Set(all.flatMap((e) => e.estimate.reasons))], tokens, cacheShare: input ? cached / input : null, byCategory, confirmedFields: this.confirmed.size,
+      inputUnknown: replies.filter((e) => inputUnknown(e.estimate)).length,
       maxInputTokens: Math.max(0, ...replies.map((e) => e.estimate.tokens.input_text + e.estimate.tokens.input_text_cached + e.estimate.tokens.input_audio + e.estimate.tokens.input_audio_cached)),
     };
   }

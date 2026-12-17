@@ -34,6 +34,8 @@ export class Collector implements ObservabilityExporter {
   below(s: Span): string[] { return this.ended.filter((c) => c.parentSpanId === s.id).flatMap((c) => [c.name, ...this.below(c).map((n) => `${c.name} > ${n}`)]); }
   values(name: string, labels: Record<string, string> = {}) { return this.metrics.filter((m) => m.name === name && Object.entries(labels).every(([k, v]) => m.labels[k] === v)).map((m) => m.value); }
   get everything() { return JSON.stringify([this.events, this.logs, this.metrics]); }
+  /** The same without random IDs, for secrets that are only digits: "4711" sometimes occurs inside a random ID. Only whole IDs in quotes are left out. */
+  get everythingButIds() { return this.everything.replace(/"(?:[0-9a-f]{16}|[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"/g, '"id"'); }
 }
 
 export const FORM = { fields: new Map(reg.form.fields.map((f) => [f.id, f.section as string])), sections: new Set(reg.form.sections.map((s) => s.id)), groups: new Set(reg.form.groups.map((g) => g.id)) };

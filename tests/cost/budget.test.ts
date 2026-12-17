@@ -5,6 +5,8 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { limitsFrom, openPaidRun, PaidRun, PAID_DEFAULTS, paidLedgerFile, proposal, readLedger, spent } from "@/cost/budget";
 import { paidTestUsd } from "@/cost/report";
+import { canCost, reachableCode, scriptsThatCanCost } from "../../scripts/testing/discover.mjs";
+import { PAID_SCRIPTS } from "../../scripts/testing/paid.mjs";
 
 /** TASK-COST-001. Nothing here can reach a provider: only the gate in front of the paid scripts is tested. */
 let file: string, now: number;
@@ -55,6 +57,45 @@ describe("limits of paid runs", () => {
     expect(spent(readLedger(file), new Date(0))).toBeCloseTo(0.753, 10);
     r.end("unknown");
     expect(Object.keys(readLedger(file)[0]!).sort()).toEqual(["at", "component", "id", "script", "state", "usd"]);
+  });
+});
+
+describe("a call whose end is not confirmed", () => {
+  it("keeps its whole reservation, or its length if that is more, and this run starts nothing else", () => {
+    const r = run(), a = r.begin(6);
+    now += 60_000;
+    r.settle(a, false);
+    expect(r.usd).toBeCloseTo(0.6, 10);
+    expect(code(() => r.begin(1))).toBe("CALL_NOT_ENDED");
+    r.end(a); // too late: it cannot be given back any more
+    expect(r.usd).toBeCloseTo(0.6, 10);
+    expect(readLedger(file).at(-1)).toMatchObject({ state: "unconfirmed" });
+    expect(r.summary()).toContain("1 calls whose end was NOT confirmed");
+    const long = run({ maxUsdPerDay: 9 }), b = long.begin(1);
+    now += 5 * 60_000;
+    long.keep(b);
+    expect(long.usd).toBeCloseTo(0.5, 10);
+  });
+  it("counts in full for every later run of the day", () => {
+    const r = run();
+    r.keep(r.begin(8));
+    expect(code(() => run({ maxUsdPerDay: 1 }).begin(3))).toBe("DAILY_BUDGET_REACHED");
+    expect(paidTestUsd(readLedger(file), new Date(0))).toEqual({ assistant_and_transcription: 0.8 });
+  });
+  it.each([["leaves", "process.exit(1)"], ["crashes", "throw new Error('x')"], ["is killed", "process.kill(process.pid, 'SIGKILL')"]])("keeps it when the script %s during the call", (_, how) => {
+    const url = JSON.stringify(new URL("../../src/cost/budget.ts", import.meta.url).href);
+    try { execFileSync(process.execPath, ["--input-type=module", "-e", `const { openPaidRun } = await import(${url}); const r = openPaidRun({ script: "test", scenarios: [], argv: ["--paid", "--max-usd=1"], env: {}, file: ${JSON.stringify(file)} }); r.begin(2); ${how}`], { stdio: "pipe" }); } catch { /* that is the case */ }
+    expect(spent(readLedger(file), new Date(0))).toBeCloseTo(0.6, 10);
+  });
+  it("is settled by every script with the server's proof, or with the closed connection", () => {
+    for (const f of readdirSync("scripts", { recursive: true, encoding: "utf8" }).filter((x) => x.endsWith(".mjs")).map((x) => path.join("scripts", x))) {
+      const s = readFileSync(f, "utf8");
+      if (!s.includes("paid.begin(")) continue;
+      if (s.includes('ws.on("close", () => paid.end(')) continue;
+      expect(s, f).toContain("callEnded(");
+      expect(s, f).toContain("paid.settle(");
+      expect(s, f).not.toContain("paid.end(");
+    }
   });
 });
 
@@ -118,12 +159,10 @@ describe("approval", () => {
     expect(PAID_DEFAULTS).toMatchObject({ maxUsd: 0, maxRetries: 0 });
   });
   it("is asked for in every script that can reach the provider, before it can", () => {
-    const scripts = readdirSync("scripts", { recursive: true, encoding: "utf8" }).filter((f) => /\.(mjs|ts)$/.test(f)).map((f) => path.join("scripts", f));
-    const able = scripts.filter((f) => /from "openai"|api\.openai\.com|Start (voice|conversation)" \}\)/.test(readFileSync(f, "utf8")));
-    // The only one that starts voice for free. The test below checks that nothing it does can leave the browser.
-    expect(able).toContain(MOCKED);
-    const paid = able.filter((f) => f !== MOCKED);
-    expect(paid.length).toBe(8);
+    // Found by what they can do. Every one is a named live test, or the one free script that is proven to be mocked below.
+    const paid = scriptsThatCanCost().filter((f) => f !== MOCKED);
+    expect(paid).toEqual(Object.values(PAID_SCRIPTS).sort());
+    expect(scriptsThatCanCost()).toContain(MOCKED);
     for (const f of paid) {
       const s = readFileSync(f, "utf8"), gate = s.indexOf("openPaidRun({");
       expect(gate, f).toBeGreaterThan(0);
@@ -132,8 +171,18 @@ describe("approval", () => {
       expect(s, f).toContain(f.endsWith("generate-clips.mjs") ? "paid.tts(" : "paid.begin(");
     }
   });
+  it("cannot be avoided by wording, a helper, or another way to load the library", () => {
+    const browser = 'import { chromium } from "playwright-core";\n';
+    for (const s of ['import OpenAI from "openai"', "const x = await import('openai')", 'require("openai/index")', "fetch(`https://api.openai.com/v1`)", 'new WebSocket("wss://eu.api.openai.com")', `${browser}page.getByRole("button", { name: /Start voice/ })`, `${browser}page.getByText("start conversation")`, `${browser}voicePage(page).start()`, `${browser}page.getByTestId("voice-start")`, "openPaidRun({})"]) expect(canCost(s), s).toBe(true);
+    const files: Record<string, string> = { "scripts/a.mjs": 'import { go } from "./lib/b.mjs";', "scripts/lib/b.mjs": 'export * from "../c.mjs"; /* a * in a path: "x/*" */ import "openai";', "scripts/c.mjs": "" };
+    const read = (f: string) => files[f] ?? "";
+    expect(canCost(reachableCode("scripts/a.mjs", read))).toBe(true);
+    expect(canCost(reachableCode("scripts/c.mjs", read))).toBe(false);
+    expect(canCost(`${browser}page.goto("/application")`)).toBe(false);
+  });
   it("is not needed by the walkthrough with a mocked provider, because it answers every voice request itself", () => {
-    const s = readFileSync(MOCKED, "utf8"), start = s.indexOf('name: "Start voice" })');
+    const s = readFileSync(MOCKED, "utf8"), start = s.search(/voicePage\(|Start (voice|conversation)|voice-start/);
+    expect(start).toBeGreaterThan(0);
     for (const needed of ["page.addInitScript(mockProvider)", 'page.route("**/voice-api/**"', "window.RTCPeerConnection = class", "navigator.mediaDevices.getUserMedia = async"]) {
       expect(s.indexOf(needed), needed).toBeGreaterThan(0);
       expect(s.indexOf(needed), needed).toBeLessThan(start);
@@ -144,9 +193,8 @@ describe("approval", () => {
   });
   it("makes every one of them stop and only show its cost when run without the flags", async () => {
     const env = { PATH: process.env.PATH ?? "", NODE_ENV: "test" as const }; // no key
-    const results = await Promise.all(readdirSync("scripts", { recursive: true, encoding: "utf8" }).map((f) => path.join("scripts", f)).filter((f) => f.endsWith(".mjs") && readFileSync(f, "utf8").includes("openPaidRun("))
+    const results = await Promise.all(Object.values(PAID_SCRIPTS)
       .map((f) => new Promise<{ f: string; exit: unknown; out: string }>((done) => execFile(process.execPath, ["--import", "tsx", f], { env, timeout: 30_000 }, (e, out) => done({ f, exit: e?.code, out })))));
-    expect(results).toHaveLength(8);
     for (const r of results) {
       expect(r.exit, r.f).toBe(2);
       expect(r.out, r.f).toContain("Nothing was started");
@@ -165,12 +213,12 @@ describe("approval", () => {
 describe("isolation", () => {
   it("gives each checkout its own project, ports, volume and estimates", () => {
     const files = readdirSync(".").filter((f) => /^compose.*\.yaml$/.test(f)).map((f) => readFileSync(f, "utf8"));
-    expect(files).toHaveLength(5);
+    expect(files.length).toBeGreaterThanOrEqual(5);
     const ports = files.flatMap((s) => [...s.matchAll(/127\.0\.0\.1:(\d+):5432/g)].map((m) => m[1]));
-    expect(ports).toHaveLength(10);
-    expect(new Set(ports).size).toBe(10);
+    expect(ports).toHaveLength(files.length * 2);
+    expect(new Set(ports).size).toBe(ports.length);
     const names = files.map((s) => /^name: (.+)$/m.exec(s)?.[1]);
-    expect(new Set(names).size).toBe(5);
+    expect(new Set(names).size).toBe(files.length);
     expect(paidLedgerFile("/a")).not.toBe(paidLedgerFile("/b"));
     expect(paidLedgerFile()).toBe(path.join(process.cwd(), "data", "local", "paid-tests", "ledger.jsonl"));
   });

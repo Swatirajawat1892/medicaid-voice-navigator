@@ -148,3 +148,6 @@
 | Full-page sections instead of a separate list of sections | With the conversation next to it there is no room for both | Done (TASK-003E) |
 | Typeface Atkinson Hyperlegible Next, from the package (OFL), not from a font service | Made for people with low vision. No request to another company, and builds work offline | Done (TASK-003E) |
 | The walkthrough with a mocked provider may press "Start voice" without approval | A named exception in the safety test, which checks that the script answers every voice request itself. The rule for paid scripts is unchanged | Done (TASK-003E), **owner to confirm** |
+| Input that OpenAI did not or only partly report is "unknown" and is counted, not estimated | A guess would look like a measurement. The length of the instructions is used only to doubt a number | Done (TASK-COST-002.1), reviewer to confirm |
+| Free tests and live check share their dialogues and checks | What is paid for has been proven for free first, and both mean the same by "passed" | Done (TASK-COST-002.1) |
+| A fallback in the live check is a failure | It works for the caller, but shows nothing about bounded context | Done (TASK-COST-002.1), as the owner required |
