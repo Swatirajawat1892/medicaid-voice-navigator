@@ -9,6 +9,9 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import OpenAI from "openai";
 import { chromium } from "playwright-core";
+import { openPaidRun } from "../../src/cost/budget.ts";
+
+const paid = openPaidRun({ script: "name-eval", scenarios: [{ id: "cases", title: "first-name collection; all 15 cases unless --cases is given", calls: 15, minutes: 12 }] });
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
 const LABEL = arg("label", "run");
@@ -66,6 +69,7 @@ for (const [name, c] of Object.entries(CLIPS)) {
   try {
     buf = await readFile(path);
   } catch {
+    paid.tts(c.text);
     const res = await client.audio.speech.create({ model: "gpt-4o-mini-tts", voice: "coral", input: c.text, response_format: "wav", ...(c.instr ? { instructions: c.instr } : {}) });
     buf = Buffer.from(await res.arrayBuffer());
     await writeFile(path, buf);
@@ -117,6 +121,7 @@ async function runCase(spec) {
       return dest.stream;
     };
   });
+  const paidCall = paid.begin(0.8);
   const page = await context.newPage();
   let snap = null;
   page.on("response", async (res) => {
@@ -232,6 +237,7 @@ async function runCase(spec) {
     })();
     result.assistantCaptions = await page.locator(".msg.assistant").allInnerTexts().catch(() => []);
     await page.getByRole("button", { name: "End conversation" }).click().catch(() => undefined);
+    paid.end(paidCall);
     await waitFor(() => snap?.session?.status === "ended", 8000);
   } catch (err) {
     result.error = String(err.message ?? err).slice(0, 200);

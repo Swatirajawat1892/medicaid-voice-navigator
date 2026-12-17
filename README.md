@@ -34,7 +34,7 @@ With both dev servers running:
 
 ```bash
 node --env-file=.env scripts/smoke/generate-clips.mjs   # synthetic TTS clips -> .smoke/clips
-node --env-file=.env scripts/smoke/voice-smoke.mjs      # drives local Chrome; report -> .smoke/
+node --env-file=.env scripts/smoke/voice-smoke.mjs      # PAID: shows its cost and stops without --paid --max-usd=N (docs/COST_ENGINEERING.md)
 ```
 
 Scenarios: `--scenario=main` (default), `negative`, `greeting-bargein`, and (TASK-002.2) `silence`, `noise` (reversed-speech babble, clicks + hum, TTS toddler babble) and `intro` ("Great. Now let's start." / "I'm ready." must not produce a name). The smoke test uses a test-only fake microphone that plays synthetic speech and generated noise; it is not a human-speech test, and it bypasses the browser's own mic processing (AGC, noise suppression).

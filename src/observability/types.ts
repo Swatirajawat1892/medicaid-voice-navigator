@@ -19,6 +19,11 @@ export interface TokenUsage {
   /** Part of the input that was served from the provider's cache. */
   cached: number;
   cachedAudio: number;
+  /**
+   * What the provider did not say. "unknown": how much of `cached` was text and how much audio, so `cachedAudio` means
+   * nothing. "cached_only": the same, but `inputText` and `inputAudio` were recorded after the cached part was taken out.
+   */
+  cacheSplit?: "unknown" | "cached_only";
   outputText: number;
   outputAudio: number;
 }
@@ -31,6 +36,8 @@ export interface VoiceSessionInfo {
   transcriptionModel: string;
   interruptionMode?: "controlled" | "provider" | undefined;
   confirmationMode?: "grouped" | "immediate" | undefined;
+  /** Only to add up the calls of one application. Never the application's own ID (see applicationRef). */
+  applicationRef?: string | undefined;
 }
 
 /** Observes one voice session. */

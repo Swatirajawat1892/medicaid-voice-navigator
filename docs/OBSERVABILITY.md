@@ -53,6 +53,7 @@ TEST_DATABASE_URL=postgresql://navigator:<password>@localhost:5436/navigator_obs
 | Command | What it does |
 |---|---|
 | `npm run obs:report` | Prints the application's own metrics, which Studio does not show. `-- --hours=2` for a shorter period |
+| `npm run cost:report` | Estimated costs only. See [COST_ENGINEERING.md](COST_ENGINEERING.md) |
 | `npm run obs:clear -- --yes` | Deletes all telemetry of this folder. Stop Mastra first |
 | `npm run obs:db:down` | Stops a worktree's databases. The development data is kept |
 
@@ -215,7 +216,7 @@ Everything is **rebuilt from an allowlist** before it reaches an exporter or the
 | Not available | Why |
 |---|---|
 | The application's own metrics in Studio | No page for them in this version. Use `npm run obs:report` |
-| Cost of voice calls | Mastra's estimate returns nothing for `gpt-realtime-2.1`, so Studio shows "Not priced". No own estimate is made |
+| Cost of voice calls in Studio's cost column | Mastra's estimate returns nothing for `gpt-realtime-2.1`, so it shows "Not priced". Our own estimate is in the metadata of `realtime.response` and `voice.session`, and in `npm run cost:report` ([COST_ENGINEERING.md](COST_ENGINEERING.md)) |
 | Complete input tokens of silent replies | OpenAI reports 0 input tokens for replies without audio. Marked `usageIncomplete` |
 | What the web app does | Next.js is another process, and only one can use the DuckDB file. A change on screen appears in the call as `application.changed`, without its own transaction |
 | Who pressed Confirm on the page, and when | Happens in the web app. The call sees it at its next look at the application, as `question.confirmed_on_screen` |

@@ -53,6 +53,17 @@ export const METRICS = {
   app_reconciliation: { unit: "count", about: "Commands whose result was unclear.", labels: ["status"] },
   db_transaction_ms: { unit: "ms", about: "BEGIN until COMMIT or ROLLBACK.", labels: ["status"] },
   db_connection_wait_ms: { unit: "ms", about: "Waiting for a database connection before BEGIN.", labels: [] },
+  // `pricedModel`, because the storage has a column `model` of its own and would hide a label with that name.
+  // Estimated cost (docs/COST_ENGINEERING.md). From list prices, never the provider's billing.
+  cost_response_usd: { unit: "usd", about: "Estimated cost of one reply. Replies without any price are in cost_unpriced, not here as 0.", labels: ["pricedModel", "category", "status", "traffic"] },
+  cost_transcription_usd: { unit: "usd", about: "Estimated cost of one transcript.", labels: ["pricedModel", "traffic"] },
+  cost_unpriced: { unit: "count", about: "Replies and transcripts whose cost is unknown, incomplete or rests on an assumption.", labels: ["component", "reason"] },
+  cost_tokens: { unit: "tokens", about: "Tokens of the replies by price lane. Cached tokens are in no other lane.", labels: ["kind", "pricedModel", "traffic"] },
+  context_input_tokens: { unit: "tokens", about: "Input of one reply: instructions, tools and conversation history, cached or not.", labels: ["category"] },
+  cache_hit_percent: { unit: "percent", about: "Share of one reply's input tokens that came from the cache.", labels: ["category"] },
+  cost_session_usd: { unit: "usd", about: "Estimated cost of a voice session. partial: only what is known. uncertain: an assumed split of cached tokens.", labels: ["costStatus", "traffic"] },
+  cost_session_per_minute_usd: { unit: "usd", about: "Estimated session cost per minute.", labels: ["traffic"] },
+  cost_session_per_confirmed_usd: { unit: "usd", about: "Estimated session cost per question confirmed by voice. Sessions without one are not in it.", labels: ["traffic"] },
   // Transcription usage. The reply model's tokens are in Mastra's own metrics.
   transcription_tokens: { unit: "tokens", about: "Reported by the provider.", labels: ["kind"] },
 } as const satisfies Record<string, { unit: string; about: string; labels: readonly string[] }>;

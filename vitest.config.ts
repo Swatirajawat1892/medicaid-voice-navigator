@@ -12,6 +12,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: ["tests/no-paid-api.ts"],
     include: ["tests/**/*.test.{ts,tsx}"],
     // These need PostgreSQL: npm run test:integration.
     exclude: ["tests/integration/**"],

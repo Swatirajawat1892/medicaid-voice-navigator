@@ -1,0 +1,30 @@
+EXAMPLE WITH INVENTED NUMBERS. Synthetic data, not measured.
+ESTIMATES from list prices and the token counts the provider reported. Not the provider's bill.
+
+PEOPLE: 4 sessions
+  without any amount: 1 (in no figure below)
+  incomplete: 1 of 3 (some usage was missing or has no price; the amounts show only what is known)
+  total $4.50 (incomplete); per session: average $1.50, p50 $1.50, p90 $1.90 (n=3, too few for a p90)
+  per minute $0.15 (30.0 min); per confirmed question $0.10 (45)
+  per completed application $3.00 (n=1)
+  replies 180, cancelled 6 ($0.0300 known), repeated 3, confirmations by voice 45
+  transcription $0.0600; input from the cache 20.0%
+  projection: 100 such sessions a month = $150.00 (incomplete) (average times an assumed volume)
+  model gpt-realtime-2.1: $4.50 in 3, average $1.50
+
+AUTOMATED TESTS (synthetic caller): 2 sessions
+  total $0.60; per session: average $0.30, p50 $0.30, p90 $0.38 (n=2, too few for a p90)
+  per minute $0.12 (5.0 min); per confirmed question $0.0200 (30)
+  per completed application -
+  replies 120, cancelled 4 ($0.0200 known), repeated 2, confirmations by voice 30
+  transcription $0.0400; input from the cache 20.0%
+  projection: 100 such sessions a month = $30.00 (average times an assumed volume)
+  model gpt-realtime-2.1: $0.40 in 1, average $0.40
+  model gpt-realtime-2.1-mini: $0.20 in 1, average $0.20
+
+Price list: 2026-12-17
+
+PAID TEST SCRIPTS, own estimates by time (they overlap with the automated sessions above, so do not add them up):
+  synthetic_caller: $0.0100
+  assistant_and_transcription: $0.55
+  evaluation: $0.10

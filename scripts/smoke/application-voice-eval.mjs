@@ -8,6 +8,7 @@
 // Needs: npm run build:web, npm run db:test:up, OPENAI_API_KEY, and the port of MASTRA_BASE_URL free (default 4111: stop dev:mastra).
 // Several at once: start one with --serve (servers only, until Ctrl+C), then others with --attach. At most three calls
 // fit on one voice server, and response times measured that way are not comparable.
+// PAID: without --paid --max-usd=N it only prints what it would cost.
 // Usage: npm run eval:voice-application -- [--only=A,B,C,D,E] [--shots=dir] [--label=name]
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -15,11 +16,16 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import OpenAI from "openai";
 import { chromium } from "playwright-core";
+import { openPaidRun } from "../../src/cost/budget.ts";
 import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { startTestServer } from "./_test-server.mjs";
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
 const ONLY = arg("only", "A,B,C,D,E,F,G").split(",");
+/** Minutes as measured on 2026-12-16 and -17, rounded up. */
+const SCENARIOS = { A: ["applicant, household, resume", 2, 15], B: ["second job, correction, appendix", 1, 5], C: ["interruption, edit on screen, noise, second tab", 2, 4], D: ["a helper, 24 questions in a row", 1, 8], E: ["staff and representative", 2, 3], F: ["unclear confirmations", 1, 2], G: ["addresses", 3, 4], H: ["hold to talk", 1, 1], N: ["noise and interruption", 4, 8] };
+const paid = process.argv.includes("--serve") ? null : openPaidRun({ script: "application-voice-eval", scenarios: ONLY.map((id) => ({ id, title: SCENARIOS[id]?.[0] ?? "unknown", calls: SCENARIOS[id]?.[1] ?? 1, minutes: SCENARIOS[id]?.[2] ?? 5 })) });
+let paidCall = null, scenarioNow = "";
 const SHOTS = arg("shots", "");
 const LABEL = arg("label", "run");
 const INTERRUPTION = arg("interruption", "controlled");
@@ -66,6 +72,7 @@ async function clip(text, voice = "coral", instructions = "Speak clearly, at a n
   try {
     return (await readFile(file)).toString("base64");
   } catch {
+    paid.tts(text);
     const r = await tts.audio.speech.create({ model: "gpt-4o-mini-tts", voice, input: text, response_format: "wav", instructions });
     const buf = Buffer.from(await r.arrayBuffer());
     await writeFile(file, buf);
@@ -207,12 +214,15 @@ async function say(text, { wait = true } = {}) {
   return mark;
 }
 async function startVoice() {
+  const [, calls, minutes] = SCENARIOS[scenarioNow] ?? ["", 1, 5];
+  paidCall = paid.begin(minutes / calls); // Throws if a limit is reached: then no further call starts.
   snap = null;
   await page.getByRole("button", { name: "Start voice" }).click();
   await waitFor(() => snap?.session?.sidebandStatus === "open", 25_000, "the voice connection");
   await settled();
 }
 async function endVoice() {
+  paid.end(paidCall);
   harvest();
   await page.getByRole("button", { name: "End voice" }).click();
   await page.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 10_000 });
@@ -275,6 +285,7 @@ const FILLER = /next question whenever|let me think about the next|don.t have th
 const deliveries = () => { harvest(); const t = [...seenSessions.values()].flatMap((x) => [...x.timeline.values()]); const n = (f) => t.filter(f).length; return { questionsLeftOut: n((e) => e.kind === "question" && e.status === "not_said"), readBacksLeftOut: n((e) => e.kind === "read_back" && e.status === "not_said"), repeatedAutomatically: n((e) => e.kind === "reply_incomplete"), neverDelivered: n((e) => e.kind === "question" && e.status === "undelivered") }; };
 
 async function scenario(name, work) {
+  scenarioNow = name;
   if (!ONLY.includes(name)) return;
   try {
     await work();
@@ -698,10 +709,12 @@ await scenario("C", async () => {
   // A second tab takes over.
   const second = await context.newPage();
   await second.goto(page.url());
+  const paidSecond = paid.begin(0.5);
   await second.getByRole("button", { name: "Start voice" }).click();
   await page.getByText("Voice was started somewhere else").waitFor({ timeout: 25_000 });
   check("replacement", "starting voice in another tab ends it here", true);
   await second.getByRole("button", { name: "End voice" }).click();
+  paid.end(paidSecond);
   await second.close();
 });
 

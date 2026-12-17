@@ -3,6 +3,9 @@
 // Usage: node --env-file=.env scripts/smoke/generate-clips.mjs
 import { mkdir, writeFile } from "node:fs/promises";
 import OpenAI from "openai";
+import { openPaidRun } from "../../src/cost/budget.ts";
+
+const paid = openPaidRun({ script: "generate-clips", scenarios: [{ id: "clips", title: "speech clips for the synthetic caller", calls: 0, minutes: 0.1 }] });
 
 const CLIPS = {
   name: "Hi there. My first name is Maria.",
@@ -29,6 +32,7 @@ for (const [name, input] of Object.entries(CLIPS)) {
     /* generate */
   }
   const spec = typeof input === "string" ? { input, voice: "alloy" } : input;
+  paid.tts(spec.input);
   const res = await client.audio.speech.create({ model: "gpt-4o-mini-tts", response_format: "wav", ...spec });
   await writeFile(`.smoke/clips/${name}.wav`, Buffer.from(await res.arrayBuffer()));
   console.log(`clip ${name}: ok`);

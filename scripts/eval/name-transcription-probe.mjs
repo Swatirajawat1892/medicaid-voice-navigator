@@ -10,6 +10,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import OpenAI from "openai";
 import WebSocket from "ws";
+import { openPaidRun } from "../../src/cost/budget.ts";
+
+const paid = openPaidRun({ script: "name-transcription-probe", scenarios: [{ id: "all", title: "transcription of spoken names", calls: 6, minutes: 8 }] });
 
 const KEY = process.env.OPENAI_API_KEY;
 if (!KEY) throw new Error("OPENAI_API_KEY missing");
@@ -52,6 +55,7 @@ async function tts(text, voice, instructions) {
   try {
     buf = await readFile(path);
   } catch {
+    paid.tts(text);
     const res = await client.audio.speech.create({ model: "gpt-4o-mini-tts", voice, input: text, response_format: "wav", ...(instructions ? { instructions } : {}) });
     buf = Buffer.from(await res.arrayBuffer());
     await writeFile(path, buf);
@@ -67,7 +71,9 @@ function pad(pcm) {
 
 function run(fixtures, voice) {
   return new Promise((resolve, reject) => {
+    const paidCall = paid.begin(1.33, { component: "evaluation" });
     const ws = new WebSocket("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1", { headers: { Authorization: `Bearer ${KEY}` } });
+    ws.on("close", () => paid.end(paidCall));
     const results = [];
     const acks = [];
     let current = null;
