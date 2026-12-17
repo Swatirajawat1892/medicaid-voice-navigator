@@ -78,7 +78,7 @@ export function VoiceOrb({ state, className = "" }: { state: VoiceState; classNa
   const { from, to } = orbScenes[state];
   return (
     <div className={`orb ${className}`} data-state={state} aria-hidden="true">
-      <div className="orb-glow" style={{ background: `radial-gradient(closest-side, ${from}38, ${from}14 55%, transparent)` }} />
+      <div className="orb-glow" style={{ background: `radial-gradient(closest-side, ${from}4d, ${from}1c 55%, transparent)` }} />
       {still ? (
         <svg viewBox="-100 -100 200 200" fill="none" stroke={to}>
           {Array.from({ length: 12 }, (_, i) => <ellipse key={i} rx="72" ry={14 + (i % 4) * 14} transform={`rotate(${i * 30})`} strokeOpacity={0.25 + (i % 3) * 0.2} strokeWidth=".8" strokeDasharray={state === "disconnected" || state === "reconnecting" ? "6 5" : undefined} />)}

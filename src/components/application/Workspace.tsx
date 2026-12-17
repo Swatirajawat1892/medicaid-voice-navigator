@@ -2,12 +2,13 @@
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { FieldView, PersonView } from "@/core/application/view";
+import { TalkButton } from "../voice/TalkButton";
 import { voiceStateText } from "../voice/voice-state";
 import type { VoiceSession } from "../voice/session";
 import { FormView, type FormPlace } from "./FormView";
 import { GuidedScreen } from "./GuidedScreen";
 import { HouseholdScreen } from "./HouseholdScreen";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { ReviewScreen } from "./ReviewScreen";
 import { type Application } from "./use-application";
 import { type ApplicationVoice, useApplicationVoice } from "./use-application-voice";
@@ -15,8 +16,8 @@ import { useMedia } from "./use-media";
 import { VoicePanel } from "./VoicePanel";
 
 export type ScreenName = "guided" | "form" | "household" | "review";
-const TABS: { name: ScreenName; label: string }[] = [
-  { name: "guided", label: "One question at a time" },
+const TABS: { name: ScreenName; label: ReactNode }[] = [
+  { name: "guided", label: <span>One question <span className="roomy">at a time</span></span> },
   { name: "form", label: "All sections" },
   { name: "household", label: "Household" },
   { name: "review", label: "Review" },
@@ -125,7 +126,7 @@ export function Workspace({ app, voice, onLeave, simulated = false, initialScree
       )}
       {voice && (
         <div className="voice-side" hidden={!voiceVisible}>
-          <VoicePanel app={app} voice={voice} simulated={simulated} formVisible={formVisible} expanded={wide && layout === "voice"} onExpand={wide ? (x) => setLayout(x ? "voice" : "split") : null} onEdit={edit} onReview={() => { setScreen("review"); showForm(); focusForm(); }} onType={() => { setPane("form"); if (wide) setLayout(live ? "split" : "form"); focusForm(); }} />
+          <VoicePanel app={app} voice={voice} simulated={simulated} formVisible={formVisible} visible={voiceVisible} expanded={wide && layout === "voice"} onExpand={wide ? (x) => setLayout(x ? "voice" : "split") : null} onEdit={edit} onReview={() => { setScreen("review"); showForm(); focusForm(); }} onType={() => { setPane("form"); if (wide) setLayout(live ? "split" : "form"); focusForm(); }} />
         </div>
       )}
       <div className="form-side" hidden={!formVisible}>
@@ -158,7 +159,7 @@ export function Workspace({ app, voice, onLeave, simulated = false, initialScree
           {screen === "household" && <HouseholdScreen app={app} askingPersonId={asking?.personId ?? null} onEdit={editPerson} />}
           {screen === "review" && <ReviewScreen app={app} onEdit={edit} onSection={visit} />}
         </main>
-        {voice && !voiceVisible && <VoiceDock voice={voice} simulated={simulated} onOpen={() => { setPane("voice"); setLayout("split"); }} />}
+        {voice && !voiceVisible && <VoiceDock voice={voice} simulated={simulated} switchAbove={!wide} onOpen={() => { setPane("voice"); setLayout("split"); }} onEnd={() => { void voice.session.stop(); focusForm(); }} />}
       </div>
     </div>
   );
@@ -171,14 +172,21 @@ function Notice({ app }: { app: Application }): ReactNode {
 }
 
 /** The conversation while only the form is shown: what it is doing, and how to get back to it. */
-function VoiceDock({ voice, simulated, onOpen }: { voice: ApplicationVoice; simulated: boolean; onOpen: () => void }) {
-  const { session: v, live, busy, state, conversation: c } = voice;
+function VoiceDock({ voice, simulated, switchAbove, onOpen, onEnd }: { voice: ApplicationVoice; simulated: boolean; /** The switch to the conversation is in view anyway. */ switchAbove: boolean; onOpen: () => void; onEnd: () => void }) {
+  const { session: v, live, busy, state, conversation: c, person } = voice;
   if (!live && !busy) return <div className="dock"><p>Prefer to talk?</p><button type="button" onClick={onOpen}><Icon name="mic" />{simulated ? "Open the conversation" : "Use voice"}</button></div>;
+  const button = (icon: IconName, label: string, name: string, onClick: () => void, p: { id: string; className?: string; disabled?: boolean }) => <button type="button" data-testid={p.id} className={`dock-button ${p.className ?? ""}`} aria-label={name} disabled={p.disabled} onClick={onClick}><Icon name={icon} size={22} /><span>{label}</span></button>;
   return (
-    <div className="dock live" data-state={state}>
-      <p><strong>{voiceStateText[state].label}{simulated ? " (simulated)" : ""}</strong>{c?.prompt && <span>{c.prompt}</span>}</p>
-      {live && <button type="button" className="plain-button" aria-label={v.paused ? "Resume conversation" : "Pause conversation"} onClick={v.paused ? v.resume : v.pause}><Icon name={v.paused ? "play" : "pause"} /></button>}
-      <button type="button" onClick={onOpen}>Open voice</button>
+    <div className="dock live" role="group" aria-label="Conversation" data-testid="voice-dock" data-state={state}>
+      <p><strong>{voiceStateText[state].label}{simulated ? " (simulated)" : ""}</strong>{c?.prompt && <span>{person && <b>{person.label}: </b>}{c.prompt}</span>}</p>
+      <div className="dock-controls">
+        {live && (v.holdToTalk
+          ? <TalkButton session={v} visible className="dock-button talk" label="Hold to talk"><Icon name="mic" size={22} /><span>Hold</span></TalkButton>
+          : button(v.muted ? "micOff" : "mic", v.muted ? "Unmute" : "Mute", v.muted ? "Unmute microphone" : "Mute microphone", v.toggleMute, { id: "voice-mute", className: v.muted ? "on" : "", disabled: v.paused }))}
+        {live && button(v.paused ? "play" : "pause", v.paused ? "Resume" : "Pause", v.paused ? "Resume conversation" : "Pause conversation", v.paused ? v.resume : v.pause, { id: "voice-pause", className: v.paused ? "on" : "" })}
+        {button("end", live ? "End" : "Cancel", live ? "End voice conversation" : "Cancel voice", onEnd, { id: "voice-end", className: "end", disabled: v.phase === "ending" })}
+        {!switchAbove && button("expand", "Open", "Open voice", onOpen, { id: "voice-open" })}
+      </div>
     </div>
   );
 }

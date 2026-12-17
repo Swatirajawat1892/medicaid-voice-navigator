@@ -38,7 +38,7 @@ export function FormView({ app, place, asking, following, visible, onOpen, onPer
   app: Application;
   place: FormPlace;
   /** The question of the conversation, if there is one. */
-  asking: { key: string | null; sectionId: string | null; together: readonly string[] } | null;
+  asking: { key: string | null; sectionId: string | null; personId: string | null; together: readonly string[] } | null;
   following: boolean;
   visible: boolean;
   onOpen: (sectionId: string | null) => void;
@@ -56,7 +56,8 @@ export function FormView({ app, place, asking, following, visible, onOpen, onPer
     // Again with a new revision: the question often changes just before the saved answers arrive and move the rows.
   }, [target, askingKey, following, visible, place.sectionId, place.personId, app.view.revision]);
   const together = asking?.together.join(" ") ?? "";
-  const context = useMemo(() => ({ asking: together ? together.split(" ") : askingKey ? [askingKey] : [], onEditing }), [together, askingKey, onEditing]);
+  const askingPersonId = asking?.personId ?? null;
+  const context = useMemo(() => ({ asking: together ? together.split(" ") : askingKey ? [askingKey] : [], askingPersonId, onEditing }), [together, askingKey, askingPersonId, onEditing]);
 
   return (
     <FormContext.Provider value={context}>

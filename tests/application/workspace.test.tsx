@@ -101,9 +101,28 @@ describe("answers read back together", () => {
     const { s, group, now } = pair();
     await open(s.state, now(s.state.revision));
     expect(asking()).toEqual(group);
-    expect(panel().getAllByRole("definition").map((d) => d.textContent)).toEqual(["$320.00 gross", "Weekly"]);
+    expect([...document.querySelectorAll(".voice-heard dd:not(.voice-change)")].map((d) => d.textContent)).toEqual(["$320.00 gross", "Weekly"]);
     fireEvent.click(panel().getByRole("button", { name: "Yes, all of this is right" }));
     await waitFor(async () => expect((await store.load()).revision).toBe(s.state.revision + 2));
+  });
+  it("each can be corrected alone; the rest stays unconfirmed and keeps its own candidate", async () => {
+    const { s, ids, now } = pair();
+    await open(s.state, now(s.state.revision));
+    const fields = async () => (await store.load()).sections.flatMap((x) => x.groups).flatMap((g) => g.records).find((r) => r.recordId === ids.job2)!.fields;
+    const often = async () => (await fields()).find((x) => x.address.fieldId === "employment.pay_frequency");
+    const pay = () => row(`${ids.job2}/employment.gross_pay`);
+    fireEvent.click(panel().getAllByRole("button", { name: /^Change: / })[0]!);
+    expect(within(pay()).getByRole("heading", { level: 4 })).toBeTruthy(); // opened on the form, nothing is saved by that
+    expect((await store.load()).revision).toBe(s.state.revision);
+    fireEvent.click(within(pay()).getByRole("button", { name: "Yes, confirm" }));
+    await settle();
+    // The call still reports both. Only the one that is open in the application is shown.
+    expect(panel().getByText("Weekly")).toBeTruthy();
+    expect(panel().queryByText("$320.00 gross")).toBeNull();
+    expect(await often()).toMatchObject({ confirmed: null });
+    fireEvent.click(panel().getByRole("button", { name: "Yes, that's right" }));
+    await settle();
+    expect(await often()).toMatchObject({ confirmed: "Weekly", pending: null });
   });
   it("a value that changed meanwhile is not confirmed with the old yes", async () => {
     const { s, ids, now } = pair();
@@ -150,6 +169,25 @@ describe("one session in every view", () => {
     expect(tools().audio).toBe(audio);
     expect(fns.stop).not.toHaveBeenCalled();
   });
+  it("the small bar mutes, talks and ends without opening the conversation", async () => {
+    vi.stubGlobal("matchMedia", (media: string) => ({ media, matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    const { says } = await open(undefined, session({ key: "parties.respondent_role" }));
+    const bar = () => within(screen.getByRole("group", { name: "Conversation" }));
+    const show = (name: string) => fireEvent.click(within(screen.getByRole("group", { name: "Show" })).getByRole("button", { name }));
+    fireEvent.click(bar().getByRole("button", { name: "Mute microphone" }));
+    expect(fns.toggleMute).toHaveBeenCalledTimes(1);
+    await says(session({ key: "parties.respondent_role" }, { holdToTalk: true }));
+    expect(bar().queryByRole("button", { name: "Mute microphone" })).toBeNull();
+    fireEvent.pointerDown(bar().getByRole("button", { name: "Hold to talk" }));
+    show("Voice"); // the bar disappears under the finger
+    expect(fns.talk.mock.calls).toEqual([[true], [false]]);
+    show("Application");
+    fireEvent.click(bar().getByRole("button", { name: "End voice conversation" }));
+    expect(fns.stop).toHaveBeenCalledTimes(1);
+    await says(session(null, { phase: "connecting" }));
+    fireEvent.click(bar().getByRole("button", { name: "Cancel voice" }));
+    expect(fns.stop).toHaveBeenCalledTimes(2);
+  });
   it("while paused, a change on the form is kept from the assistant until the person goes on", async () => {
     const { says } = await open(undefined, session({ key: "parties.respondent_role" }, { paused: true }));
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -166,7 +204,8 @@ describe("one session in every view", () => {
     const button = (name: string) => panel().getByRole("button", { name }) as HTMLButtonElement;
     expect(button("Interrupt the assistant").disabled).toBe(true);
     await says(session({ key: "parties.respondent_role" }, { playbackAudible: true }));
-    for (const name of ["Interrupt the assistant", "Mute microphone", "Pause", "Noisy? Hold a button to talk", "End conversation"]) fireEvent.click(button(name));
+    for (const name of ["Interrupt the assistant", "Mute microphone", "Pause", "Noisy? Hold a button to talk", "End voice conversation"]) fireEvent.click(button(name));
+    expect(button("End voice conversation").textContent).toBe("End"); // "End voice" is what the bounded-context check looks for
     for (const f of [fns.interrupt, fns.toggleMute, fns.pause, fns.toggleHoldToTalk, fns.stop]) expect(f).toHaveBeenCalledTimes(1);
   });
 });

@@ -51,6 +51,13 @@ ApplicationShell            loads the application
 - **Design tokens:** `tokens.css`. Light for the form, dark for the conversation; the moon button makes the form dark too, for this visit only.
 - `VoiceSession` (`session.ts`) is what a screen may use. The real hook and the demo both provide it.
 
+## When the microphone is open
+
+`microphone.ts` is the only rule: closed while paused; with the talk button open only while it is held and 0.3 s after; otherwise open unless muted. `use-voice-session.ts` applies it to the microphone **and** to the outgoing track of the speech gate. The gate keeps up to 5 seconds of sound and could send it after the microphone was closed.
+
+- Pausing, ending or changing the mode ends a press. Holding on does not reopen the microphone; the person presses again.
+- `TalkButton.tsx` also ends a press when the finger lets go elsewhere, the window loses focus, or another view or layout takes the button away.
+
 ## Pause and Interrupt
 
 Both use the voice server's existing `/interrupt`. Nothing on the server was changed.
@@ -58,6 +65,12 @@ Both use the voice server's existing `/interrupt`. Nothing on the server was cha
 - **Interrupt** stops the current reply.
 - **Pause** also closes the microphone and stops a reply that was on its way. Changes on the form are reported after going on. **Resume** asks the current question again, which is one reply of the assistant.
 - **The connection stays open while paused, and the session still ends after its usual time.** A real pause of the session would need a server feature.
+
+## Live scripts and this page
+
+`application-voice-eval.mjs` and `voice-eval.mjs` find voice controls only through `scripts/testing/voice-page.mjs`, which uses `data-testid`. Wording and layout can change; **a test ID may only change together with that file.** Tests check that these scripts have no wording of their own for voice controls and that every test ID exists. `bounded-context-check.mjs` uses the button names "Start voice" and "End voice"; they are kept and tested, and it can move to the driver when the benchmark branch is merged. The free walkthrough does the scripts' steps on the page with a mocked provider. `voice-smoke.mjs` and `name-eval.mjs` use the unchanged first-name page (`/`); its controls are checked there too.
+
+A new script that can cost money is found by what it can do (`scripts/testing/discover.mjs`) and fails the tests until it is listed in `PAID_SCRIPTS`.
 
 ## Accessibility
 

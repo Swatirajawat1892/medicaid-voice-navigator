@@ -147,6 +147,9 @@
 | The form follows the conversation, but never while the person edits or looks elsewhere | An answer being typed must not disappear | Done (TASK-003E) |
 | Full-page sections instead of a separate list of sections | With the conversation next to it there is no room for both | Done (TASK-003E) |
 | Typeface Atkinson Hyperlegible Next, from the package (OFL), not from a font service | Made for people with low vision. No request to another company, and builds work offline | Done (TASK-003E) |
+| Live scripts find voice controls by test ID, in one file | A renamed button made every live test of the page useless, after paying for it | Done (review of PR #6) |
+| Paid scripts are discovered by ability and must equal `PAID_SCRIPTS` | A count has to be edited in every branch, and says nothing about which script is new | Done (review of PR #6), reviewer to confirm |
+| Pause and Mute also drop speech that the gate still held back | After pressing them nothing may leave the browser | Done (review of PR #6), owner to confirm |
 | The walkthrough with a mocked provider may press "Start voice" without approval | A named exception in the safety test, which checks that the script answers every voice request itself. The rule for paid scripts is unchanged | Done (TASK-003E), **owner to confirm** |
 | Input that OpenAI did not or only partly report is "unknown" and is counted, not estimated | A guess would look like a measurement. The length of the instructions is used only to doubt a number | Done (TASK-COST-002.1), reviewer to confirm |
 | Free tests and live check share their dialogues and checks | What is paid for has been proven for free first, and both mean the same by "passed" | Done (TASK-COST-002.1) |

@@ -9,6 +9,7 @@ import OpenAI from "openai";
 import { chromium } from "playwright-core";
 import { openPaidRun } from "../../src/cost/budget.ts";
 import { callEnded } from "../testing/live-call.mjs";
+import { voicePage } from "../testing/voice-page.mjs";
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
 const LABEL = arg("label", "run");
@@ -105,7 +106,7 @@ async function call(n) {
     console.log(`   said: ${text}  -> ${snap.conversation?.kind}:${snap.conversation?.key ?? snap.conversation?.listId} r${snap.conversation?.revision}`);
   };
   const start = async (p) => {
-    await p.getByRole("button", { name: "Start voice" }).click();
+    await voicePage(p).start();
     await waitFor(() => snap?.session?.sidebandStatus === "open", 25_000, "the voice connection");
     await settled();
   };
@@ -154,14 +155,14 @@ async function call(n) {
     await second.goto(page.url());
     await second.locator(".save.saved").waitFor();
     const paidSecond = paid.begin(0.5);
-    await second.getByRole("button", { name: "Start voice" }).click();
-    await waitFor(async () => (await second.getByRole("button", { name: "End voice" }).count()) > 0, 25_000, "the second call");
+    await voicePage(second).start();
+    await waitFor(() => voicePage(second).canEnd(), 25_000, "the second call");
     await sleep(6000);
-    await second.getByRole("button", { name: "End voice" }).click();
+    await voicePage(second).end();
     await waitFor(() => callEnded(ended), 8000, "the confirmed end of the second call").catch(() => undefined);
     paid.settle(paidSecond, callEnded(ended));
     await second.close();
-  } else await page.getByRole("button", { name: "End voice" }).click();
+  } else await voicePage(page).end();
   await sleep(1500);
   for (const m of measured.values()) (m.kind === "first_audible_after_speech_stopped" ? latency.firstAudible : latency.interruption).push(Math.round(m.valueMs));
   split(timeline());

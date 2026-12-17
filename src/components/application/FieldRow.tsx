@@ -10,7 +10,7 @@ import type { Application } from "./use-application";
 const ACTION: Partial<Record<FieldView["state"], string>> = { confirmed: "Change", pending: "Check", needs_review: "Check", needs_clarification: "Answer", unanswered: "Answer", deferred: "Answer", declined: "Answer" };
 
 /** What the rows of an open section have to know about the conversation. */
-export const FormContext = createContext<{ /** The questions the assistant is asking now. Several when answers are read back together. */ asking: readonly string[]; /** An answer is being edited, or no longer. */ onEditing: (editing: boolean) => void }>({ asking: [], onEditing: () => undefined });
+export const FormContext = createContext<{ /** The questions the assistant is asking now. Several when answers are read back together. */ asking: readonly string[]; /** The person they are about. */ askingPersonId: string | null; /** An answer is being edited, or no longer. */ onEditing: (editing: boolean) => void }>({ asking: [], askingPersonId: null, onEditing: () => undefined });
 
 /** One question in a section: its answer and status, and the same question card when opened. */
 export function FieldRow({ app, field, startOpen = false }: { app: Application; field: FieldView; startOpen?: boolean }) {

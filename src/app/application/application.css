@@ -154,6 +154,7 @@ body:has(.workspace) { height: 100dvh; display: flex; flex-direction: column; }
 .app .people { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
 .app .people button { border-radius: var(--r-md); padding: 8px 16px 8px 10px; text-align: left; } .app .people .who { display: grid; line-height: 1.3; } .app .people .who > span { font-size: var(--t-sm); font-weight: 400; color: var(--muted); }
 .app .people button[aria-pressed="true"] { background: var(--info-bg); border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.app .people button.asked-about { border-color: var(--accent); } .app .people .asking-now { color: var(--accent); font-weight: 600; }
 .app .people button.add { border-style: dashed; color: var(--accent); padding-inline: 18px; }
 .app .household header, .app .review > header { margin-bottom: 20px; } .app .household h2, .app .review h2 { font-size: var(--t-2xl); margin-bottom: 8px; }
 .app .members > li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 18px 0; border-top: 1px solid var(--line); } .app .members > li:last-child { border-bottom: 1px solid var(--line); }
@@ -175,19 +176,21 @@ dialog[aria-labelledby] h2 { margin: 0 0 12px; } dialog[aria-labelledby] ul { pa
 .voice-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; text-align: center; padding: 0 28px 20px; }
 .voice-body > * { max-width: 560px; }
 .voice-body > .notice, .voice-body > .problem { width: 100%; text-align: left; margin-top: 14px; }
-.orb { position: relative; width: clamp(170px, 42vh, 420px); aspect-ratio: 1; flex: none; margin-block: -14px -10px; max-width: 100% !important; }
+.orb { position: relative; width: clamp(180px, 46vh, 460px); aspect-ratio: 1; flex: none; margin-block: -14px -10px; max-width: 100% !important; }
 .orb > * { position: absolute; inset: 0; width: 100%; height: 100%; } .orb-glow { transition: background .8s; }
-.orb.compact { width: clamp(160px, 32vh, 340px); }
-.voice-body:has(.voice-heard, .voice-typing) .orb { width: clamp(130px, 24vh, 260px) !important; }
+.orb.compact { width: clamp(170px, 37vh, 400px); }
+.voice-body:has(.voice-heard, .voice-typing) .orb { width: clamp(140px, 27vh, 300px) !important; }
 .voice-state { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 14px; color: var(--muted); margin-bottom: 14px !important; } .voice-state strong { color: var(--state, var(--accent)); } .voice-state span { position: relative; } .voice-state span::before { content: "·"; position: absolute; left: -9px; }
 .voice[data-state="speaking"] { --state: #8adfc8; } .voice[data-state="confirming"], .voice[data-state="microphone"] { --state: #efc784; } .voice[data-state="processing"] { --state: #c6baf9; } .voice[data-state="interrupted"] { --state: #f5bfa6; }
 .voice:is([data-state="paused"], [data-state="muted"], [data-state="ended"]) { --state: #c3cddd; } .voice:is([data-state="disconnected"], [data-state="reconnecting"]) { --state: #f3a59d; }
 .voice-question { width: 100%; } .voice-question > h2 { font-size: var(--t-2xl); font-weight: 500; letter-spacing: -.01em; } .voice-question > h2.asked { font-size: var(--t-md); font-weight: 400; color: var(--muted); } .voice-question > h2.long { font-size: clamp(1.35rem, 1rem + 1vw, 1.75rem); } .voice-question > p { color: var(--muted); margin-top: 12px; }
 .voice-question .actions, .voice .quiet { justify-content: center; }
 .voice-about { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px; margin: 0 0 10px !important; } .voice-about strong { color: var(--ink); }
+.voice-person { display: inline-flex; align-items: center; gap: 12px; padding: 6px 20px 6px 8px; border: 1px solid var(--line); border-radius: var(--r-full); background: var(--card); text-align: left; } .voice-person > span:last-child { display: grid; line-height: 1.25; } .voice-person strong { font-size: var(--t-lg); } .voice-person strong + span { font-size: var(--t-sm); } .app .voice-person .avatar { width: 42px; height: 42px; font-size: 1.125rem; }
 .voice-heard { margin-top: 14px; } .voice-label { color: var(--warn) !important; font-size: var(--t-sm); font-weight: 600; margin-bottom: 4px !important; }
 .voice-value { display: grid; gap: 4px; margin: 0 !important; } .voice-value strong { font-size: clamp(1.7rem, 1.2rem + 2vw, 2.6rem); line-height: 1.2; font-weight: 600; overflow-wrap: anywhere; }
-.voice-heard dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); text-align: left; } .voice-heard dt { color: var(--muted); font-size: 1rem; } .voice-heard dd { font-size: var(--t-lg); font-weight: 600; overflow-wrap: anywhere; }
+.voice-heard dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 4px 0; border-top: 1px solid var(--line); text-align: left; } .voice-heard dt { color: var(--muted); font-size: 1rem; } .voice-heard dd { font-size: var(--t-lg); font-weight: 600; overflow-wrap: anywhere; }
+.app .voice-change button { border-color: transparent; color: var(--accent); padding-inline: 12px; font-size: 1rem; }
 .voice-typing { text-align: left; border: 1px solid var(--line); border-radius: 16px; background: var(--card); padding: 20px; } .voice-typing .question .actions { justify-content: flex-start; }
 .voice-confirm { display: grid; gap: 10px; margin-top: 8px !important; } .voice-confirm li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; } .voice-confirm span { flex: 1 1 100%; }
 .voice-transcript { width: 100%; margin-top: 6px; text-align: left; } .voice-transcript summary { justify-content: center; color: var(--muted); font-weight: 500; list-style: none; } .voice-transcript[open] summary .icon { transform: rotate(180deg); }
@@ -198,11 +201,13 @@ dialog[aria-labelledby] h2 { margin: 0 0 12px; } dialog[aria-labelledby] ul { pa
 .voice-controls button.on { background: var(--info-bg); color: var(--accent); } .voice-controls button.end { color: var(--bad); }
 .voice-controls .talk { flex: 1 1 100%; max-width: 560px; flex-direction: row; gap: 10px; font-size: var(--t-md); font-weight: 600; background: var(--primary); color: var(--on-primary); touch-action: none; user-select: none; -webkit-user-select: none; }
 .voice-controls .talk:hover:not(:disabled) { background: var(--primary); } .voice-controls .talk[aria-pressed="true"] { background: #8adfc8; } .voice-controls:has(.talk) { flex-wrap: wrap; row-gap: 8px; }
-.workspace[data-view="voice"] .orb { width: clamp(190px, 44vh, 520px); } .workspace[data-view="voice"] .voice-body > * { max-width: 720px; }
+.workspace[data-view="voice"] .orb { width: clamp(200px, 48vh, 560px); } .workspace[data-view="voice"] .voice-body > * { max-width: 720px; }
 
 /* Voice or application, on smaller screens */
 .switch { display: flex; gap: 6px; padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--line); } .app .switch button { flex: 1; border-color: transparent; color: var(--muted); } .app .switch button[aria-pressed="true"] { background: var(--raise); color: var(--ink); font-weight: 600; }
-.app .dock { position: sticky; bottom: 0; z-index: 2; max-width: none; display: flex; align-items: center; gap: 12px; padding-block: 10px; background: var(--bg); color: var(--ink); border-top: 1px solid var(--line); } .dock p { flex: 1; margin: 0 !important; display: grid; } .dock.live strong { color: var(--accent); font-size: var(--t-sm); } .dock p span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .app .dock button { flex: none; }
+.app .dock { position: sticky; bottom: 0; z-index: 2; max-width: none; display: flex; align-items: center; gap: 12px; padding-block: 10px; background: var(--bg); color: var(--ink); border-top: 1px solid var(--line); } .dock p { flex: 1; margin: 0 !important; display: grid; } .dock.live strong { color: var(--accent); font-size: var(--t-sm); } .dock p span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .app .dock button { flex: none; } .dock b { font-weight: 600; }
+.dock-controls { display: flex; flex: none; gap: 4px; } .app .dock .dock-button { width: 60px; min-height: 56px; padding: 4px 0; flex-direction: column; gap: 2px; border-color: transparent; border-radius: 14px; font-size: .875rem; line-height: 1.2; } .app .dock .dock-button.on { background: var(--info-bg); color: var(--accent); } .app .dock .dock-button.end { color: var(--bad); }
+.app .dock .dock-button.talk { background: var(--primary); color: var(--on-primary); touch-action: none; user-select: none; -webkit-user-select: none; } .app .dock .dock-button.talk[aria-pressed="true"] { background: #8adfc8; }
 
 /* Welcome */
 body:has(.welcome) { min-height: 100dvh; display: flex; flex-direction: column; background: #080c14; }
@@ -232,12 +237,14 @@ body:has(.demo) { height: 100dvh; display: flex; flex-direction: column; }
 }
 @media (max-width: 640px) {
   .app .row { flex-wrap: wrap; gap: 4px 12px; } .app .row-text { flex-basis: 100%; } .app .row > .pill { margin-right: auto; } .app .row .question { flex-basis: 100%; }
-  .app .address, .app .batch dl div, .welcome .facts, .voice-heard dl > div { grid-template-columns: minmax(0, 1fr); } .voice-heard dl > div { gap: 0; }
+  .app .address, .app .batch dl div, .welcome .facts { grid-template-columns: minmax(0, 1fr); } .voice-heard dl > div { grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; } .voice-change { grid-area: 1 / 2 / span 2; }
   .app .section h2 button { grid-template-columns: minmax(0, 1fr) 20px; } .app .section h2 small { grid-row: 2; text-align: left; }
-  .banner { padding: 6px 16px; font-size: .875rem; } .demo-bar { padding: 6px 12px; } .demo-chapters { flex-wrap: nowrap; overflow-x: auto; width: 100%; } .demo-bar button { flex: none; padding-inline: 12px; }
+  .banner { padding: 6px 16px; font-size: .875rem; } .demo-bar { padding: 6px 12px; } .demo-bar p { font-size: .875rem; flex-basis: 100%; } .demo-bar { gap: 2px; } .demo-chapters, .demo-correct { display: contents; } .demo-bar button { font-size: .875rem; padding-inline: 10px; } .demo-correct p { flex-basis: 100%; }
+  .app .tabs { margin-inline: -8px; gap: 0; } .app .tabs button { flex: 1 0 auto; padding-inline: 6px; font-size: .9375rem; } .app .tabs button[aria-pressed="true"]::after { inset-inline: 6px; } .roomy { display: none; }
   .app button.big { width: 100%; } .voice-controls { padding-inline: 4px; gap: 0; } .voice-controls button { font-size: .875rem; flex: 1 1 0; padding-inline: 0; } .voice-body { padding-inline: 18px; }
-  .orb, .orb.compact { width: clamp(150px, 28vh, 260px); }
+  .orb, .orb.compact { width: clamp(160px, 32vh, 290px); }
 }
+@media (max-height: 860px) and (min-width: 1000px) { .orb.compact { width: clamp(150px, 31vh, 280px); } .voice-body:has(.voice-heard, .voice-typing) .orb { width: clamp(120px, 22vh, 200px) !important; } }
 @media (max-height: 760px) { .orb, .orb.compact { width: clamp(140px, 30vh, 260px); } }
 @media (prefers-reduced-motion: reduce) { .app *, .app *::before, .app *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 @media (forced-colors: active) { .app button, .app .choice, .app .pill { border: 1px solid; } .app .row.asking { outline: 2px solid; } }

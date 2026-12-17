@@ -113,7 +113,7 @@ export function createOrbRenderer(canvas: HTMLCanvasElement): OrbRenderer | null
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform1f(u.time, time);
       gl.uniform1f(u.aspect, 1);
-      gl.uniform1f(u.radius, 0.66 * now.size);
+      gl.uniform1f(u.radius, 0.69 * now.size);
       gl.uniform3fv(u.from, now.from);
       gl.uniform3fv(u.to, now.to);
       for (const key of ["swell", "ripple", "align", "part", "broken"] as const) gl.uniform1f(u[key], now[key]);

@@ -5,6 +5,7 @@ import type { DemoApplication } from "@/demo/application";
 import type { Persona } from "@/demo/persona";
 import { SimulatedCall } from "@/demo/simulated-call";
 import { captionReducer, initialCaptionState } from "../voice/caption-model";
+import { microphoneOpen, newMicrophone } from "../voice/microphone";
 import type { VoiceSession } from "../voice/session";
 import type { InputTurnView, Phase } from "../voice/types";
 
@@ -30,7 +31,7 @@ export function useDemoSession(app: DemoApplication, persona: () => Persona, spe
   const call = useRef<SimulatedCall | null>(null);
   const tick = useRef<ReturnType<typeof setInterval> | null>(null);
   const attempt = useRef(0);
-  const pausedNow = useRef(false);
+  const wanted = useRef(newMicrophone());
   const pace = useRef(speed);
   useEffect(() => { pace.current = speed; }, [speed]);
 
@@ -49,7 +50,7 @@ export function useDemoSession(app: DemoApplication, persona: () => Persona, spe
       case "input_audio_buffer.speech_stopped": return setUserSpeaking(false);
       case "output_audio_buffer.started":
         setModelAudioStreaming(true);
-        if (pausedNow.current) setTimeout(() => call.current?.interrupt(), 0);
+        if (wanted.current.paused) setTimeout(() => call.current?.interrupt(), 0);
         return;
       case "output_audio_buffer.stopped": case "output_audio_buffer.cleared": return setModelAudioStreaming(false);
     }
@@ -61,7 +62,7 @@ export function useDemoSession(app: DemoApplication, persona: () => Persona, spe
     call.current = null;
     if (tick.current) clearInterval(tick.current);
     tick.current = null;
-    pausedNow.current = false;
+    Object.assign(wanted.current, { paused: false, pressed: false });
     setPaused(false);
     setTalking(false);
     setUserSpeaking(false);
@@ -78,6 +79,7 @@ export function useDemoSession(app: DemoApplication, persona: () => Persona, spe
     setTurns({});
     setSnapshot(null);
     setMuted(false);
+    wanted.current.muted = false;
     setPhase("connecting");
     const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms / pace.current));
     await sleep(900);
@@ -85,30 +87,41 @@ export function useDemoSession(app: DemoApplication, persona: () => Persona, spe
     const c = await SimulatedCall.start({ app, persona: persona(), onEvent, onAudible: (audible) => { setPlaybackAudible(audible); dispatchCaption({ type: "audible", audible }); }, onChange: publish, sleep });
     if (mine !== attempt.current) return c.end();
     call.current = c;
-    c.setMicrophone(!holdToTalk);
+    c.setMicrophone(microphoneOpen(wanted.current));
     tick.current = setInterval(() => dispatchCaption({ type: "tick", dtMs: CAPTION_TICK_MS * pace.current }), CAPTION_TICK_MS);
     setPhase("connected");
     publish();
-  }, [app, persona, onEvent, publish, cleanup, holdToTalk]);
+  }, [app, persona, onEvent, publish, cleanup]);
 
   const stop = useCallback(async () => {
     cleanup();
     setPhase("ended");
   }, [cleanup]);
 
+  /** The same rules as in the real session, without the moment after letting go: nobody really speaks. */
+  const want = (change: Partial<ReturnType<typeof newMicrophone>>) => {
+    const m = Object.assign(wanted.current, change);
+    call.current?.setMicrophone(microphoneOpen(m));
+    setMuted(m.muted);
+    setPaused(m.paused);
+    setHoldToTalk(m.hold);
+    setTalking(m.pressed);
+  };
+
   return {
     phase, error: null, muted, paused, holdToTalk, talking, userSpeaking, modelAudioStreaming, playbackAudible, captions, turns, snapshot, start, stop,
     bindAudio: useCallback(() => undefined, []),
-    toggleMute: () => { call.current?.setMicrophone(muted); setMuted(!muted); },
-    toggleHoldToTalk: () => { call.current?.setMicrophone(holdToTalk); setMuted(false); setTalking(false); setHoldToTalk(!holdToTalk); },
+    toggleMute: () => want({ muted: !wanted.current.muted }),
+    toggleHoldToTalk: () => want({ hold: !wanted.current.hold, muted: false, pressed: false }),
     talk: (down) => {
-      if (down && !talking) { call.current?.interrupt(); call.current?.setMicrophone(true); }
-      if (!down) call.current?.setMicrophone(false);
-      setTalking(down);
+      const m = wanted.current;
+      if (m.pressed === down || (down && (!m.hold || m.paused))) return;
+      if (down) call.current?.interrupt();
+      want({ pressed: down });
     },
     interrupt: async () => call.current?.interrupt(),
-    pause: () => { pausedNow.current = true; setPaused(true); call.current?.setMicrophone(false); call.current?.interrupt(); },
-    resume: () => { pausedNow.current = false; setPaused(false); call.current?.setMicrophone(!muted && !holdToTalk); call.current?.repeatQuestion(); },
+    pause: () => { if (wanted.current.paused) return; want({ paused: true, pressed: false }); call.current?.interrupt(); },
+    resume: () => { if (!wanted.current.paused) return; want({ paused: false }); call.current?.repeatQuestion(); },
     repeatQuestion: async () => call.current?.repeatQuestion(),
     applicationChanged: useCallback(async () => { await call.current?.applicationChanged(); }, []),
   };

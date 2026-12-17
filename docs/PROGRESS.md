@@ -1190,6 +1190,20 @@ It stays one command per answer. When an atomic command becomes necessary: DECIS
 
 **Still needs a live check:** one call with a real microphone in the new page: start, interruption, pause and resume, sound in every view, noisy place.
 
+**Review of PR #6, 2026-12-17 ($0).** PR #5 is in main and in this branch.
+
+| Found | Now |
+|---|---|
+| Live scripts looked for the old wording ("End voice", "Assistant is speaking", "Noisy place", "Show all", "Answer this on screen") | Test IDs behind one driver for two scripts of `/application`. The third, `bounded-context-check.mjs`, is being changed on the benchmark branch, so the two button names it uses are kept and tested. Their steps are done in the free walkthrough with a mocked provider |
+| Paid scripts were found by three phrases and counted | Found by what they can do, also through a helper, and compared with the list of live tests. Compose files: no fixed count |
+| Speech kept by the speech gate was sent after Pause or Mute. Shown by measuring the outgoing track | The outgoing track is closed too |
+| A press or its timer outlived pausing, ending, a change of mode or of layout | One state and one rule. 600 presses in random order, and the cases one by one. The previous hook fails 10 of these 22 tests |
+| On phones the small bar had no Mute and no End | Mute (or Hold to talk), Pause and End, with words |
+| Answers read back together had one "Change it" for the first | "Change" for each. If one is corrected, the others stay unconfirmed and are still shown |
+| Demo parts and the "Review" tab were cut off on phones | Both fit; the walkthrough checks for controls cut off at the edge |
+
+Also: larger sphere, the person asked about is shown larger and marked in the list of people. **Muting now also drops speech the gate had not passed on yet.**
+
 ## 2026-12-17 — TASK-COST-002.1 Live findings, unknown usage, repeatable check — implemented on `feature/bounded-context-compatibility`, awaiting review
 
 **Paid API use in this task: $0.** The live call described here was approved and made before it (recorded: $0.0938, incomplete).
