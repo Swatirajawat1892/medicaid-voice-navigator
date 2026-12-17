@@ -23,14 +23,21 @@ export function mentions(words: readonly string[], phrase: string): boolean {
   return p.length > 0 && words.some((_, i) => p.every((w, k) => words[i + k] === w));
 }
 
+/** "Sample Bakery", or "Sample Bakery number 2" if another entry has the same name. Null: it has no name yet. */
+export function entryNameOf(ix: ViewIndex, recordId: string | null): string | null {
+  const g = [...ix.groups.values()].find((x) => !x.isPeople && x.records.some((r) => r.recordId === recordId));
+  const name = (r: { fields: FieldView[] }) => r.fields.find((x) => x.confirmed !== null && ["text", "enum"].includes(x.dataType))?.confirmed ?? null;
+  const own = g?.records.find((r) => r.recordId === recordId), mine = own ? name(own) : null;
+  if (!g || !own || mine === null) return null;
+  return g.records.some((r) => r !== own && plainWords(name(r) ?? "").join(" ") === plainWords(mine).join(" ")) ? `${mine} number ${own.number}` : mine;
+}
 /** The confirmed name of a job, income or coverage, if the list has more than one. */
 function entryLabel(ix: ViewIndex, f: FieldView): { own: string | null; others: string[] } {
   const g = [...ix.groups.values()].find((x) => !x.isPeople && x.records.some((r) => r.recordId === f.address.recordId));
   if (!g || g.records.length < 2) return { own: null, others: [] };
-  const label = (r: (typeof g.records)[number]) => r.fields.find((x) => x.confirmed !== null && ["text", "enum"].includes(x.dataType))?.confirmed ?? null;
-  const own = g.records.find((r) => r.recordId === f.address.recordId)!;
+  const own = g.records.find((r) => r.recordId === f.address.recordId)!, label = entryNameOf(ix, own.recordId);
   const mine = own.fields.find((x) => x.confirmed !== null && ["text", "enum"].includes(x.dataType));
-  return { own: mine && mine.key !== f.key ? mine.confirmed : null, others: g.records.filter((r) => r !== own).map(label).filter((x): x is string => x !== null && x !== mine?.confirmed) };
+  return { own: mine && mine.key !== f.key ? label : null, others: g.records.filter((r) => r !== own).map((r) => entryNameOf(ix, r.recordId)).filter((x): x is string => x !== null && x !== label) };
 }
 
 /** Whose answer this is and which entry it belongs to, as far as it has a name. */

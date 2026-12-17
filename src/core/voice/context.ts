@@ -100,12 +100,15 @@ function factsFor(ix: ViewIndex, registry: FormRegistry, f: FieldView): string[]
 }
 
 /** Words people use for a kind of answer without repeating the question. */
-const EVERYDAY: Partial<Record<FieldView["dataType"], string>> = { money: "pay amount income salary money", date: "date birthday", phone: "phone number", address: "address", email: "email", person_name: "name spelling" };
+export const EVERYDAY: Partial<Record<FieldView["dataType"], string>> = { money: "pay amount income salary money", date: "date birthday", phone: "phone number", address: "address", email: "email", person_name: "name spelling" };
 /** "my pay at Sample Bakery": the other answers of the same entry help to find it. */
 const neighbours = (ix: ViewIndex, f: FieldView) => [...ix.groups.values()].filter((g) => !g.isPeople).flatMap((g) => g.records).find((r) => r.recordId === f.address.recordId)?.fields.filter((x) => x.confirmed && x.dataType === "text").map((x) => x.confirmed).join(" ") ?? "";
 
-const STOP = new Set("a an and are at be change correct do does fix for have i in is it its me my no not of on or please that the this to want was what with wrong you your".split(" "));
-/** Confirmed answers the user may be talking about, best match first. `atLeast`: words they must share. */
+export const STOP = new Set("a an and are at be change correct do does fix for have i in is it its me my no not of on or please that the this to want was what with wrong you your yes yeah yep no nope right".split(" "));
+/**
+ * Confirmed answers the user may be talking about, best match first. `atLeast`: words they must share. Only a list for the model:
+ * which answer is changed is decided in target.ts. A saved "Yes" or "No" is not found by a yes or no.
+ */
 export function correctable(ix: ViewIndex, said: string, atLeast = 0): FieldView[] {
   const words = new Set(normalizeWords(said).filter((w) => !STOP.has(w)));
   return [...ix.fields.values()]

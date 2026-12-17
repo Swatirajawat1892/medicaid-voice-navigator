@@ -1206,3 +1206,32 @@ The new parts of the live script have been rehearsed, not used in a call.
 | Two older paid scripts gave it back before hanging up, two never | All of them use the same proof |
 
 Free tests: 1,308 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds, rehearsal of the five scenarios. Live tests: none. Not shown: the new ending in a real call.
+
+## 2026-12-17 — TASK-REL-001 Conversation recovery — implemented on `feature/conversation-recovery`, awaiting review
+
+Cause: the first live benchmark call (PR #7). Mini sent a malformed `correct_answer`; the application then lost the change and took "900 dollars before taxes" for a city. All of it was reproduced for free, and none of it depends on the model.
+
+| Root cause | Now |
+|---|---|
+| The wish to change an answer existed only in the model's tool call. When that was refused, the next reply was the open question | The conversation keeps it (`wish` in `conversation.ts`). Next reply: "Sorry, that change didn't go through, so nothing was changed yet. For Sample Bakery: How much do you earn ...?" If several answers fit, it asks which one |
+| The same after "which one is meant?": "Sample Bakery." went to the open question | It completes the change |
+| The address reader joined all sentences since its question, also the one about the pay | Sentences that asked for another change are left out |
+| Parts of an address were whatever was left over: "Dollars Before Taxes", "Need To Change Pay", "March 4th", "Correct" | `plausible.ts`: a reply that is completely another kind of answer is not taken, and the user hears why |
+| Names, free text, counts, partial dates, amounts and phone numbers had the same gap: "dollars before taxes" as a name, 1988 as a number of babies, digits of an amount in a phone number | The same check for each type. Questions that ask for such words still get them |
+| An amount or a date could become a new household member | Refused |
+| "correct" always counted as a wish to change, and "yes" matched every saved "Yes" | `intent.ts` tells agreeing from asking. Yes and no no longer find answers |
+| The model's reference decided which answer was opened: "change my name" fits four answers, and any of them was accepted. Two jobs at the same employer could not be told apart | Only the user's words decide (`target.ts`). If several fit, the user is asked, and the model cannot answer for them. Found in the check before the merge; the first version of this PR still let the model choose between equal matches |
+| A change during answers that are confirmed together was asked for only after the group | The change comes first, then the group goes on |
+
+Also fixed: "March 2006" was refused where the form takes a month and year. Place names keep small words ("King of Prussia").
+
+Unchanged: grounding of every value, read-back, the user's own yes, revision checks, models, defaults. No additional model call.
+
+**Tests:** written first; 98 of 185 failed before the change, and 20 of 30 tests about the target before that was fixed. Then 1,527 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint, both builds: pass. Live tests: none. API spend: $0. The provider was mocked.
+
+**Not covered**
+- Real models and real speech. Why Mini's arguments were malformed is still unknown; the next call will record the kind of fault.
+- A wrong answer of the right kind, such as another city, is found only by the read-back.
+- English only. A place called "Correct" or "March 4th" has to be typed.
+- Requests in words that no question uses ("my job at Sample Bakery") lead to a question. It is one more turn, on purpose.
+- A change with the amount in the same sentence has to be said again after a failure: the amount is asked for, not reused.
