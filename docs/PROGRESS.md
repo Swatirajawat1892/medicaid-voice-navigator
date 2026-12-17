@@ -1183,3 +1183,16 @@ Defaults, model, instructions, confirmations and saving are unchanged.
 **Tests that failed by chance, fixed:** a privacy test looked for the invented house number "4711" and sometimes found it inside a random trace ID (80 repeated calls: every match was inside an ID, none was a leak). It now leaves out whole IDs only. Unit tests may take 20 s instead of 5 s, because two long ones ran out of time when all files ran at once.
 
 **Free tests:** 1,265 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, type check, lint and both builds pass.
+
+**Review of PR #5, 2026-12-17 ($0):** all six findings were confirmed and fixed.
+
+| Found | Now |
+|---|---|
+| The check for too few input tokens used numbers of `gpt-realtime-2.1` for every model | Only measured models are judged; the report says when one was not |
+| Usage was compared by input only | Ten counts per reply, and missing, unmatched or repeated replies |
+| A scenario that failed was caught, and the rehearsal still reported success | It fails, also if a scenario is missing without an error. Shown with a scenario broken on purpose |
+| The time limit's timer was never cleared, and ending a call twice came back before it was over | One ending that everybody waits for; the page must show that the call is over |
+| Wrong saves were looked for in the last state only | Every revision in the application's history |
+| People and jobs were recognized by name | By record ID |
+
+The new parts of the live script have been rehearsed, not used in a call.

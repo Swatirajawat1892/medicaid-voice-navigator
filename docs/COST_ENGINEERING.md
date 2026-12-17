@@ -121,6 +121,10 @@ OpenAI often does not report the input of **silent replies**: tool calls, and re
 
 In the traces such a reply has `inputReported: none` or `part` and the cost status `partial`. The session has `inputUnknown`, the number of such replies, and the report says so above the amounts. They are left out of context size and cache figures. The expected number of tokens is only used to doubt a count, never to replace it.
 
+**Only models that were measured are judged.** The expectation comes from 155 spoken replies of `gpt-realtime-2.1`. Another model, also `gpt-realtime-2.1-mini`, may count differently. For those only a reported 0 is recognized, and the report says "NOT CHECKED". `fitInstructionTokens` derives the numbers for a new model from at least 20 of its own spoken replies.
+
+There is no access to OpenAI's billing here, so recorded amounts cannot be confirmed. They are reported as they are, with what is missing.
+
 **Comparing modes:** bounded replies are often silent tool calls, so more of their input can be unknown. Their recorded cost then looks lower than it is. Compare `inputUnknown` before comparing dollars.
 
 ## Prices

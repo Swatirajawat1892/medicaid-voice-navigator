@@ -1,5 +1,5 @@
 import { TRAFFIC, type Traffic } from "./ledger";
-import { COST_STATUS, type Estimate, LANES, type LaneName } from "./pricing";
+import { COST_STATUS, type Estimate, instructionFit, LANES, type LaneName } from "./pricing";
 import type { LedgerLine } from "./budget";
 
 /** One voice session as its trace describes it. Null: not known. Never 0 instead. */
@@ -175,6 +175,8 @@ export function costReport(sessions: readonly SessionCost[], o: ReportOptions): 
         lines.push(`  context ${mode}: ${x.priced} sessions, average ${money(x.averageUsd)}, per confirmed question ${money(x.perConfirmedFieldUsd)}, per completed application ${all.priced ? money(all.averageUsd) : "-"}, ${x.inputUnknown ? `input unknown in ${x.inputUnknown} replies, ` : ""}largest reported input ${Math.max(0, ...xs.map((s) => s.maxInputTokens ?? 0)) || "unknown"} tokens${mode === "bounded" ? `; whole conversation in ${total(xs, (s) => s.wholeReplies ?? null)} of ${x.responses} replies${reasons.size ? ` (${[...reasons].map(([k, n]) => `${k} ${n}`).join(", ")})` : ""}` : ""}`);
       }
       const models = [...new Set(mine.filter((s) => s.usd !== null).map((s) => s.model))];
+      const unmeasured = models.filter((m) => instructionFit(m) === null);
+      if (unmeasured.length) lines.push(`  NOT CHECKED for ${unmeasured.join(", ")}: whether too few input tokens were reported. It was never measured for this model, so more input may be unknown`);
       for (const m of models) { const x = groupOf(mine.filter((s) => s.model === m)); lines.push(`  model ${m}: ${money(x.totalUsd)} in ${x.priced}, average ${money(x.averageUsd)}`); }
     }
     lines.push("");

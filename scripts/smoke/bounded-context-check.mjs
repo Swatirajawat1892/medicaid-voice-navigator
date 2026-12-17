@@ -14,7 +14,9 @@ import OpenAI from "openai";
 import { chromium } from "playwright-core";
 import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { openPaidRun } from "../../src/cost/budget.ts";
-import { mustStop, notShown, SCENARIOS, usageNumbers, wrongSaves } from "../testing/live-scenarios.mjs";
+import { createPool } from "../../src/server/db/pool.ts";
+import { createCall, outcome } from "../testing/live-call.mjs";
+import { createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, usageNumbers } from "../testing/live-scenarios.mjs";
 import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
@@ -59,6 +61,11 @@ for (let i = 0; !(await fetch(`${MASTRA}/api/tools`).then((r) => r.ok, () => fal
 const started = await chromium.launch({ executablePath: CHROME, headless: true, args: ["--autoplay-policy=no-user-gesture-required", "--use-fake-ui-for-media-stream", ...(REHEARSE ? LOCAL_ONLY : [])] });
 const browser = REHEARSE ? localOnly(started) : started;
 
+/** What happened to the application, revision by revision. Field names and record IDs, no values. */
+const pool = createPool(loadTestDatabaseTarget(), { max: 1 });
+const history = async (id) => (await pool.query("SELECT event_type, affected_field_id, affected_record_id, resulting_revision FROM application_events WHERE application_id = $1 ORDER BY id", [id])).rows.map((x) => ({ type: x.event_type, fieldId: x.affected_field_id, recordId: x.affected_record_id, revision: x.resulting_revision }));
+
+/** Returns null if it could not be prepared or, in a rehearsal, "ready". */
 async function run(name) {
   const scenario = SCENARIOS[name], context = await browser.newContext({ permissions: ["microphone"], viewport: { width: 1180, height: 1000 } }), seen = new Map();
   await context.addInitScript(() => {
@@ -80,21 +87,22 @@ async function run(name) {
     };
   });
   const page = await context.newPage();
-  let snap = null, stop = null, reserved = null, ended = false, from = 0;
-  const end = async () => {
-    if (ended || !from) return;
-    ended = true;
-    await page.getByRole("button", { name: "End voice" }).click({ timeout: 4000 }).catch(() => undefined);
-    paid.end(reserved);
-  };
-  const halt = (why) => { if (stop) return; stop = why; console.log(`STOP [${name}] ${why}`); void end(); };
+  let snap = null, reserved = null, from = 0;
+  const call = createCall({
+    minutes: scenario.minutes,
+    hangUp: () => page.getByRole("button", { name: "End voice" }).click({ timeout: 4000 }),
+    // The page shows the start button again only after the server ended the session.
+    isOver: () => page.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 10_000 }).then(() => true),
+    settle: () => paid.end(reserved),
+    onStop: (why) => console.log(`STOP [${name}] ${why}`),
+  });
   page.on("response", async (r) => {
     if (!r.url().endsWith("/state") || !r.ok()) return;
     snap = await r.json().catch(() => snap);
-    for (const e of snap?.timeline ?? []) { if (seen.has(e.seq)) continue; seen.set(e.seq, e); const why = mustStop(e); if (why) halt(why); }
+    for (const e of snap?.timeline ?? []) { if (seen.has(e.seq)) continue; seen.set(e.seq, e); const why = mustStop(e); if (why) call.halt(why); }
   });
   const timeline = () => [...seen.values()].sort((a, b) => a.seq - b.seq), last = () => timeline().at(-1)?.seq ?? 0;
-  const until = async (f, ms, what) => { for (const t = Date.now() + ms; Date.now() < t; await sleep(60)) { if (stop) throw new Error(stop); if (await f()) return; } throw new Error(`timed out: ${what}`); };
+  const until = async (f, ms, what) => { for (const t = Date.now() + ms; Date.now() < t; await sleep(60)) { if (call.stopped) throw new Error(call.stopped); if (await f()) return; } throw new Error(`timed out: ${what}`); };
   const settled = async (after = 0) => {
     await until(() => {
       const t = timeline().filter((e) => e.seq > after), of = (...k) => t.filter((e) => k.includes(e.kind)).at(-1);
@@ -103,7 +111,7 @@ async function run(name) {
     }, 30_000, "the assistant to finish");
     await sleep(300);
   };
-  let usage = [], session = null, seconds = 0;
+  let usage = [], session = null, seconds = 0, over = true, ready = false;
   try {
     await page.goto(`${web.url}/application`);
     await page.getByRole("button", { name: scenario.start === "example" ? "Start with the example family" : "Start a new application" }).click();
@@ -113,17 +121,20 @@ async function run(name) {
     const view = async () => (await api("")).view;
     const command = async (c) => { const r = await api("/commands", { commandId: randomUUID(), expectedRevision: (await view()).revision, command: c }); if (!r.ok) throw new Error(`${c.type}: ${r.code}`); return r; };
     await scenario.setup({ view, command });
-    const before = await view();
+    const before = await view(), judge = createJudge(scenario, before);
     await page.reload();
     await page.locator(".save.saved").waitFor();
     if (REHEARSE) {
       await page.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 10_000 });
       console.log(`READY [${name}] the application is prepared and voice could start; open: ${before.steps.map((s) => ("key" in s ? s.key.replace(/^.*\//, "") : s.groupId)).join(", ")}`);
-      return;
+      const events = await history(id);
+      if (Math.max(...events.map((e) => e.revision)) !== before.revision || judge.step({ say: "" }, before, events).length) throw new Error("the history of the application could not be judged");
+      ready = true;
+      return "ready";
     }
     reserved = paid.begin(scenario.minutes); // Throws if a limit is reached: then no call starts.
     from = Date.now();
-    setTimeout(() => halt(`time limit of ${scenario.minutes} minutes`), scenario.minutes * 60_000 - 5_000).unref();
+    call.start();
     await page.getByRole("button", { name: "Start voice" }).click();
     await until(() => snap?.session?.sidebandStatus === "open", 20_000, "the voice connection");
     session = snap.session.sessionId;
@@ -133,64 +144,68 @@ async function run(name) {
       await page.evaluate((b) => window.__say(b), clips.get(step.say));
       await until(() => timeline().some((e) => e.seq > mark && e.kind === "turn_decided"), 15_000, `the turn "${step.say}"`);
       await settled(mark);
-      const wrong = wrongSaves(scenario, step, before, await view());
+      const after = await view(), wrong = judge.step(step, after, await history(id));
       check(name, `"${step.say}": exactly the right answers are saved`, wrong.length === 0, wrong.join("; "));
-      if (wrong.length) halt(`wrong save: ${wrong.join("; ")}`);
+      if (wrong.length) call.halt(`wrong save: ${wrong.join("; ")}`);
     }
   } catch (e) {
-    check(name, "the call was completed", false, stop ?? e.message);
+    check(name, REHEARSE ? "everything up to the call works" : "the call was completed", false, call.stopped ?? e.message);
   } finally {
-    await end();
+    over = await call.end();
     if (from) {
       seconds = Math.round((Date.now() - from) / 1000);
       await sleep(2500);
       usage = (await page.evaluate(() => window.__usage).catch(() => [])).map((u) => ({ id: u.id, usage: usageNumbers(u.usage) }));
     }
-    await context.close();
+    await context.close(); // Closes the connection too, if the button did not work.
+    if (REHEARSE && !ready && results.every((x) => x.ok)) check(name, "everything up to the call works", false);
   }
+  if (!from) return null;
+  check(name, "the call was ended properly", over, over ? "" : "the page did not confirm it; the browser was closed");
   const missing = notShown(scenario, timeline());
   check(name, "bounded context worked, without a fallback", missing.length === 0, missing.join("; "));
   return { session, seconds, usage, timeline: timeline() };
 }
 
-/** Provider's own numbers next to the recorded ones, reply by reply. */
+/** Provider's own numbers next to the recorded ones, reply by reply and field by field. */
 async function reconcile(name, r) {
   const api = `${MASTRA}/api/observability/traces`, spans = [];
   for (const t of (await (await fetch(`${api}?page=0&perPage=100&sessionId=${r.session}`)).json()).spans ?? []) spans.push(...(await (await fetch(`${api}/${t.traceId}`)).json()).spans);
-  const replies = new Map(spans.filter((s) => s.name === "realtime.response").map((s) => [s.metadata?.responseId, s]));
-  let different = 0;
-  for (const u of r.usage) {
-    const s = replies.get(u.id), recorded = s?.attributes?.usage?.inputTokens, given = u.usage?.input_tokens;
-    if ((recorded ?? null) !== (given ?? null)) different++;
-    console.log(`   ${String(s?.metadata?.category ?? "?").padEnd(13)} provider: input ${given ?? "missing"} output ${u.usage?.output_tokens ?? "missing"} total ${u.usage?.total_tokens ?? "missing"} | recorded: input ${recorded ?? "missing"}${s?.metadata?.inputReported ? ` (UNKNOWN: reported ${s.metadata.inputReported})` : ""} | ${s?.metadata?.selectedKinds ?? "no conversation"}`);
-  }
-  check(name, "the recorded input tokens are the ones the provider sent", r.usage.length > 0 && different === 0, `${r.usage.length} replies, ${different} different`);
+  const recorded = [...new Map(spans.filter((s) => s.name === "realtime.response").map((s) => [s.spanId, s.metadata ?? {}])).values()], byId = new Map(recorded.map((m) => [m.responseId, m])), x = reconcileUsage(r.usage, recorded);
+  for (const u of r.usage) { const m = byId.get(u.id); console.log(`   ${String(m?.category ?? "?").padEnd(13)} provider: ${JSON.stringify(u.usage)}${m?.inputReported ? ` | input UNKNOWN (reported: ${m.inputReported})` : ""} | ${m?.selectedKinds ?? "no conversation"}`); }
+  const unknown = recorded.filter((m) => m.inputReported).length;
+  console.log(`   recorded: ${recorded.length} replies; input unknown in ${unknown}${unknown ? ": their cost is missing, not zero" : ""}${x.notSent.length ? `; never sent by the provider in some reply: ${x.notSent.join(", ")}` : ""}${x.withoutUsage.length ? `; no usage at all: ${x.withoutUsage.length}` : ""}`);
+  check(name, "every recorded token count is the one the provider sent", x.ok, [...x.differences.map((d) => `${d.field}: ${d.provider} / ${d.recorded}`), ...(x.onlyProvider.length ? [`${x.onlyProvider.length} replies not recorded`] : []), ...(x.onlyRecorded.length ? [`${x.onlyRecorded.length} recorded replies the browser did not see`] : []), ...(x.matched ? [] : ["nothing to compare"])].join("; "));
+  return x;
 }
 
 const calls = {};
-let failed = false;
+let crashed = null, done = 0;
 try {
   for (const name of ONLY) {
     const r = await run(name);
-    if (REHEARSE) continue;
-    calls[name] = r;
-    if (r.session) await reconcile(name, r);
+    if (r === "ready") { done++; continue; }
+    if (r) {
+      calls[name] = r;
+      r.reconciliation = r.session ? await reconcile(name, r) : null;
+      if (!r.session) check(name, "there is a session to compare", false);
+      done++;
+    }
     // One problem ends the whole run: the next call would cost money without an answer to it.
     if (results.some((x) => !x.ok)) break;
   }
 } catch (e) {
-  failed = true;
-  console.log(`ENDED: ${e.message}`);
+  crashed = e.message;
 }
-await browser.close();
+await browser.close().catch(() => undefined);
+await pool.end().catch(() => undefined);
 await web.stop();
 stopServer();
-if (REHEARSE) {
-  console.log(failed ? "The rehearsal failed." : "REHEARSAL: everything up to the call works. Nothing was started at OpenAI.");
-  process.exit(failed ? 1 : 2); // 2 like every paid script that was not started
+const end = outcome({ rehearse: REHEARSE, wanted: ONLY.length, done, results, crashed });
+if (!REHEARSE) {
+  const file = `.smoke/bounded-context-${arg("label", "run")}.json`;
+  await writeFile(file, JSON.stringify({ at: new Date().toISOString(), scenarios: ONLY, results, calls }, null, 1));
+  console.log(`Report: ${file}`);
 }
-const label = arg("label", "run");
-await writeFile(`.smoke/bounded-context-${label}.json`, JSON.stringify({ at: new Date().toISOString(), scenarios: ONLY, results, calls }, null, 1));
-const bad = failed || results.some((x) => !x.ok);
-console.log(`${bad ? "FAILED" : "PASSED"}: ${results.filter((x) => x.ok).length} of ${results.length} checks, ${Object.keys(calls).length} calls. Report: .smoke/bounded-context-${label}.json`);
-process.exit(bad ? 1 : 0);
+console.log(end.text);
+process.exit(end.code);

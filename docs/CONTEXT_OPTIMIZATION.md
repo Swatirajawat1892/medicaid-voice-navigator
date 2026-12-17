@@ -153,7 +153,11 @@ npm run test:paid -- bounded-context --only=references --paid --max-usd=N   # af
 
 Maximum amounts use the assumed $0.30 a minute and are not a billing limit. Step 1 was recorded at about $0.07 a minute, without the unknown part. **Only `references` has been run live**, with an earlier version of this script. The other four would be at most about $2.58 and need approval.
 
-A run ends at once after a provider error, a failed reply, a fallback, a wrong save or the time limit, and repeats nothing. A fallback that works is reported as a failure. After a call it compares OpenAI's own usage numbers, as the browser received them, with the recorded ones.
+What counts as a wrong save:
+- Answers are compared by **record ID**. Names only say which record is meant when the call starts or a person is added. A second job at the same employer, or somebody of the same name, is another record.
+- **Every revision** since the start is checked in the application's history (`application_events`), not only the last state. An answer that was confirmed wrongly and put right again is found. The history has fields and records but no values, so a wrong value that was only *pending* for a moment is not found.
+
+A run ends at once after a provider error, a failed reply, a fallback, a wrong save or the time limit, and repeats nothing. A fallback that works is reported as a failure. After a call it compares OpenAI's own usage numbers, as the browser received them, with the recorded ones: input, output, total, text, audio and cached, reply by reply, and replies that only one side knows.
 
 ## Next to another checkout
 

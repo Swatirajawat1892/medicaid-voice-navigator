@@ -35,6 +35,18 @@ export const HISTORY_TOKENS = 1500;
 /** Assumed input of a reply that sees only the latest turn. Not measured. */
 export const LATEST_TURN = { text: 1100, audio: 60 };
 
+/**
+ * How many tokens instructions need, from replies that had nothing else as input: spoken, completed, without audio or
+ * tools. For a new model. Null: fewer than 20 such replies, or all of about the same length.
+ */
+export function fitInstructionTokens(replies: readonly Reply[]): { base: number; perCharacter: number; largestError: number; replies: number } | null {
+  const xs = replies.filter((r) => r.usage && r.usage.outputAudio > 0 && r.status === "completed" && !r.calledTool && r.usage.inputAudio === 0 && r.usage.inputTokens > 0 && r.usage.inputTokens <= HISTORY_TOKENS && r.instructionCharacters !== undefined).map((r) => [r.instructionCharacters!, r.usage!.inputTokens] as const);
+  const mean = (i: 0 | 1) => xs.reduce((n, x) => n + x[i], 0) / xs.length, mx = mean(0), my = mean(1), spread = xs.reduce((n, x) => n + (x[0] - mx) ** 2, 0);
+  if (xs.length < 20 || Math.sqrt(spread / xs.length) < 50) return null;
+  const perCharacter = xs.reduce((n, x) => n + (x[0] - mx) * (x[1] - my), 0) / spread, base = my - perCharacter * mx;
+  return { base, perCharacter, largestError: Math.max(...xs.map(([c, t]) => Math.abs(t - base - c * perCharacter))), replies: xs.length };
+}
+
 interface Part { replies: number; usd: number; unpriced: number; /** Input not or only partly reported. */ inputUnknown: number; inputTokens: number; cachedTokens: number }
 export interface Analysis {
   all: Part;

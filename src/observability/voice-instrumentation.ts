@@ -571,6 +571,7 @@ export class VoiceRecorder implements VoiceTelemetry {
     }
     return {
       category, costStatus: c.status, ...(inputUnknown(c) ? { inputReported: usage === null || usage.inputTokens === 0 ? "none" : "part" } : {}), costMicroUsd: micro(c.usd), ...rangeOf(c), pricesVersion: this.ledger.version, cacheHitPercent: hit,
+      ...(usage?.totalTokens === undefined ? {} : { totalTokens: usage.totalTokens }),
       ...(usage ? { inputTextTokens: t.input_text, inputTextCachedTokens: t.input_text_cached, inputAudioTokens: t.input_audio, inputAudioCachedTokens: t.input_audio_cached, outputTextTokens: t.output_text, outputAudioTokens: t.output_audio } : {}),
     };
   }
