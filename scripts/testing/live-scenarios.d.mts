@@ -26,12 +26,14 @@ export function createJudge(scenario: Scenario, before: ApplicationView): Judge;
 export const CALLER_LIMITS: { repeatsPerStep: number; repeats: number; requests: number };
 export interface CallerAccess {
   say(step: Step, cut?: string): Promise<{ interrupted?: boolean } | void>; noise(): Promise<unknown>; silence(): Promise<number>; edit(key: string, raw: unknown): Promise<unknown>;
-  view(): Promise<ApplicationView>; history(): Promise<readonly HistoryEvent[]>; focus(): Promise<string | null>;
+  view(): Promise<ApplicationView>; history(): Promise<readonly HistoryEvent[]>; focus(): Promise<string | null>; mark(): number;
 }
 export interface CallerResult {
   steps: number; turns: number; repeats: number; denials: number;
   /** Since version 2 of the scenarios. */
-  requestRepeats?: number; answersToQuestions?: number; confirmationsAsked: number; saves: string[]; missing: string[]; transient: string[]; problems: string[]; finished: boolean; accuracy: { expected: number; correct: number; /** Not measured before version 2. */ firstAttempt?: number };
+  requestRepeats?: number; answersToQuestions?: number;
+  /** Numbers of the events between which the caller said more than the script. */
+  help?: [number, number][]; confirmationsAsked: number; saves: string[]; missing: string[]; transient: string[]; problems: string[]; finished: boolean; accuracy: { expected: number; correct: number; /** Not measured before version 2. */ firstAttempt?: number };
 }
 export function createCaller(scenario: Scenario, judge: Judge, io: CallerAccess, o?: { onStep?: (step: Step, found: Findings) => void; onWrong?: (why: string) => void }): { readonly current: Step; run(): Promise<void>; result(): Promise<CallerResult> };
 type Event = { kind: string; status?: string | undefined; reason?: string | undefined; code?: string | undefined; items?: string | undefined; model?: string | undefined; effort?: string | undefined };

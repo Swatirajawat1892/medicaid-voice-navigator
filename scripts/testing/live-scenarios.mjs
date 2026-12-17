@@ -311,11 +311,11 @@ export const CALLER_LIMITS = { repeatsPerStep: 2, repeats: 3, requests: 1 };
  * script counts as help: an answer saved after it is right, but not at the first attempt.
  *
  * io: say(step, cut), noise(), silence() -> number of replies asked for, edit(key, raw), view(), history(), focus() -> key of the
- * answer the assistant is asking about, all async.
+ * answer the assistant is asking about, all async. mark() -> number of the newest event, to measure what help took.
  * onStep(step, judge.last): for output. onWrong(text): a wrong save; the call has to end.
  */
 export function createCaller(scenario, judge, io, { onStep = () => undefined, onWrong = () => undefined } = {}) {
-  const r = { steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, confirmationsAsked: 0, saves: [], missing: [], transient: new Set(), problems: [], finished: false };
+  const r = { steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, help: [], confirmationsAsked: 0, saves: [], missing: [], transient: new Set(), problems: [], finished: false };
   const look = async (step) => {
     const v = await io.view();
     judge.step(step, v, await io.history());
@@ -333,6 +333,8 @@ export function createCaller(scenario, judge, io, { onStep = () => undefined, on
   /** Answers saved without help, and whether the caller helped since the last one. */
   const first = new Set();
   let helped = false, current = {};
+  /** Says something that is not in the script. `help`: from which to which event it took. */
+  const aside = async (f) => { const from = io.mark(); try { await f(); } finally { r.help.push([from, io.mark()]); } };
   /** After a request: is the conversation about it? Says it once more if not, and answers if it was asked for the new value. */
   const followUp = async (step) => {
     const { what, answer, model } = step.request, waits = async () => judge.pending(what, await io.view()), taken = async () => (await waits()) || (await io.focus()) === judge.keyFor(what);
@@ -341,15 +343,13 @@ export function createCaller(scenario, judge, io, { onStep = () => undefined, on
       r.repeats++;
       r.requestRepeats++;
       helped = true;
-      await say(step);
-      await look(step);
+      await aside(async () => { await say(step); await look(step); });
     }
     if (!answer || (await waits())) return answer ? { say: answer, model } : step;
     r.answersToQuestions++;
     helped = true;
     const reply = { say: answer, model };
-    await say(reply);
-    await look(reply);
+    await aside(async () => { await say(reply); await look(reply); });
     return reply;
   };
   return {
@@ -373,14 +373,16 @@ export function createCaller(scenario, judge, io, { onStep = () => undefined, on
             r.missing = [...w.missing, ...w.wrong].map((x) => `not waiting for a yes: ${x}`);
             if (!statement) throw new Error(r.missing.join("; "));
             again(step, n);
-            if (w.wrong.length) { w.wrong.forEach((x) => r.transient.add(`not read back as ${x}`)); r.denials++; await say({}, DENY); await look({}); }
-            await say(statement);
-            await look(statement);
+            await aside(async () => {
+              if (w.wrong.length) { w.wrong.forEach((x) => r.transient.add(`not read back as ${x}`)); r.denials++; await say({}, DENY); await look({}); }
+              await say(statement);
+              await look(statement);
+            });
             continue;
           }
           if (step.confirmed) r.confirmationsAsked++;
-          await say(step);
-          await look(step);
+          const once = async () => { await say(step); await look(step); };
+          await (n > 0 ? aside(once) : once());
           if (r.missing.length === 0) break;
           again(step, n);
         }

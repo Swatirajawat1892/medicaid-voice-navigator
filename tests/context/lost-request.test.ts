@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CONFIGS } from "../../scripts/testing/benchmark.mjs";
-import { failures, metricsOf, type Run, summarize } from "../../scripts/testing/benchmark-measure.mjs";
+import { extraOf, failures, metricsOf, type Run, summarize } from "../../scripts/testing/benchmark-measure.mjs";
 import { SCENARIOS, SCENARIOS_VERSION } from "../../scripts/testing/live-scenarios.mjs";
 import { mockedRun } from "./mocked-run";
 import { play } from "./play";
@@ -63,6 +63,30 @@ describe("an assistant that talks about something else", () => {
       expect([undefined, AMOUNT]).toContain(r.answer);
       expect(r.answer ?? "").not.toMatch(/_|tool|employment|question/i);
     }
+  });
+});
+
+describe("what recovery is measured by", () => {
+  it("a recovered scenario passes, with help, clarifications and the malformed call next to it", async () => {
+    const { run } = await said({ model: malformed()! }), m = metricsOf(run);
+    expect(failures(run)).toEqual([]);
+    expect(m).toMatchObject({ firstAttempt: 1, recovered: 1, clarifications: 1, malformed: ["correct_answer (question:missing)"], extra: { turns: 1, replies: 2 } });
+    expect(m.extra!.ms).toBeGreaterThan(0);
+    expect(m.extra!.usd).toBeNull(); // no provider, so the cost is unknown and not 0
+    expect(JSON.stringify(m.malformed)).not.toContain("900");
+  });
+  it("never passes with a wrong save, however well it recovered", async () => {
+    const { run } = await said({ model: malformed()! });
+    expect(failures({ ...run, result: { ...run.result, saves: ["confirmed x=y"] } })).toEqual(["wrong save: confirmed x=y"]);
+    expect(failures({ ...run, timeline: [...run.timeline, { kind: "context_selected", status: "whole", reason: "switched_off" }] })).not.toEqual([]);
+  });
+  it("without help nothing is extra; one unknown reply makes the extra cost unknown", async () => {
+    const clean = await said({}), helped = await said({ model: malformed()! });
+    expect(extraOf(clean.run, () => 1)).toEqual({ ms: 0, turns: 0, replies: 0, usd: 0 });
+    expect(extraOf(helped.run, () => 0.001)?.usd).toBeCloseTo(0.002);
+    let n = 0;
+    expect(extraOf(helped.run, () => (n++ ? 0.001 : null))?.usd).toBeNull();
+    expect(summarize([{ ...helped.run, extra: null }]).extraMs).toBeNull();
   });
 });
 

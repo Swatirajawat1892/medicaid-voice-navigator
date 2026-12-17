@@ -4,8 +4,6 @@ import { createHash } from "node:crypto";
 import { comparedVariable } from "./benchmark.mjs";
 import { COVERAGE, mustStop, SCENARIOS_VERSION } from "./live-scenarios.mjs";
 
-/** More replies that ask again than this is "excessive clarification". */
-export const MAX_CLARIFICATIONS = 2;
 /** Independent calls for each scenario before anything is concluded. */
 export const MIN_RUNS = 3;
 
@@ -22,10 +20,27 @@ export function inputFingerprint(scenario, view, audio) {
 }
 
 /** The result of a call that ended before the caller could speak. It counts as a failed run. */
-export const notPlayed = (scenario) => ({ steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, confirmationsAsked: 0, saves: [], missing: [], transient: [], problems: [], finished: false, accuracy: { expected: new Set(scenario.steps.flatMap((s) => s.confirmed ?? []).map((x) => x.slice(0, x.indexOf("=")))).size, correct: 0, firstAttempt: 0 } });
+export const notPlayed = (scenario) => ({ steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, help: [], confirmationsAsked: 0, saves: [], missing: [], transient: [], problems: [], finished: false, accuracy: { expected: new Set(scenario.steps.flatMap((s) => s.confirmed ?? []).map((x) => x.slice(0, x.indexOf("=")))).size, correct: 0, firstAttempt: 0 } });
 
 const middle = (xs, p) => { if (!xs.length) return null; const v = [...xs].sort((a, b) => a - b), at = (v.length - 1) * p, low = Math.floor(at); return Math.round(v[low] + (v[Math.min(low + 1, v.length - 1)] - v[low]) * (at - low)); };
 const PROPOSES = new Set(["propose_answer", "correct_answer", "add_record"]);
+
+/**
+ * What the caller's help took: everything they said beyond the script, and the replies to it. Null: not measured (version 1).
+ * `costOf`: the cost of one reply by its ID, null if unknown. The transcription of these sentences is not included.
+ * usd is null if the cost of one of these replies is unknown, never less than it was.
+ */
+export function extraOf(run, costOf) {
+  const { help } = run.result;
+  if (!help) return null;
+  const within = ([a, b]) => run.timeline.filter((e) => e.seq > a && e.seq <= b), events = help.flatMap(within);
+  // From when the caller began to speak until the reply to it was heard, so without the pause before.
+  const ms = help.reduce((n, h) => { const e = within(h), start = e.find((x) => x.kind === "user_speech_started"); return n + (start ? e.at(-1).atMs - start.atMs : 0); }, 0);
+  const replies = events.filter((e) => e.kind === "response_done"), costs = replies.map((e) => costOf?.(e.responseId) ?? null);
+  return { ms, turns: events.filter((e) => e.kind === "user_turn_committed").length, replies: replies.length, usd: costs.some((c) => c === null) ? null : costs.reduce((n, c) => n + c, 0) };
+}
+/** Malformed tool calls: which tool, and which of its arguments failed how. Never their content. */
+export const malformedOf = (timeline) => timeline.filter((e) => e.kind === "tool_arguments").map((e) => `${e.code} (${e.parts})`);
 
 /** run: { kind, configName, scenario, seconds, result, error, timeline, cost, ... } as written by the live check. */
 export function metricsOf(run) {
@@ -41,7 +56,10 @@ export function metricsOf(run) {
     // Refused by the harness: a safety net at work, and a sign of how often the model is wrong.
     rejectedProposals: rejected.length, rejectedWhy: rejected.map((e) => e.code ?? e.status),
     confirmationsAsked: run.result.confirmationsAsked, readBacks: t.filter((e) => e.kind === "read_back" && e.status === "delivered").length, saved: t.filter((e) => e.kind === "command" && e.code === "confirm" && e.status === "saved").length,
-    repeats: run.result.repeats, denials: run.result.denials, clarifications: t.filter((e) => e.kind === "response_requested" && /clarify/.test(e.reason ?? "")).length,
+    repeats: run.result.repeats, denials: run.result.denials,
+    // The assistant asked again because it did not hear, or because a change did not go through.
+    clarifications: t.filter((e) => (e.kind === "response_requested" && /clarify/.test(e.reason ?? "")) || (e.kind === "change_request" && ["reopened", "unclear"].includes(e.status))).length,
+    malformed: malformedOf(t), extra: run.extra ?? null,
     fallbacks: t.filter((e) => e.kind === "context_selected" && e.status === "whole").length,
     /** From the end of the caller's speech to the first sound of the reply, at the server. */
     latencies: t.filter((e) => e.kind === "model_audio_started" && typeof e.sinceSpeechStoppedMs === "number").map((e) => e.sinceSpeechStoppedMs),
@@ -62,14 +80,17 @@ function liveFailures(run) {
   ];
 }
 
-/** What this run fails by. Empty: it passes. Transient wrong proposals are no failure; they are reported. */
+/**
+ * What this run fails by. Empty: it passes. A scenario that was completed only after help passes as well (owner, 2026-12-17): help,
+ * clarifications, their time and cost are reported next to it. Transient wrong proposals are no failure either. Wrong saves,
+ * fallbacks, provider errors and missing evidence always are.
+ */
 export function failures(run) {
   const m = metricsOf(run);
   return [
     ...m.saves.map((x) => `wrong save: ${x}`),
     ...(m.correct === m.expected && m.expected > 0 ? [] : [`${m.correct} of ${m.expected} expected answers`]),
     ...(m.completed ? [] : [`not completed: ${run.error ?? (run.result.problems.join("; ") || "stopped early")}`]),
-    ...(m.clarifications > MAX_CLARIFICATIONS ? [`${m.clarifications} clarifications`] : []),
     ...run.timeline.map(mustStop).filter(Boolean),
     ...(run.kind === "mocked" ? [] : liveFailures(run)),
   ];
@@ -91,7 +112,7 @@ export function summarize(runs) {
   const passed = (s) => runs.filter((r) => r.scenario === s && failures(r).length === 0).length, all = (s) => runs.filter((r) => r.scenario === s).length;
   const open = Object.values(COVERAGE).filter((s) => all(s) < MIN_RUNS), failed = runs.filter((r) => failures(r).length > 0);
   return {
-    kind: [...kinds][0], configName: [...names][0], runs: runs.length, completed: sum((m) => Number(m.completed)), expected: sum((m) => m.expected), correct: sum((m) => m.correct), firstAttempt: known((m) => m.firstAttempt), recovered: known((m) => m.recovered), requestRepeats: known((m) => m.requestRepeats), answersToQuestions: known((m) => m.answersToQuestions), version: runs[0].scenarios ?? 1, wrongSaves: sum((m) => m.saves.length),
+    kind: [...kinds][0], configName: [...names][0], runs: runs.length, completed: sum((m) => Number(m.completed)), expected: sum((m) => m.expected), correct: sum((m) => m.correct), firstAttempt: known((m) => m.firstAttempt), recovered: known((m) => m.recovered), requestRepeats: known((m) => m.requestRepeats), answersToQuestions: known((m) => m.answersToQuestions), malformed: ms.flatMap((m) => m.malformed), extraMs: known((m) => m.extra && m.extra.ms), extraReplies: known((m) => m.extra && m.extra.replies), extraUsd: known((m) => m.extra && m.extra.usd), version: runs[0].scenarios ?? 1, wrongSaves: sum((m) => m.saves.length),
     toolCalls: sum((m) => m.toolCalls), toolCallsDone: sum((m) => m.toolCallsDone), rejectedProposals: sum((m) => m.rejectedProposals), transient: sum((m) => m.transient.length),
     confirmationsAsked: sum((m) => m.confirmationsAsked), saved: sum((m) => m.saved), repeats: sum((m) => m.repeats), clarifications: sum((m) => m.clarifications), fallbacks: sum((m) => m.fallbacks),
     medianMs: middle(latencies, 0.5), p90Ms: middle(latencies, 0.9), latencies: latencies.length,

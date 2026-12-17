@@ -56,10 +56,10 @@ describe("the caller and the judge, when the assistant gets something wrong", ()
     expect(result.problems).toEqual([]);
     const { createCaller, createJudge } = await import("../../scripts/testing/live-scenarios.mjs");
     const { before } = await play(s), one = { ...s, steps: [{ say: "No.", cut: "Hold on a second." }] };
-    const caller = createCaller(one, createJudge(one, before), { say: async () => ({ interrupted: false }), noise: async () => undefined, silence: async () => 0, edit: async () => undefined, view: async () => before, history: async () => [], focus: async () => null });
+    const caller = createCaller(one, createJudge(one, before), { say: async () => ({ interrupted: false }), noise: async () => undefined, silence: async () => 0, edit: async () => undefined, view: async () => before, history: async () => [], focus: async () => null, mark: () => 0 });
     await caller.run();
     expect(await caller.result()).toMatchObject({ finished: false, problems: ["the assistant was not interrupted, so this showed nothing"] });
-    const quiet = { ...s, steps: [{ silence: true }] }, talks = createCaller(quiet, createJudge(quiet, before), { say: async () => undefined, noise: async () => undefined, silence: async () => 1, edit: async () => undefined, view: async () => before, history: async () => [], focus: async () => null });
+    const quiet = { ...s, steps: [{ silence: true }] }, talks = createCaller(quiet, createJudge(quiet, before), { say: async () => undefined, noise: async () => undefined, silence: async () => 1, edit: async () => undefined, view: async () => before, history: async () => [], focus: async () => null, mark: () => 0 });
     await talks.run();
     expect((await talks.result()).problems).toEqual(["1 replies to silence"]);
   });
@@ -108,7 +108,7 @@ describe("measures and acceptance", () => {
     expect(with_({ notVerified: ["effort"] })).toEqual(["not verified: effort"]);
     expect(with_({ ended: false })).toEqual(["the end of the call was not confirmed"]);
     expect(with_({ timeline: [...run.timeline, { kind: "context_selected", status: "whole", reason: "x" }] })).toEqual(["whole conversation: x"]);
-    expect(with_({ timeline: [...run.timeline, ...Array.from({ length: 3 }, () => ({ kind: "response_requested", reason: "clarify" }))] })).toEqual(["3 clarifications"]);
+    expect(with_({ timeline: [...run.timeline, ...Array.from({ length: 3 }, () => ({ kind: "response_requested", reason: "clarify" }))] })).toEqual([]); // reported, and no failure: the caller's limits decide whether a scenario was completed
     expect(with_({ result: { ...result, transient: ["pending x"] } })).toEqual([]); // reported, not a failure
     expect(failures({ ...run, result: notPlayed(SCENARIOS.yes_no), error: "no connection" })).toContain("0 of 3 expected answers");
   });

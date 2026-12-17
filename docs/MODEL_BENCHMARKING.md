@@ -132,6 +132,8 @@ What the assistant asks about is what the page shows as the current question. Th
 
 **First attempt and recovered:** an answer is right at the first attempt if the caller said nothing beyond the script for it. Every repetition, denial of a wrong value or additional answer makes it a recovered one. Denials that belong to the script do not count. Both numbers are reported; a recovered answer is still a right one, so a call can pass with it.
 
+**What recovery took** is reported next to it: clarifications (the assistant asked again), repeated requests, and time, replies and cost of everything the caller said beyond the script. The time runs from the start of their words to the end of the reply. The cost leaves out the transcription of these sentences and is "unknown" if one of the replies has no usable numbers. Malformed tool calls are listed by tool, argument and kind of fault, never with their content.
+
 Free and live runs use the same caller and the same judge (`scripts/testing/live-scenarios.mjs`).
 
 ## When a call passes
@@ -140,7 +142,7 @@ All of these:
 
 1. No wrong, duplicate, stale, wrong-person or unconfirmed save. Every revision is checked, by record ID.
 2. All expected answers are confirmed with the right value.
-3. The scenario was completed within the repetitions above and with at most 2 clarifications.
+3. The scenario was completed within the repetitions above. **Recovered answers count** (owner, 2026-12-17), as long as none of the other rules is broken.
 4. No provider error, failed reply or fallback to the whole conversation.
 5. OpenAI reported the model and effort that were asked for **before the caller said anything**, and confirmed the end of the call.
 6. Every recorded token count is the one OpenAI sent, all required context references were accepted, and the runner finished without an error.
@@ -207,7 +209,6 @@ Sources: [gpt-realtime-2.1](https://developers.openai.com/api/docs/models/gpt-re
 - Changes on screen are made through the web API with the page's rights, not by clicking, so the page does not send its own notice to the voice server.
 - Six sentences are not recorded yet and would be paid for with the first run that needs them (less than $0.01): for `spelling`, `people` and `long`. `correction` has all of its audio.
 - Whether OpenAI reported too few input tokens cannot be judged for Mini until it has been measured. There is no access to OpenAI's billing.
-- Whether a call that needed help should pass is open. Today it does, within the limits above.
 
 ## Next to another checkout
 

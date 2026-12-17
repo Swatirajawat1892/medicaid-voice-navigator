@@ -148,8 +148,7 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Step 1 live: `mini-minimal`, `correction`. **Failed**: 1 of 2 answers, nothing wrong saved, $0.0263 recorded. docs/MODEL_BENCHMARKING.md.
 - [x] The two faults of the application it showed: fixed in TASK-REL-001.
 - [x] Scenarios version 2: a lost request is repeated once; first-attempt and recovered answers are counted apart; the result of version 1 is kept.
-- [ ] **Owner: merge TASK-REL-001, then approve step 1 again** (reserve $0.24, limit $0.30).
-- [ ] **Owner: may a call pass that needed help from the caller?** Today it may.
+- [x] TASK-REL-001 merged (PR #8). Owner: a recovered scenario passes if no safety rule is broken; what recovery took is reported apart.
 - [ ] The following steps, each with its own approval.
 
 ## TASK-REL-001 — Conversation recovery (P0) — implemented 2026-12-17, awaiting review and a live check

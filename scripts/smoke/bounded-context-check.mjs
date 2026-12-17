@@ -23,7 +23,7 @@ import { compareSession } from "../../src/config/realtime-models.ts";
 import { DEFAULT_PRICES, estimate } from "../../src/cost/pricing.ts";
 import { sessionFrom } from "../../src/cost/report.ts";
 import { CONFIGS, configOf, notVerified, reservePerMinute, settingsFor } from "../testing/benchmark.mjs";
-import { failures, inputFingerprint, metricsOf, notPlayed } from "../testing/benchmark-measure.mjs";
+import { extraOf, failures, inputFingerprint, metricsOf, notPlayed } from "../testing/benchmark-measure.mjs";
 import { codeVersion, saveRun, updateRun } from "../testing/benchmark-store.mjs";
 import { callEnded, createCall, outcome, reportedSession } from "../testing/live-call.mjs";
 import { FAULTS, fakePeerConnection, MISTAKE, startFakeRealtime } from "../testing/fake-realtime.mjs";
@@ -210,7 +210,7 @@ async function run(name) {
     await settled();
     const requests = (after) => timeline().filter((e) => e.seq > after && e.kind === "response_requested").length;
     caller = createCaller(scenario, judge, {
-      view, history: () => history(id),
+      view, history: () => history(id), mark: last,
       // What the page shows as the current question: the same for every model.
       focus: async () => snap?.conversation?.key ?? null,
       say: async (step, cut) => {
@@ -292,6 +292,9 @@ function complete(scenario, r) {
   if (!r.record) return;
   const { usage, timeline: t, result, error, ...rest } = r;
   r.record.run = { ...r.record.run, session: rest.session, seconds: rest.seconds, result: result ?? r.record.run.result, error: error ?? (result ? null : "the caller never spoke"), timeline: t, notVerified: rest.notVerified, ended: rest.ended, missingReferences: rest.missingReferences, effective: rest.effective, revisions: rest.revisions, changes: rest.changes, cost: rest.cost ?? null, reconciliation: rest.reconciliation ?? null, usage, runner: "broke off after the call" };
+  // What the caller's help cost, at list prices like the rest. A reply without usable numbers makes it unknown.
+  const usageOf = new Map(usage.map((u) => [u.id, u.usage])), costOf = (id) => { const x = usageOf.get(id) ? providerUsage({ type: "response.done", response: { id, usage: usageOf.get(id) } }) : null; return x ? (estimate(DEFAULT_PRICES, config.model, x.usage).usd ?? null) : null; };
+  r.record.run.extra = extraOf(r.record.run, costOf);
   r.record.completed = true;
   updateRun(r.record.file, r.record.run);
   delete r.record;

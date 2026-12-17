@@ -23,7 +23,7 @@ export async function play(scenario: Scenario, o: Parameters<typeof simulatedCal
   const before = app.view(), judge = createJudge(scenario, before), t = await simulatedCall({ context: "bounded", plan: confirmationPlan, app, ...call }), log: Played["log"] = [];
   let sees: string[] = [], turn = 0;
   const caller = createCaller(scenario, judge, {
-    view: async () => app.view(), history: async () => historyOf(app), focus: async () => asks(t.conversation.snapshot().key, turn),
+    view: async () => app.view(), history: async () => historyOf(app), mark: () => (t.c as unknown as { timeline: { seq: number }[] }).timeline.at(-1)?.seq ?? 0, focus: async () => asks(t.conversation.snapshot().key, turn),
     say: async (step, cut) => {
       sees = [];
       const look = () => { sees.push(t.last().sees.map((i) => i.kind).join("+")); };
