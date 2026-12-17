@@ -2,15 +2,43 @@
 
 Which is the cheapest realtime configuration that is still accurate and safe? Target: $0.50-0.75 for 30 minutes. For the owner and the reviewers.
 
-**Status, 2026-12-17: one live call, failed.** `mini-minimal` did not complete `correction`. Nothing wrong was saved. One call decides nothing about Mini in general. The application's defaults are unchanged. Since then the two faults of the application are fixed (TASK-REL-001) and the caller was improved (scenarios version 2). **Step 1 can be repeated after a new approval.**
+**Status, 2026-12-17: two live calls of `mini-minimal` with `correction`.** The first failed (scenarios version 1). After the application was fixed, the second passed at the first attempt (version 2). Nothing wrong was saved in either. One passed call of one scenario decides nothing: 3 calls of every scenario are needed. The application's defaults are unchanged.
 
 ## What is known, and how
 
 | Kind | What there is | What it says |
 |---|---|---|
-| **Live results** | One call with `mini-minimal`, see below. One earlier call with today's model and bounded context, $0.0938 recorded, incomplete ([CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md)) | Mini accepts `minimal` and bounded context; it failed a correction |
+| **Live results** | Two calls with `mini-minimal`, see below. One earlier call with today's model and bounded context, $0.0938 recorded, incomplete ([CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md)) | Mini accepts `minimal` and bounded context; it failed a correction once and completed it once |
 | **Mocked results** | All nine scenarios pass: 21 of 21 answers right, no wrong save | Server, dialogues and measures work if the model does everything right. **Nothing about a real model** |
 | **Arithmetic** | The costs below | Where to look. Another model will not need the same tokens |
+
+## Live result 2: `mini-minimal`, `correction` (2026-12-17, 17:12 UTC, scenarios version 2)
+
+Record: [benchmark-results](benchmark-results/mini-minimal-correction-v2-2026-12-17.json). **Passed.** Next to the failed call:
+
+| | Call 1, version 1 | Call 2, version 2 |
+|---|---|---|
+| Application | Before TASK-REL-001 | With TASK-REL-001 |
+| Right answers | 1 of 2 | **2 of 2** |
+| At the first attempt / recovered | Not measured | 2 / 0 |
+| Wrong saves, fallbacks, provider errors | 0 | 0 |
+| Malformed tool calls | 1; details not recorded then | 0 |
+| Successful tool calls | 2 of 4 | 4 of 4 |
+| Clarifications, repeated requests | Not comparable | 0, 0 |
+| Extra time and cost for recovery | Not measured | None |
+| First sound, median / p90 | 1,453 / 2,281 ms, 8 replies | 1,897 / 2,198 ms, 7 replies |
+| - after a tool call / without, median | 2,051 / 1,115 ms | 2,044 / 1,328 ms |
+| Recorded cost | $0.0263, 102 s | $0.0246, 95 s |
+| Projected to 30 minutes | $0.46 | $0.47 |
+| Reserved / settled by length | $0.24 / $0.17 | $0.24 / $0.16 |
+
+Saved in call 2: 170 job added; 171 and 172 "Green Garden" proposed and confirmed; 173 $900 proposed; 174 rejected, because the script denies it once on purpose; 175 proposed again; 176 confirmed.
+
+**What this does and does not show**
+- Mini sent a well-formed `correct_answer` this time. **So the fixed recovery was not used, and it is still untested with a real model.** The second call did not pass because of it.
+- Application, scenario version and caller changed between the calls, so the difference cannot be put down to one of them. Chance is a possible reason as well.
+- The median is higher because fewer replies were without a tool call. By kind of reply the times are similar.
+- **Cost:** all 12 replies were reported and agree with our records. But again OpenAI reported no audio input for the four replies that were sent the caller's voice, so about $0.002 may be missing.
 
 ## Live result 1: `mini-minimal`, `correction` (2026-12-17, 12:12 UTC, scenarios version 1)
 
@@ -168,8 +196,8 @@ Each line is a separate run and needs its own approval of scenario and amount. N
 | Step | Run | Reserved | Go on if |
 |---|---|---|---|
 | 1 | **Done, failed (version 1):** `mini-minimal`, `correction`, once | $0.24 | Mini accepts `minimal` and bounded context: yes. The call passes: no |
-| 1b | **Next, not approved:** the same with version 2, after the merge of TASK-REL-001 | $0.24 | The call passes |
-| 2 | `mini-minimal`, the other eight, once | $2.16 | All pass |
+| 1b | **Done, passed:** the same with version 2, after the merge of TASK-REL-001 | $0.24 | The call passes: yes |
+| 2 | **Next, not approved:** `mini-minimal`, the other eight, once | $2.16 | All pass |
 | 3 | `mini-minimal`, all nine, twice more | $4.80 | All pass: the first configuration with 3 calls each |
 | 4 | Only if it fails: `mini-low`, starting again with the scenario that failed | from $0.19 | |
 

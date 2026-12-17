@@ -1267,9 +1267,11 @@ Unchanged: grounding of every value, read-back, the user's own yes, revision che
 
 ### TASK-COST-003, scenarios version 2 — 2026-12-17, on `feature/model-benchmark`
 
-- TASK-REL-001 merged into this branch. PR #7 is based on it until it is in `main`.
+- TASK-REL-001 is in `main` (PR #8) and in this branch.
+- A scenario that was completed after help passes (owner). Clarifications, extra time, extra cost and malformed calls are reported apart.
+- One approved live call, `mini-minimal`, `correction`, version 2: passed at the first attempt, $0.0246 recorded.
 - The caller repeats a lost request once and answers a question about the new value. First-attempt and recovered answers are counted apart.
 - The failed live result is kept in `docs/benchmark-results` and belongs to version 1.
 - The test that was expected to fail ("Yes, that's correct.") is now a passing one.
 
-**Tests:** 1,569 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds: pass. `benchmark:rehearse`: good run, malformed tool call recovered, all 9 faults noticed. Live tests: none. API spend: $0.
+**Tests:** 1,603 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds: pass. `benchmark:rehearse`: good run, malformed tool call recovered, all 9 faults noticed. Live tests: 1 call, passed. API spend: $0.0246 recorded, possibly about $0.002 more.
