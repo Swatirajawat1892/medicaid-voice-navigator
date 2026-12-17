@@ -1,0 +1,163 @@
+import { TRAFFIC, type Traffic } from "./ledger";
+import { LANES, type LaneName } from "./pricing";
+import type { LedgerLine } from "./budget";
+
+/** One voice session as its trace describes it. Null: not known. Never 0 instead. */
+export interface SessionCost {
+  sessionId: string;
+  startedAt: string;
+  durationMs: number | null;
+  model: string;
+  traffic: Traffic;
+  /** not_measured: recorded before costs were recorded. */
+  status: "complete" | "partial" | "unknown" | "not_measured";
+  usd: number | null;
+  transcriptionUsd: number | null;
+  cancelledUsd: number | null;
+  responses: number | null;
+  cancelled: number | null;
+  recoveries: number | null;
+  confirmations: number | null;
+  confirmedFields: number | null;
+  reachedEnd: boolean;
+  applicationRef: string | null;
+  cacheHitPercent: number | null;
+  pricesVersion: string | null;
+  tokens: Record<LaneName, number> | null;
+}
+
+const LANE_KEYS: Record<LaneName, string> = {
+  input_text: "inputTextTokens", input_text_cached: "inputTextCachedTokens", input_audio: "inputAudioTokens",
+  input_audio_cached: "inputAudioCachedTokens", output_text: "outputTextTokens", output_audio: "outputAudioTokens",
+};
+/** Reads the `voice.session` span that Mastra stored. */
+export function sessionFrom(span: { startedAt: string; endedAt?: string | null; metadata?: Record<string, unknown> | null }): SessionCost {
+  const m = span.metadata ?? {};
+  const num = (k: string) => (typeof m[k] === "number" ? (m[k] as number) : null), word = (k: string) => (typeof m[k] === "string" ? (m[k] as string) : null);
+  const usd = (k: string) => { const n = num(k); return n === null ? null : n / 1e6; };
+  const status = word("costStatus"), traffic = word("traffic");
+  const ms = num("durationMs") ?? (span.endedAt ? Date.parse(span.endedAt) - Date.parse(span.startedAt) : null);
+  return {
+    sessionId: word("sessionId") ?? "unknown", startedAt: span.startedAt, durationMs: ms, model: word("model") ?? "unknown",
+    traffic: (TRAFFIC as readonly string[]).includes(traffic ?? "") ? (traffic as Traffic) : "unlabelled",
+    status: status === "complete" || status === "partial" || status === "unknown" ? status : "not_measured",
+    usd: status ? usd("costMicroUsd") : null, transcriptionUsd: usd("transcriptionMicroUsd"), cancelledUsd: usd("cancelledMicroUsd"),
+    responses: num("responses"), cancelled: num("cancelled"), recoveries: num("recoveries"), confirmations: num("confirmations"), confirmedFields: num("confirmedFields"),
+    reachedEnd: m.reachedEnd === true, applicationRef: word("applicationRef"), cacheHitPercent: num("cacheHitPercent"), pricesVersion: word("pricesVersion"),
+    tokens: status ? (Object.fromEntries(LANES.map((l) => [l, num(LANE_KEYS[l]) ?? 0])) as Record<LaneName, number>) : null,
+  };
+}
+
+/** Between the two nearest values, so that p50 of two sessions is their middle. Null without values. */
+export function percentile(values: readonly number[], p: number): number | null {
+  if (values.length === 0) return null;
+  const v = [...values].sort((a, b) => a - b), at = (v.length - 1) * p, low = Math.floor(at);
+  return v[low]! + (v[Math.min(low + 1, v.length - 1)]! - v[low]!) * (at - low);
+}
+
+export interface Group {
+  sessions: number;
+  /** Sessions with an amount. Every figure below is made from these. */
+  priced: number;
+  /** Of these, lower bounds: something in them has no complete price. */
+  partial: number;
+  /** Without any amount. Not part of averages and totals. */
+  unpriced: number;
+  totalUsd: number | null;
+  averageUsd: number | null;
+  p50Usd: number | null;
+  p90Usd: number | null;
+  perMinuteUsd: number | null;
+  perConfirmedFieldUsd: number | null;
+  transcriptionUsd: number | null;
+  cancelledUsd: number | null;
+  minutes: number;
+  responses: number;
+  cancelled: number;
+  recoveries: number;
+  confirmations: number;
+  confirmedFields: number;
+  /** Cached share of all input tokens of the replies. */
+  cacheShare: number | null;
+}
+const total = (xs: readonly SessionCost[], f: (s: SessionCost) => number | null) => xs.reduce((n, s) => n + (f(s) ?? 0), 0);
+const known = (xs: readonly SessionCost[], f: (s: SessionCost) => number | null) => (xs.some((s) => f(s) !== null) ? total(xs, f) : null);
+
+export function groupOf(all: readonly SessionCost[]): Group {
+  const xs = all.filter((s) => s.usd !== null), amounts = xs.map((s) => s.usd!);
+  const usd = xs.length ? amounts.reduce((a, b) => a + b, 0) : null;
+  const timed = xs.filter((s) => (s.durationMs ?? 0) > 0), minutes = total(timed, (s) => s.durationMs) / 60_000, fields = total(xs, (s) => s.confirmedFields);
+  const lane = (...ls: LaneName[]) => xs.reduce((n, s) => n + ls.reduce((m, l) => m + (s.tokens?.[l] ?? 0), 0), 0);
+  const input = lane("input_text", "input_text_cached", "input_audio", "input_audio_cached");
+  return {
+    sessions: all.length, priced: xs.length, partial: xs.filter((s) => s.status === "partial").length, unpriced: all.length - xs.length,
+    totalUsd: usd, averageUsd: usd === null ? null : usd / xs.length, p50Usd: percentile(amounts, 0.5), p90Usd: percentile(amounts, 0.9),
+    perMinuteUsd: minutes > 0 ? total(timed, (s) => s.usd) / minutes : null, perConfirmedFieldUsd: usd !== null && fields > 0 ? usd / fields : null,
+    transcriptionUsd: known(xs, (s) => s.transcriptionUsd), cancelledUsd: known(xs, (s) => s.cancelledUsd), minutes,
+    responses: total(xs, (s) => s.responses), cancelled: total(xs, (s) => s.cancelled), recoveries: total(xs, (s) => s.recoveries), confirmations: total(xs, (s) => s.confirmations), confirmedFields: fields,
+    cacheShare: input ? lane("input_text_cached", "input_audio_cached") / input : null,
+  };
+}
+
+/**
+ * An application is complete here when a call reached the end of its
+ * questions. All its calls count, also the ones before. Without an amount for
+ * every call there is no honest amount for the application.
+ */
+export function completedApplications(sessions: readonly SessionCost[]): { completed: number; priced: number; averageUsd: number | null; lowerBound: boolean } {
+  const by = new Map<string, SessionCost[]>();
+  for (const s of sessions) if (s.applicationRef) by.set(s.applicationRef, [...(by.get(s.applicationRef) ?? []), s]);
+  const done = [...by.values()].filter((xs) => xs.some((s) => s.reachedEnd)), priced = done.filter((xs) => xs.every((s) => s.usd !== null));
+  return { completed: done.length, priced: priced.length, averageUsd: priced.length ? priced.flat().reduce((n, s) => n + s.usd!, 0) / priced.length : null, lowerBound: priced.flat().some((s) => s.status === "partial") };
+}
+
+export const paidTestUsd = (lines: readonly LedgerLine[], since: Date) => {
+  const last = new Map<string, LedgerLine>();
+  for (const l of lines) if (Date.parse(l.at) >= since.getTime() && last.get(l.id)?.state !== "done") last.set(l.id, l);
+  const out: Partial<Record<LedgerLine["component"], number>> = {};
+  for (const l of last.values()) out[l.component] = (out[l.component] ?? 0) + l.usd;
+  return out;
+};
+
+/** Null is "unknown", so that a missing price can never be read as free. */
+export const money = (usd: number | null): string => (usd === null ? "unknown" : usd !== 0 && Math.abs(usd) < 0.1 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`);
+const percent = (share: number | null) => (share === null ? "unknown" : `${(share * 100).toFixed(1)}%`);
+
+export interface ReportOptions {
+  title: string;
+  /** Assumed volume, for the projection. */
+  sessionsPerMonth: number;
+  paidTests?: Partial<Record<LedgerLine["component"], number>>;
+}
+export function costReport(sessions: readonly SessionCost[], o: ReportOptions): string {
+  const lines = [o.title, "ESTIMATES from list prices and the token counts the provider reported. Not the provider's bill.", ""];
+  if (sessions.length === 0) lines.push("No voice sessions in this period.");
+  for (const t of TRAFFIC) {
+    const mine = sessions.filter((s) => s.traffic === t);
+    if (mine.length === 0) continue;
+    const g = groupOf(mine), done = completedApplications(mine), low = g.partial ? " or more" : "";
+    lines.push(`${{ human: "PEOPLE", synthetic: "AUTOMATED TESTS (synthetic caller)", unlabelled: "NOT LABELLED (ended before the page reported, or recorded earlier)" }[t]}: ${g.sessions} session${g.sessions === 1 ? "" : "s"}`);
+    if (g.unpriced) lines.push(`  without any amount: ${g.unpriced} (in no figure below)`);
+    if (g.partial) lines.push(`  lower bounds: ${g.partial} of ${g.priced} (some usage was missing or has no price)`);
+    if (g.priced) {
+      lines.push(
+        `  total ${money(g.totalUsd)}${low}; per session: average ${money(g.averageUsd)}, p50 ${money(g.p50Usd)}, p90 ${money(g.p90Usd)} (n=${g.priced}${g.priced < 10 ? ", too few for a p90" : ""})`,
+        `  per minute ${money(g.perMinuteUsd)} (${g.minutes.toFixed(1)} min); per confirmed question ${g.confirmedFields ? money(g.perConfirmedFieldUsd) : "-"} (${g.confirmedFields})`,
+        `  per completed application ${done.priced ? `${money(done.averageUsd)}${done.lowerBound ? " or more" : ""} (n=${done.priced})` : "-"}${done.completed > done.priced ? `; ${done.completed - done.priced} completed without a full amount` : ""}`,
+        `  replies ${g.responses}, cancelled ${g.cancelled} (${money(g.cancelledUsd)} known), repeated ${g.recoveries}, confirmations by voice ${g.confirmations}`,
+        `  transcription ${money(g.transcriptionUsd)}; input from the cache ${percent(g.cacheShare)}`,
+        `  projection: ${o.sessionsPerMonth} such sessions a month = ${money(g.averageUsd! * o.sessionsPerMonth)}${low} (average times an assumed volume)`,
+      );
+      const models = [...new Set(mine.filter((s) => s.usd !== null).map((s) => s.model))];
+      for (const m of models) { const x = groupOf(mine.filter((s) => s.model === m)); lines.push(`  model ${m}: ${money(x.totalUsd)} in ${x.priced}, average ${money(x.averageUsd)}`); }
+    }
+    lines.push("");
+  }
+  const versions = [...new Set(sessions.map((s) => s.pricesVersion).filter((v) => v !== null))];
+  if (versions.length) lines.push(`Price list: ${versions.join(", ")}`);
+  if (o.paidTests && Object.keys(o.paidTests).length) {
+    lines.push("", "PAID TEST SCRIPTS, own estimates by time (they overlap with the automated sessions above, so do not add them up):");
+    for (const [k, v] of Object.entries(o.paidTests)) lines.push(`  ${k}: ${money(v)}`);
+  }
+  return lines.join("\n").trimEnd();
+}

@@ -6,6 +6,9 @@
 // Usage:   node --env-file=.env scripts/smoke/voice-smoke.mjs [chromePath]
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { openPaidRun } from "../../src/cost/budget.ts";
+
+const paid = openPaidRun({ script: "voice-smoke", scenarios: [{ id: "one", title: "first-name flow, one scenario", calls: 1, minutes: 1.5 }] });
 
 const SCENARIO = (process.argv.find((a) => a.startsWith("--scenario=")) ?? "--scenario=main").split("=")[1];
 const CHROME =
@@ -153,6 +156,7 @@ try {
   for (const [n, b64] of Object.entries(clips)) await page.evaluate(([n, b]) => window.__loadClip(n, b), [n, b64]);
   step("page loaded, clips decoded", true);
 
+  paid.begin(1.5);
   await page.getByRole("button", { name: "Start conversation" }).click();
   if (!step("WebRTC connected", await waitFor(async () => (await page.locator(".chip", { hasText: "Connection:" }).innerText()).includes("Connected"), 20000))) throw new Error("connect");
   step("sideband open", await waitFor(() => snapshot?.session?.sidebandStatus === "open", 10000));

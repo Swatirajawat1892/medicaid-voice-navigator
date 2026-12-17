@@ -12,6 +12,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/integration/**/*.test.ts"],
+    setupFiles: ["tests/no-paid-api.ts"],
     globalSetup: ["tests/integration/global-setup.ts"],
     fileParallelism: false,
     testTimeout: 20_000,

@@ -1,0 +1,105 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import type { TokenUsage } from "../observability/types";
+
+/**
+ * List prices and what a token count costs. Every amount made here is an
+ * ESTIMATE from list prices: discounts, taxes, free credits and rounding of the
+ * provider are unknown. Only the provider's billing is the real amount.
+ */
+const usd = z.number().min(0).max(100_000);
+const Lane = z.object({ input: usd, cached: usd.nullable(), output: usd.nullable() }).strict();
+const Model = z.object({ text: Lane, audio: Lane.nullable(), source: z.url() }).strict();
+export const PriceCatalogSchema = z.object({
+  /** Goes into every stored estimate, so that old ones stay explainable after a price change. */
+  version: z.string().regex(/^\d{4}-\d{2}-\d{2}(\.\d{1,3})?$/),
+  models: z.record(z.string().regex(/^[a-z0-9][a-z0-9.-]{1,60}$/), Model),
+}).strict();
+export type PriceCatalog = z.infer<typeof PriceCatalogSchema>;
+
+const page = (model: string) => `https://developers.openai.com/api/docs/models/${model}`;
+/** USD per one million tokens, read from the pages below on 2026-12-17. New prices: change them, the date and the test. */
+export const DEFAULT_PRICES: PriceCatalog = {
+  version: "2026-12-17",
+  models: {
+    "gpt-realtime-2.1": { text: { input: 4, cached: 0.4, output: 24 }, audio: { input: 32, cached: 0.4, output: 64 }, source: page("gpt-realtime-2.1") },
+    "gpt-realtime-2.1-mini": { text: { input: 0.6, cached: 0.06, output: 2.4 }, audio: { input: 10, cached: 0.3, output: 20 }, source: page("gpt-realtime-2.1-mini") },
+    "gpt-4o-transcribe": { text: { input: 2.5, cached: null, output: 10 }, audio: { input: 6, cached: null, output: null }, source: page("gpt-4o-transcribe") },
+    "gpt-4o-mini-transcribe": { text: { input: 1.25, cached: null, output: 5 }, audio: { input: 3, cached: null, output: null }, source: page("gpt-4o-mini-transcribe") },
+    "gpt-4o-mini-tts": { text: { input: 0.6, cached: null, output: null }, audio: { input: 0, cached: null, output: 12 }, source: page("gpt-4o-mini-tts") },
+    "gpt-5.4-mini": { text: { input: 0.75, cached: 0.075, output: 4.5 }, audio: null, source: page("gpt-5.4-mini") },
+  },
+};
+
+/** COST_PRICES_PATH: another catalog as JSON, for negotiated or newer prices. A broken file is an error, never silently the default. */
+export function loadPrices(source: Record<string, string | undefined> = process.env): PriceCatalog {
+  const file = source.COST_PRICES_PATH;
+  if (!file) return DEFAULT_PRICES;
+  if (!path.isAbsolute(file)) throw new Error("COST_PRICES_PATH must be an absolute path.");
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    throw new Error("COST_PRICES_PATH is not a readable JSON file.");
+  }
+  const r = PriceCatalogSchema.safeParse(raw);
+  if (!r.success) throw new Error(`COST_PRICES_PATH: ${r.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+  return r.data;
+}
+
+/** With it every amount is "unknown", which is right when the price file is wrong. */
+export const NO_PRICES: PriceCatalog = { version: "0000-00-00", models: {} };
+
+/** "gpt-realtime-2.1-2026-09-01" costs what "gpt-realtime-2.1" costs. Nothing else is guessed. */
+export function priceFor(prices: PriceCatalog, model: string): z.infer<typeof Model> | null {
+  const name = model.replace(/^openai\//, "");
+  for (const n of [name, name.replace(/-\d{4}-\d{2}-\d{2}$/, "")]) if (Object.hasOwn(prices.models, n)) return prices.models[n]!;
+  return null;
+}
+
+export const LANES = ["input_text", "input_text_cached", "input_audio", "input_audio_cached", "output_text", "output_audio"] as const;
+export type LaneName = (typeof LANES)[number];
+export type Reason = "missing_usage" | "unknown_model" | "no_price_for_kind" | "inconsistent_usage" | "zero_usage" | "unknown_cache_split";
+export interface Estimate {
+  /** complete: everything that was reported has a price. partial: `usd` is a lower bound. unknown: no amount at all, and never zero. */
+  status: "complete" | "partial" | "unknown";
+  usd: number | null;
+  reasons: Reason[];
+  tokens: Record<LaneName, number>;
+  byLane: Record<LaneName, number>;
+}
+const none = () => Object.fromEntries(LANES.map((l) => [l, 0])) as Record<LaneName, number>;
+
+/** Splits the counts into lanes that do not overlap. The provider counts cached tokens inside the input tokens. */
+export function lanesOf(u: TokenUsage): Record<LaneName, number> {
+  const cachedText = Math.max(0, u.cached - u.cachedAudio);
+  return { input_text: Math.max(0, u.inputText - cachedText), input_text_cached: cachedText, input_audio: Math.max(0, u.inputAudio - u.cachedAudio), input_audio_cached: u.cachedAudio, output_text: u.outputText, output_audio: u.outputAudio };
+}
+
+export function estimate(prices: PriceCatalog, model: string, u: TokenUsage | null): Estimate {
+  if (!u) return { status: "unknown", usd: null, reasons: ["missing_usage"], tokens: none(), byLane: none() };
+  const tokens = lanesOf(u), byLane = none();
+  const p = priceFor(prices, model);
+  if (!p) return { status: "unknown", usd: null, reasons: ["unknown_model"], tokens, byLane };
+  const reasons = new Set<Reason>();
+  const rate: Record<LaneName, number | null> = {
+    input_text: p.text.input, input_text_cached: p.text.cached, output_text: p.text.output,
+    input_audio: p.audio?.input ?? null, input_audio_cached: p.audio?.cached ?? null, output_audio: p.audio?.output ?? null,
+  };
+  for (const l of LANES) {
+    if (tokens[l] === 0) continue;
+    const r = rate[l];
+    if (r === null) reasons.add("no_price_for_kind");
+    else byLane[l] = (tokens[l] * r) / 1e6;
+  }
+  // The parts must add up, or something is counted twice or not at all.
+  if (u.inputText + u.inputAudio !== u.inputTokens || u.outputText + u.outputAudio !== u.outputTokens || u.cached > u.inputTokens || u.cachedAudio > u.cached) reasons.add("inconsistent_usage");
+  // Seen for cancelled and for silent replies (2026-12-16 and -17): there was input, but the provider reports none.
+  if (u.inputTokens === 0) reasons.add("zero_usage");
+  if (u.cacheSplitKnown === false && u.cached > 0 && p.text.cached !== p.audio?.cached) reasons.add("unknown_cache_split");
+  const sum = LANES.reduce((n, l) => n + byLane[l], 0);
+  if (reasons.size === 0) return { status: "complete", usd: sum, reasons: [], tokens, byLane };
+  // Nothing known at all is not "free".
+  return { status: sum > 0 ? "partial" : "unknown", usd: sum > 0 ? sum : null, reasons: [...reasons], tokens, byLane };
+}

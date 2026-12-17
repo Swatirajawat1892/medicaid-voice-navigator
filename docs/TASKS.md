@@ -122,5 +122,14 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] **Owner microphone retest: docs/HUMAN_TESTING.md, I1-I15.**
 - [ ] Approval and merge of PR #1.
 
+## TASK-COST-001 — Cost engineering (P0) — implemented 2026-12-17, awaiting review and decisions
+- [x] The $5 call investigated from its recorded tokens. docs/COST_ENGINEERING.md.
+- [x] Estimated cost per reply, session and period; unknown is never zero; people and tests apart.
+- [x] Paid scripts need explicit approval and have limits. Policy in AGENTS.md and CLAUDE.md.
+- [x] Roadmap with options. Model, history, confirmations and interruption are unchanged.
+- [ ] **Owner decisions 1-5 in docs/COST_ENGINEERING.md.**
+- [ ] Compare the estimate with OpenAI's usage page.
+- [ ] A real call recorded with the new cost fields (not done: the budget of this task was $0).
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

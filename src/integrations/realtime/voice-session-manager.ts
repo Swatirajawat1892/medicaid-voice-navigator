@@ -81,6 +81,8 @@ export const ClientAudioSchema = z
       })
       .strict(),
     speechGate: z.boolean().optional(),
+    /** The browser is driven by a test. Only separates test costs from real ones. */
+    automated: z.boolean().optional(),
     requested: z.object({ echoCancellation: z.boolean(), noiseSuppression: z.boolean(), autoGainControl: z.boolean() }).strict(),
   })
   .strict();
@@ -146,6 +148,8 @@ export interface SessionReport {
   clientMetrics: ClientMetric[];
 }
 
+/** Connects the calls of one application in the cost report. One-way, so telemetry never contains the application's ID. */
+export const applicationRef = (applicationId: string) => `app_${createHash("sha256").update(`cost:${applicationId}`).digest("hex").slice(0, 16)}`;
 const hashToken = (token: string) => createHash("sha256").update(token).digest();
 
 export class VoiceSessionManager {
@@ -240,7 +244,7 @@ export class VoiceSessionManager {
       reconnectAttempts: 0,
       clientMetrics: [],
       clientAudio: null,
-      telemetry: this.opts.telemetry?.voiceSession({ sessionId, savedApplication: saved !== null, model: this.opts.config.model, transcriptionModel: this.opts.config.transcriptionModel, ...(saved ? { interruptionMode: this.opts.config.interruption ?? "controlled", confirmationMode: this.opts.confirmationMode } : {}) }) ?? null,
+      telemetry: this.opts.telemetry?.voiceSession({ sessionId, savedApplication: saved !== null, model: this.opts.config.model, transcriptionModel: this.opts.config.transcriptionModel, ...(saved ? { applicationRef: applicationRef(saved.applicationId), interruptionMode: this.opts.config.interruption ?? "controlled", confirmationMode: this.opts.confirmationMode } : {}) }) ?? null,
       controller: undefined as unknown as VoiceSessionController,
     };
     const { telemetry } = session;
@@ -376,6 +380,7 @@ export class VoiceSessionManager {
     if (!parsed.success) throw new VoiceError("INVALID_CLIENT_AUDIO", 400);
     session.clientAudio = { ...parsed.data, atMs: this.now() - session.createdAt };
     session.telemetry?.event({ kind: "speech_filter", status: parsed.data.speechGate ? "active" : "inactive" });
+    if (parsed.data.automated !== undefined) session.telemetry?.event({ kind: "caller", status: parsed.data.automated ? "synthetic" : "human" });
     session.controller.record({
       kind: "client_audio",
       code: `tracks:${parsed.data.liveAudioTracks}/${parsed.data.audioTracks} pcs:${parsed.data.peerConnections} agc:${parsed.data.settings.autoGainControl}`,

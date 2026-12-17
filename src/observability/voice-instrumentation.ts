@@ -1,3 +1,5 @@
+import { categoryOf, SessionLedger, type Traffic } from "../cost/ledger";
+import { DEFAULT_PRICES, type Estimate, LANES, type PriceCatalog } from "../cost/pricing";
 import { EntityType, SpanType, type UsageStats } from "@mastra/core/observability";
 import { HARNESS_EVENTS, harnessEvent, isRegisteredEvent, log } from "./harness-instrumentation";
 import { LogLimiter } from "./logging";
@@ -39,9 +41,13 @@ interface Response {
   /** The question or read-back this reply was made for, and which one. */
   step: { kind: string; key: string } | null;
   omitted: boolean;
+  /** Started by the provider and not reported as done. */
+  unfinished: boolean;
 }
 
 const TALK: Readonly<Record<string, string>> = { talk_pressed: "pressed", talk_released: "released", hold_to_talk_on: "on", hold_to_talk_off: "off" };
+/** Whole micro-dollars: metadata keeps three decimals, too few for one reply. Undefined: no amount is known. */
+const micro = (usd: number | null): number | undefined => (usd === null ? undefined : Math.round(usd * 1e6));
 const usageStats = (u: TokenUsage): UsageStats => ({
   inputTokens: u.inputTokens, outputTokens: u.outputTokens,
   // Mastra counts cached tokens separately from the rest.
@@ -83,9 +89,15 @@ export class VoiceRecorder implements VoiceTelemetry {
   private stopCause: string | null = null;
   private finished = false;
   private readonly counts = { turns: 0, responses: 0, toolCalls: 0 };
+  private readonly ledger: SessionLedger;
+  private traffic: Traffic = "unlabelled";
+  private confirmations = 0;
+  private recoveries = 0;
+  private reachedEnd = false;
 
-  constructor(private readonly signals: Signals, private readonly info: VoiceSessionInfo) {
-    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, transcriptionModel: info.transcriptionModel, interruptionMode: info.interruptionMode, confirmationMode: info.confirmationMode });
+  constructor(private readonly signals: Signals, private readonly info: VoiceSessionInfo, prices: PriceCatalog = DEFAULT_PRICES) {
+    this.ledger = new SessionLedger(prices, { assistant: info.model, transcription: info.transcriptionModel });
+    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, transcriptionModel: info.transcriptionModel, interruptionMode: info.interruptionMode, confirmationMode: info.confirmationMode, applicationRef: info.applicationRef });
     this.sessionScope = { signals, at: this.session, channel: "voice", limiter: new LogLimiter(), memory: { planned: null } };
   }
 
@@ -96,6 +108,7 @@ export class VoiceRecorder implements VoiceTelemetry {
     quietly(this.signals, () => {
       if (u.for === "response") return remember(this.usages, u.responseId, u.usage);
       const turn = this.bySeq.get(this.itemTurns.get(u.itemId) ?? -1);
+      if (!this.transcribed(u.itemId, u.usage, turn)) return; // The same transcript again.
       for (const [kind, n] of [["input_text", u.usage.inputText], ["input_audio", u.usage.inputAudio], ["output_text", u.usage.outputTokens]] as const) if (n > 0) this.signals.metric("transcription_tokens", n, { kind }, turn?.op ?? this.session);
     });
   }
@@ -272,6 +285,7 @@ export class VoiceRecorder implements VoiceTelemetry {
   // Events
 
   private on(e: DiagnosticEvent): void {
+    this.progress(e);
     if (HARNESS_EVENTS.has(e.kind) || isRegisteredEvent(e.kind)) {
       if (e.kind === "context_built") this.planned = typeof e.code === "string" ? { kind: e.code, key: `${e.code}/${String(e.recordId ?? "")}/${String(e.fieldId ?? "")}` } : null;
       if (e.status === "not_said" && this.lastDone) this.lastDone.omitted = true;
@@ -333,6 +347,9 @@ export class VoiceRecorder implements VoiceTelemetry {
         this.transcriptions.delete(seq);
         const failed = e.kind === "user_transcript_failed";
         this.close(turn, t.op, failed ? "transcription_failed" : null, { status: failed ? "failed" : "completed", quality: str("code") });
+        // The provider reports the tokens in the same event, so by now they are known or missing. A failed transcript may still be billed.
+        const item = [...this.itemTurns].find(([, s]) => s === seq)?.[0];
+        if (item) this.transcribed(item, null, turn);
         if (!failed) signals.metric("voice_transcription_ms", Date.now() - t.at, {}, turn?.op ?? this.session);
         return;
       }
@@ -370,6 +387,7 @@ export class VoiceRecorder implements VoiceTelemetry {
         this.answering(r.turn);
         r.op.set({ responseId, applicationRevision: e.version as number });
         if (responseId) remember(this.responses, responseId, r);
+        r.unfinished = true;
         this.touch(r.turn);
         return;
       }
@@ -385,6 +403,7 @@ export class VoiceRecorder implements VoiceTelemetry {
         if (!r) return;
         const status = str("status") ?? "completed";
         const calls = (str("items") ?? "").split(",").filter((x) => x.startsWith("function_call")).length;
+        r.unfinished = false;
         r.hasAudio = (str("items") ?? "").includes("output_audio");
         r.turn.toolsPending += calls;
         this.lastDone = r;
@@ -496,6 +515,67 @@ export class VoiceRecorder implements VoiceTelemetry {
     if (status) this.signals.metric("form_question", 1, { status }, r.turn.op);
   }
 
+  // -------------------------------------------------------------------------
+  // Estimated cost
+
+  /** What the call achieved, to relate its cost to. */
+  private progress(e: DiagnosticEvent): void {
+    const question = `${String(e.recordId ?? "")}/${String(e.fieldId ?? "")}`;
+    if (e.kind === "command" && e.status === "saved" && e.fieldId) {
+      if (e.code === "confirm" || e.code === "reaffirm") this.ledger.confirm(question);
+    } else if (e.kind === "confirmation" && e.code === "AFFIRMED") this.confirmations++;
+    else if (e.kind === "context_built" && e.code === "done") this.reachedEnd = true;
+    else if (e.kind === "reply_incomplete") this.recoveries++;
+    else if (e.kind === "caller" && (e.status === "human" || e.status === "synthetic")) this.traffic = e.status;
+  }
+  private unpriced(component: "assistant" | "transcription", c: Estimate, at: Operation): void {
+    for (const reason of c.reasons) this.signals.metric("cost_unpriced", 1, { component, reason }, at);
+  }
+  /** False: this transcript was already counted. */
+  private transcribed(itemId: string, usage: TokenUsage | null, turn: Turn | undefined | null): boolean {
+    const c = this.ledger.transcription({ id: itemId, usage });
+    if (!c) return false;
+    const at = turn?.op ?? this.session;
+    if (c.usd !== null) this.signals.metric("cost_transcription_usd", c.usd, { pricedModel: this.info.transcriptionModel, traffic: this.traffic }, at);
+    this.unpriced("transcription", c, at);
+    return true;
+  }
+  /** Prices one reply and returns what its span says about it. */
+  private priced(r: Response, id: string, usage: TokenUsage | null, status: string, calledTool: boolean): Data {
+    const category = categoryOf({ trigger: r.trigger, step: r.step?.kind ?? null, calledTool });
+    const c = this.ledger.response({ id, usage, status, category });
+    if (!c) return {};
+    const { traffic } = this, pricedModel = this.info.model;
+    if (c.usd !== null) this.signals.metric("cost_response_usd", c.usd, { pricedModel, category, status, traffic }, r.op);
+    this.unpriced("assistant", c, r.op);
+    for (const kind of LANES) if (c.tokens[kind] > 0) this.signals.metric("cost_tokens", c.tokens[kind], { kind, pricedModel, traffic }, r.op);
+    const t = c.tokens, cached = t.input_text_cached + t.input_audio_cached, input = cached + t.input_text + t.input_audio;
+    const hit = input ? Math.round((cached / input) * 1000) / 10 : undefined;
+    if (hit !== undefined) {
+      this.signals.metric("context_input_tokens", input, { category }, r.op);
+      this.signals.metric("cache_hit_percent", hit, { category }, r.op);
+    }
+    return {
+      category, costStatus: c.status, costMicroUsd: micro(c.usd), pricesVersion: this.ledger.version, cacheHitPercent: hit,
+      ...(usage ? { inputTextTokens: t.input_text, inputTextCachedTokens: t.input_text_cached, inputAudioTokens: t.input_audio, inputAudioCachedTokens: t.input_audio_cached, outputTextTokens: t.output_text, outputAudioTokens: t.output_audio } : {}),
+    };
+  }
+  private sessionCost(ms: number): Data {
+    const s = this.ledger.summary(), { traffic } = this, minutes = ms / 60_000;
+    if (s.usd !== null) {
+      this.signals.metric("cost_session_usd", s.usd, { costStatus: s.status, traffic }, this.session);
+      if (minutes > 0) this.signals.metric("cost_session_per_minute_usd", s.usd / minutes, { traffic }, this.session);
+      if (s.confirmedFields > 0) this.signals.metric("cost_session_per_confirmed_usd", s.usd / s.confirmedFields, { traffic }, this.session);
+    }
+    const t = s.tokens;
+    return {
+      costMicroUsd: micro(s.usd), costStatus: s.status, pricesVersion: this.ledger.version, traffic, durationMs: ms, reachedEnd: this.reachedEnd,
+      assistantMicroUsd: micro(s.assistantUsd), transcriptionMicroUsd: micro(s.transcriptionUsd), cancelledMicroUsd: micro(s.cancelledUsd), cancelled: s.cancelled, failed: s.failed, unpriced: s.unpriced, transcriptions: s.transcriptions,
+      confirmedFields: s.confirmedFields, confirmations: this.confirmations, recoveries: this.recoveries, cacheHitPercent: s.cacheShare === null ? undefined : Math.round(s.cacheShare * 1000) / 10,
+      inputTextTokens: t.input_text, inputTextCachedTokens: t.input_text_cached, inputAudioTokens: t.input_audio, inputAudioCachedTokens: t.input_audio_cached, outputTextTokens: t.output_text, outputAudioTokens: t.output_audio,
+    };
+  }
+
   private dropSpeech(reason: string) {
     const s = this.speech;
     this.speech = null;
@@ -504,7 +584,7 @@ export class VoiceRecorder implements VoiceTelemetry {
 
   private startResponse(turn: Turn, trigger: string): Response {
     const op = this.open(turn, turn.op.child("realtime.response", { trigger }, { type: SpanType.MODEL_GENERATION, attributes: { model: this.info.model, provider: "openai", streaming: true } }));
-    const r: Response = { turn, op, trigger, requestedAt: Date.now(), playback: null, hasAudio: false, step: this.planned, omitted: false };
+    const r: Response = { turn, op, trigger, requestedAt: Date.now(), playback: null, hasAudio: false, step: this.planned, omitted: false, unfinished: false };
     this.planned = null;
     this.counts.responses++;
     return r;
@@ -513,8 +593,10 @@ export class VoiceRecorder implements VoiceTelemetry {
     if (r.op.ended) return;
     const u = responseId ? this.usages.get(responseId) : undefined;
     if (responseId) this.usages.delete(responseId);
+    // A reply the provider never started has no ID and no cost to look up.
+    const cost = responseId ? this.priced(r, responseId, u ?? null, status ?? outcome, calledTool) : {};
     this.signals.metric("voice_response_ms", Date.now() - r.requestedAt, { status: status ?? outcome, trigger: r.trigger }, r.op);
-    r.op.end({ outcome, reason, data: { status: status ?? outcome }, attributes: { resultType: calledTool ? "tool_selection" : "response_generation", ...(u ? { usage: usageStats(u), // The provider reports 0 input tokens for replies without audio (measured 2026-12-16).
+    r.op.end({ outcome, reason, data: { status: status ?? outcome, ...cost }, attributes: { resultType: calledTool ? "tool_selection" : "response_generation", ...(u ? { usage: usageStats(u), // The provider reports 0 input tokens for replies without audio (measured 2026-12-16).
       ...(u.inputTokens === 0 ? { usageIncomplete: true } : {}) } : {}) } });
     r.turn.open.delete(r.op);
     this.touch(r.turn);
@@ -528,8 +610,11 @@ export class VoiceRecorder implements VoiceTelemetry {
     this.requested = null;
     this.speech = null;
     for (const t of [...this.turns]) this.endTurn(t, this.idle(t) ? undefined : reason);
+    // Replies that had started when the call ended: their usage never arrived.
+    for (const [id, r] of this.responses) if (r.unfinished) this.ledger.response({ id, usage: this.usages.get(id) ?? null, status: "aborted", category: categoryOf({ trigger: r.trigger, step: r.step?.kind ?? null, calledTool: false }) });
+    const cost = this.sessionCost(Date.now() - this.startedAt);
     this.signals.metric("voice_session_ms", Date.now() - this.startedAt, { reason }, this.session);
-    this.session.end({ outcome: failed ? "error" : "success", reason, data: { status: failed ? "failed" : "completed", reason, ...this.counts } });
+    this.session.end({ outcome: failed ? "error" : "success", reason, data: { status: failed ? "failed" : "completed", reason, ...this.counts, ...cost } });
     for (const m of [this.bySeq, this.responses, this.usages, this.tools, this.transcriptions, this.itemTurns]) m.clear();
     this.latest = this.lastDone = this.lastPlayed = null;
   }

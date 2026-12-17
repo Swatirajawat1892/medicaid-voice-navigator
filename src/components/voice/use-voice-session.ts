@@ -216,6 +216,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
       },
       requested,
       speechGate: active.current.gate !== null,
+      automated: navigator.webdriver === true,
     };
     setMicInfo({ label: tracks[0]?.label ?? "", ...report });
     await fetch(`${API}/sessions/${sessionId}/client-audio`, {

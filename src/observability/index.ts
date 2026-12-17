@@ -6,6 +6,7 @@ import type { ObservabilityConfig } from "./config";
 import { watchTransactions } from "./database-instrumentation";
 import { SafeLogger } from "./logging";
 import { ENVIRONMENT, SafeExporter, SERVICE } from "./sanitization";
+import { loadPrices, NO_PRICES, type PriceCatalog } from "../cost/pricing";
 import { openStore } from "./storage";
 import { setActiveSignals, Signals } from "./tracing";
 import { NO_TELEMETRY, type Telemetry } from "./types";
@@ -55,7 +56,7 @@ export function createObservability(exporter: ObservabilityExporter, logLevel: O
   return { observability, signals, safe };
 }
 
-export function activate(signals: Signals, names: FormNames): () => void {
+export function activate(signals: Signals, names: FormNames, prices?: PriceCatalog): () => void {
   setFormNames(names);
   setActiveSignals(signals);
   const unwatch = watchTransactions();
@@ -63,7 +64,7 @@ export function activate(signals: Signals, names: FormNames): () => void {
     enabled: true,
     voiceSession: (info) => {
       try {
-        return new VoiceRecorder(signals, info);
+        return new VoiceRecorder(signals, info, prices);
       } catch {
         signals.problems.errors++;
         return NO_TELEMETRY.voiceSession(info);
@@ -80,6 +81,14 @@ export function activate(signals: Signals, names: FormNames): () => void {
 /** Never throws: without a usable database the application starts and works without observability. */
 export async function startObservability(config: ObservabilityConfig, names: FormNames): Promise<Started> {
   if (!config.enabled) return OFF;
+  let prices: PriceCatalog;
+  try {
+    prices = loadPrices();
+  } catch (e) {
+    // The application starts anyway. Amounts are "unknown" rather than wrong.
+    console.warn(`No cost estimates in this run. ${(e as Error).message}`);
+    prices = NO_PRICES;
+  }
   let store;
   try {
     store = await openStore(config.databasePath, config.retentionDays);
@@ -88,7 +97,7 @@ export async function startObservability(config: ObservabilityConfig, names: For
     return OFF;
   }
   const { observability, signals, safe } = createObservability(new MastraStorageExporter({ maxBatchSize: 500, maxBatchWaitMs: 2000, byteBatching: { maxConcurrentWrites: 1 } }), config.logLevel);
-  const deactivate = activate(signals, names);
+  const deactivate = activate(signals, names, prices);
   const prune = () => void store.prune().catch(() => console.warn("Old observability data could not be removed. It is tried again later."));
   const first = setTimeout(prune, 60_000), timer = setInterval(prune, PRUNE_EVERY_MS);
   const losses = reportLosses(safe, signals), health = setInterval(losses, HEALTH_EVERY_MS);

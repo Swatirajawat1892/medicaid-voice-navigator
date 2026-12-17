@@ -7,10 +7,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import OpenAI from "openai";
 import { chromium } from "playwright-core";
+import { openPaidRun } from "../../src/cost/budget.ts";
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
 const LABEL = arg("label", "run");
 const CALLS = Number(arg("calls", "1"));
+const paid = openPaidRun({ script: "observability voice-eval", scenarios: [{ id: "calls", title: "real calls to fill telemetry", calls: CALLS, minutes: CALLS * 2 }] });
 const REPLACE = process.argv.includes("--replace");
 const WEB = (process.env.APP_ORIGINS ?? "http://localhost:3001").split(",")[0];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -21,6 +23,7 @@ await mkdir(".smoke/clips/application", { recursive: true });
 async function clip(text) {
   const file = `.smoke/clips/application/${createHash("sha256").update(text).digest("hex").slice(0, 16)}.wav`;
   try { return (await readFile(file)).toString("base64"); } catch { /* not made yet */ }
+  paid.tts(text);
   const r = await tts.audio.speech.create({ model: "gpt-4o-mini-tts", voice: "coral", input: text, response_format: "wav", instructions: "Speak clearly, at a normal conversational pace." });
   const buf = Buffer.from(await r.arrayBuffer());
   await writeFile(file, buf);
@@ -69,6 +72,7 @@ function split(events) {
 const sessions = [];
 
 async function call(n) {
+  paid.begin(2);
   const page = await context.newPage();
   let snap = null;
   const seen = new Map(), measured = new Map();
