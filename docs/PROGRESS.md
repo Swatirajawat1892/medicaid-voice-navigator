@@ -1196,3 +1196,13 @@ Defaults, model, instructions, confirmations and saving are unchanged.
 | People and jobs were recognized by name | By record ID |
 
 The new parts of the live script have been rehearsed, not used in a call.
+
+**Budget reservations, 2026-12-17 ($0):** checked before the merge, and it was a real fault.
+
+| Found | Now |
+|---|---|
+| The reservation was given back although the end of the call was not confirmed, or the script stopped or crashed during it | It stays counted in full, and the run starts no other call |
+| "Start voice" on the page was taken as proof, but it appears also when hanging up failed | Only `call_hangup` or `call_already_ended` from the server counts |
+| Two older paid scripts gave it back before hanging up, two never | All of them use the same proof |
+
+Free tests: 1,308 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds, rehearsal of the five scenarios. Live tests: none. Not shown: the new ending in a real call.

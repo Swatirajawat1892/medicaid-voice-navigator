@@ -7,6 +7,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { openPaidRun } from "../../src/cost/budget.ts";
+import { callEnded } from "../testing/live-call.mjs";
 
 const paid = openPaidRun({ script: "voice-smoke", scenarios: [{ id: "one", title: "first-name flow, one scenario", calls: 1, minutes: 1.5 }] });
 
@@ -150,13 +151,13 @@ async function waitSilentFor(ms, timeoutMs) {
   }, timeoutMs);
 }
 
-let failed = false;
+let failed = false, paidCall = null;
 try {
   await page.goto(APP);
   for (const [n, b64] of Object.entries(clips)) await page.evaluate(([n, b]) => window.__loadClip(n, b), [n, b64]);
   step("page loaded, clips decoded", true);
 
-  paid.begin(1.5);
+  paidCall = paid.begin(1.5);
   await page.getByRole("button", { name: "Start conversation" }).click();
   if (!step("WebRTC connected", await waitFor(async () => (await page.locator(".chip", { hasText: "Connection:" }).innerText()).includes("Connected"), 20000))) throw new Error("connect");
   step("sideband open", await waitFor(() => snapshot?.session?.sidebandStatus === "open", 10000));
@@ -288,6 +289,7 @@ try {
   await page.getByRole("button", { name: "End conversation" }).click();
   step("session ended", await waitFor(() => snapshot?.session?.status === "ended", 10000));
   step("call ended server-side (hangup, or already ended by peer close)", await waitFor(() => timeline().some((e) => e.kind === "call_hangup" || e.kind === "call_already_ended"), 15000));
+  paid.settle(paidCall, callEnded(snapshot)); // Aborted before this line: the reservation stays.
   step("fake mic tracks stopped", await page.evaluate(() => window.__micStream.getTracks().every((t) => t.readyState === "ended")));
 } catch (err) {
   if (!err.done) {

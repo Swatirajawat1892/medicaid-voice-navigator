@@ -1,7 +1,16 @@
 // The life of one paid call, and what a run means in the end. Without a browser, so that it can be tested for free.
 
 /**
- * hangUp: ends the call. isOver: whether it really is. settle: gives back what was reserved.
+ * Whether the voice server's timeline proves that the provider's call is over. The page shows "Start voice" again in any case,
+ * also when hanging up failed, so the page proves nothing. `session`: snapshot of /state, or null.
+ */
+export const callEnded = (session) => {
+  const last = (session?.timeline ?? []).filter((e) => ["call_hangup", "call_already_ended", "call_hangup_failed"].includes(e.kind)).at(-1);
+  return last !== undefined && last.kind !== "call_hangup_failed";
+};
+
+/**
+ * hangUp: ends the call. isOver: whether it really is. settle(over): gives back what was reserved, or keeps it if the end is not confirmed.
  * The call is ended once, whoever asks first; everybody who asks gets the same promise and can wait for it.
  */
 export function createCall({ minutes, hangUp, isOver, settle, onStop = () => undefined, marginMs = 5_000 }) {
@@ -21,7 +30,7 @@ export function createCall({ minutes, hangUp, isOver, settle, onStop = () => und
       } catch {
         // Not known: not over.
       } finally {
-        settle();
+        settle(over);
       }
       return over;
     })();

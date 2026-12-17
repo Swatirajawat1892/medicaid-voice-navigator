@@ -10,6 +10,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import OpenAI from "openai";
 import { chromium } from "playwright-core";
 import { openPaidRun } from "../../src/cost/budget.ts";
+import { callEnded } from "../testing/live-call.mjs";
 
 const paid = openPaidRun({ script: "name-eval", scenarios: [{ id: "cases", title: "first-name collection; all 15 cases unless --cases is given", calls: 15, minutes: 12 }] });
 
@@ -237,11 +238,13 @@ async function runCase(spec) {
     })();
     result.assistantCaptions = await page.locator(".msg.assistant").allInnerTexts().catch(() => []);
     await page.getByRole("button", { name: "End conversation" }).click().catch(() => undefined);
-    paid.end(paidCall);
-    await waitFor(() => snap?.session?.status === "ended", 8000);
+    await waitFor(() => snap?.session?.status === "ended" && callEnded(snap), 8000);
   } catch (err) {
     result.error = String(err.message ?? err).slice(0, 200);
+    await page.getByRole("button", { name: "End conversation" }).click({ timeout: 2000 }).catch(() => undefined);
+    await waitFor(() => callEnded(snap), 8000).catch(() => undefined);
   }
+  paid.settle(paidCall, callEnded(snap));
   await context.close();
 
   // Scoring.
