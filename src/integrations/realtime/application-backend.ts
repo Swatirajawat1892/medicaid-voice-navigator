@@ -18,6 +18,10 @@ export class ApplicationBackend implements ConversationBackend {
 
   constructor(private readonly deps: { conversation: ApplicationConversation; onAccessEnded: () => void; record: (code: string) => void }) {}
 
+  get selectsContext(): boolean {
+    return this.deps.conversation.bounded;
+  }
+
   private exclusive<T>(work: () => Promise<T>): Promise<T> {
     const r = this.queue.then(work);
     this.queue = r.catch(() => undefined);
@@ -33,7 +37,7 @@ export class ApplicationBackend implements ConversationBackend {
     return this.exclusive(async () => {
       try {
         const r: Reply = await (kind === "greeting" ? c.greeting() : kind === "clarify" ? c.repeat(UNCLEAR) : kind === "resume" ? c.repeat(NOISE) : kind === "continuation" ? c.continue(turns) : c.respond(turns));
-        return { forced: r.forced, forget: r.forget, response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice, ...(r.toolChoice === "none" ? { max_output_tokens: MAX_SPOKEN_TOKENS } : {}),
+        return { forced: r.forced, forget: r.forget, ...(r.select ? { select: r.select } : {}), response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice, ...(r.toolChoice === "none" ? { max_output_tokens: MAX_SPOKEN_TOKENS } : {}),
           // The reply is a tool call: words in front of it would only be filler, so they are not spoken.
           ...(r.forced ? { output_modalities: ["text"] } : {}),
           // An empty input gives this one reply a fresh start. With the history in view, the model sometimes
@@ -45,7 +49,7 @@ export class ApplicationBackend implements ConversationBackend {
           throw e;
         }
         this.deps.record("APPLICATION_UNREACHABLE");
-        return { forced: false, response: { instructions: TROUBLE, tools: [], tool_choice: "none" } };
+        return { forced: false, ...(c.bounded ? { select: { turns: [], lastReply: false, toolResults: false } } : {}), response: { instructions: TROUBLE, tools: [], tool_choice: "none" } };
       }
     });
   }

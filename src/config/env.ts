@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONTEXT_MODES } from "../core/voice/selection";
 import { APP_BUILD } from "./build";
 
 /**
@@ -54,6 +55,9 @@ const EnvSchema = z.object({
   // Saved applications: "grouped" reads a few related answers back together
   // (forms/.../confirmation.ts), "immediate" each one on its own.
   VOICE_CONFIRMATION: z.enum(["grouped", "immediate"]).default("grouped"),
+  // Saved applications, EXPERIMENTAL (TASK-COST-002): "bounded" sends each reply
+  // only the parts of the conversation it needs; "full" all of it, as before.
+  VOICE_CONTEXT: z.enum(CONTEXT_MODES).default("full"),
   // Max wait for a committed turn's transcript before the gate rejects it.
   VOICE_TRANSCRIPT_WAIT_MS: z.coerce.number().int().min(500).max(8000).default(2500),
   // Local diagnostics: a folder for one file per ended voice session (timings,
@@ -113,6 +117,7 @@ export function describeEnv(env: AppEnv) {
     transcriptWaitMs: env.VOICE_TRANSCRIPT_WAIT_MS,
     interruption: env.VOICE_INTERRUPTION,
     confirmation: env.VOICE_CONFIRMATION,
+    context: env.VOICE_CONTEXT,
     agentModel: env.MASTRA_AGENT_MODEL,
     appBuild: APP_BUILD,
   };

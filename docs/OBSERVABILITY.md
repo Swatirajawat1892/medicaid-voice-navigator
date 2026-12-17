@@ -21,6 +21,7 @@ No new setting is required in `.env`. Useful ones:
 |---|---|---|
 | `VOICE_INTERRUPTION` | `controlled` (default), `provider` | `controlled`: while the assistant speaks, the page holds sounds back until they are clearly speech. Short noises do not stop it, but a cough or throat clearing with a longer voiced sound still can. "Stop" alone does not. `provider`: any sound stops it |
 | `VOICE_CONFIRMATION` | `grouped` (default), `immediate` | Names, and amounts with their frequency, are read back together or one by one |
+| `VOICE_CONTEXT` | `full` (default), `bounded` | Experimental: how much of the conversation a reply sees. [CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md) |
 | `VOICE_DIAGNOSTICS_DIR` | absolute path | One file per call with timings and decisions, never words |
 | `OBSERVABILITY` | `on` (default), `off` | See Settings |
 

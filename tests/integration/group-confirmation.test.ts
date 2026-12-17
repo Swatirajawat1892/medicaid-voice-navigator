@@ -13,6 +13,7 @@ import { spokenChoices } from "@forms/ohio-medicaid/2025-11/voice";
 import { observe, settle } from "../observability/helpers";
 import { turn } from "../voice/fixtures";
 import { openApplication, repositoryOn, testPool } from "./helpers";
+import { testContext } from "../voice/talk";
 
 /** TASK-INT-001. Answers confirmed together, with the real repository, authorization and locks. SYNTHETIC data. */
 const pool = testPool();
@@ -43,7 +44,7 @@ async function readBack() {
     return r;
   } };
   const events: ConversationEvent[] = [];
-  const c = await ApplicationConversation.open({ registry: reg, port, phrases: spokenChoices, plan: confirmationPlan, record: (e) => events.push(e), commandId: (x) => commandIdFor(actor.voiceBindingId, x) });
+  const c = await ApplicationConversation.open({ registry: reg, port, phrases: spokenChoices, context: testContext, plan: confirmationPlan, record: (e) => events.push(e), commandId: (x) => commandIdFor(actor.voiceBindingId, x) });
   let reply: Reply = await c.greeting();
   let id = 0, seq = 0;
   const turns: ReturnType<typeof turn>[] = [];

@@ -2,6 +2,7 @@ import type {
   AnyExportedSpan, CorrelationContext, ExportedLog, ExportedMetric, InitExporterOptions, LogEvent, MetricEvent, ObservabilityExporter, TracingEvent, UsageStats,
 } from "@mastra/core/observability";
 import { CATEGORIES, TRAFFIC } from "../cost/ledger";
+import { CONTEXT_MODES, WHOLE_REASONS } from "../core/voice/selection";
 import { COST_STATUS, LANES } from "../cost/pricing";
 import { isMetric, METRICS } from "./metrics";
 import { knownCode, knownCompletion, knownEvent, knownField, knownGroup, knownParts, knownSection, knownTool, UNLISTED } from "./vocabulary";
@@ -48,9 +49,9 @@ export const FIELDS: Readonly<Record<string, Check>> = {
   candidates: pattern(/^cand_\d{4,8}(\+cand_\d{4,8}){0,2}$/), userTurns: pattern(/^(\d{1,6}-\d{1,6}|none)$/), readBackState: oneOf("needed", "delivered", "interrupted"), grouping: oneOf("single", "group"), retries: oneOf("0", "1", "2", "3+"),
   // Structured answers: names and states of parts, never what was said
   part: member(knownParts), asked: member(knownParts), accepted: member(knownParts), corrected: member(knownParts), unclear: member(knownParts), parts: member(knownCompletion),
-  origin: oneOf("voice", "screen", "reconciled"), interruptionMode: oneOf("controlled", "provider"), confirmationMode: oneOf("grouped", "immediate"),
+  origin: oneOf("voice", "screen", "reconciled"), interruptionMode: oneOf("controlled", "provider"), confirmationMode: oneOf("grouped", "immediate"), contextMode: oneOf(...CONTEXT_MODES), selection: oneOf("selected", "whole"), wholeReason: oneOf(...WHOLE_REASONS), wholeReasons: pattern(new RegExp(`^(${WHOLE_REASONS.join("|")}):\\d{1,4}( (${WHOLE_REASONS.join("|")}):\\d{1,4})*$`)),
   // Measurements
-  ...Object.fromEntries(["durationMs", "waitMs", "speechMs", "sinceSpeechStoppedMs", "applicationRevision", "expectedRevision", "contextCharacters", "confirmedFacts", "toolsOffered", "turns", "responses", "toolCalls", "count", "statusCode", "inputTokens", "outputTokens", "audioTokens", "attempt", "retry", "saved", "costMicroUsd", "costLowMicroUsd", "costHighMicroUsd", "assistantMicroUsd", "transcriptionMicroUsd", "cancelledMicroUsd", "inputTextTokens", "inputTextCachedTokens", "inputAudioTokens", "inputAudioCachedTokens", "outputTextTokens", "outputAudioTokens", "cacheHitPercent", "confirmedFields", "confirmations", "recoveries", "cancelled", "failed", "unpriced", "transcriptions"].map((k) => [k, number])),
+  ...Object.fromEntries(["durationMs", "waitMs", "speechMs", "sinceSpeechStoppedMs", "applicationRevision", "expectedRevision", "contextCharacters", "confirmedFacts", "toolsOffered", "turns", "responses", "toolCalls", "count", "statusCode", "inputTokens", "outputTokens", "audioTokens", "attempt", "retry", "saved", "costMicroUsd", "costLowMicroUsd", "costHighMicroUsd", "assistantMicroUsd", "transcriptionMicroUsd", "cancelledMicroUsd", "inputTextTokens", "inputTextCachedTokens", "inputAudioTokens", "inputAudioCachedTokens", "outputTextTokens", "outputAudioTokens", "cacheHitPercent", "confirmedFields", "confirmations", "recoveries", "cancelled", "failed", "unpriced", "transcriptions", "selectedItems", "wholeReplies", "maxInputTokens"].map((k) => [k, number])),
   synthetic: flag, savedApplication: flag, readBack: flag, replayed: flag, forced: flag, durationMeasured: flag, overlapsAssistant: flag,
 };
 

@@ -18,6 +18,7 @@
 | `npm run test:integration` | PostgreSQL | Free |
 | `npm run test:e2e` | Browser walkthroughs, no provider | Free |
 | `npm run test:all` | All of the above | Free |
+| `npm run test:bounded` | Unit and PostgreSQL tests again with `VOICE_CONTEXT=bounded` | Free |
 | `npm run test:paid:plan` | Shows live scenarios and estimated costs, starts nothing | Free |
 | `npm run test:paid -- <name> --paid --max-usd=N` | One live test | **Paid, needs approval** |
 

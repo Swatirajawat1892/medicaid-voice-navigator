@@ -5,11 +5,11 @@ import { VoiceSessionController } from "@/integrations/realtime/voice-session-co
 import { commandIdFor } from "@/server/applications/voice-port";
 import { ohioMedicaidRegistry as reg } from "@forms/ohio-medicaid/2025-11";
 import { spokenChoices } from "@forms/ohio-medicaid/2025-11/voice";
-import { memoryApplication } from "./talk";
+import { memoryApplication, testContext } from "./talk";
 
 /** TASK-003D.1. Question delivery through the real session controller; only the provider's events are simulated. SYNTHETIC data. */
 async function call(app = memoryApplication()) {
-  const conversation = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, record: (e) => c.record(e), commandId: (a) => commandIdFor("binding", a) });
+  const conversation = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, context: testContext, record: (e) => c.record(e), commandId: (a) => commandIdFor("binding", a) });
   const sent: Record<string, unknown>[] = [];
   let clock = 0;
   const c: VoiceSessionController = new VoiceSessionController({ backend: new ApplicationBackend({ conversation, onAccessEnded: () => undefined, record: () => undefined }), send: (e) => sent.push(e), clock: () => (clock += 10), gate: "guarded", transcriptWaitMs: 60 });

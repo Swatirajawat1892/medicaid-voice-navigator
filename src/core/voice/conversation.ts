@@ -7,7 +7,8 @@ import { evaluateEvidence, normalizeWords, type UtteranceTurn } from "../harness
 import { resolveNameEvidence } from "../harness/name-evidence";
 import { valueTokenMinProb } from "../transcript/quality";
 import { ADDRESS_PARTS, partsFromDisplay, readAddress } from "./address";
-import { asksCurrent, buildContext, correctable, type VoiceContext } from "./context";
+import { answerLine, asksCurrent, buildContext, correctable, type VoiceContext } from "./context";
+import { type ContextMode, MAX_TURNS, PARTIAL_VIEW, refersBack, type Selection } from "./selection";
 import { doubtfulIn, ground, type GroundingInput, heardTogether, readPeople, soundsLikeAnswer, voiceSupport } from "./grounding";
 import { asksForSomething, ownerOf, promptFor } from "./prompts";
 import { buildGroupReadBack, buildReadBack, normalizeAddressWords, type ReadBack, saysBack, speakable } from "./read-back";
@@ -73,6 +74,8 @@ export interface ConversationDeps {
   /** Which answers may be confirmed together. Without it every answer is confirmed on its own. */
   plan?: ConfirmationPlan;
   clock?: () => number;
+  /** "bounded": each reply sees only what it needs (selection.ts). Default "full". */
+  context?: ContextMode;
 }
 
 export interface Reply {
@@ -84,6 +87,8 @@ export interface Reply {
   forced: boolean;
   /** One given sentence: can be spoken without the conversation so far. */
   standalone: boolean;
+  /** Bounded mode, and not standalone: the part of the conversation this reply needs. */
+  select?: Selection;
 }
 
 export interface ToolCall {
@@ -135,6 +140,9 @@ const MISSING_PARTS_ALLOWED = 2;
 const MAX_CHAIN = 4;
 /** Read-backs that led to neither a yes nor a no. Then the answer is left to be confirmed on screen. */
 const CONFIRM_TRIES = 3;
+const RECENT_ANSWERS = 4;
+const SAME_KIND_ANSWERS = 6;
+const OTHER_PENDING = 4;
 
 /**
  * One voice (or text) conversation about one saved application.
@@ -181,6 +189,15 @@ export class ApplicationConversation {
   private attempts = 0;
   /** Asked instead of the next read-back; see ContextInput. */
   private ask: string | null = null;
+  // Bounded mode only. None of this decides about an answer.
+  /** The accepted turns the next reply is made from, and whether it follows a tool call. */
+  private basis: { turns: readonly UtteranceTurn[]; afterTool: boolean } = { turns: [], afterTool: false };
+  /** The question being talked about, and the last turn before it came up. */
+  private topic: { key: string | null; since: number } = { key: null, since: -1 };
+  /** The last reply was cut off: the user may not have heard it. */
+  private cutOff = false;
+  /** Questions confirmed in this call, newest first. */
+  private recent: string[] = [];
 
   private constructor(private readonly deps: ConversationDeps, view: ApplicationView) {
     this.ix = indexView(view);
@@ -191,6 +208,9 @@ export class ApplicationConversation {
     return new ApplicationConversation(deps, await deps.port.load());
   }
 
+  get bounded(): boolean {
+    return this.deps.context === "bounded";
+  }
   get revision(): number {
     return this.ix.view.revision;
   }
@@ -300,6 +320,10 @@ export class ApplicationConversation {
       ...(at ? { fieldId: at.fieldId, ...(at.recordId ? { recordId: at.recordId } : {}) } : {}),
     });
     this.adopt(r.view, !r.ok && r.code === "STALE_REVISION");
+    if (r.ok && at && (command.type === "confirm" || command.type === "reaffirm")) {
+      const key = at.recordId ? `${at.recordId}/${at.fieldId}` : at.fieldId;
+      this.recent = [key, ...this.recent.filter((k) => k !== key)].slice(0, RECENT_ANSWERS);
+    }
     return r;
   }
 
@@ -352,6 +376,7 @@ export class ApplicationConversation {
     const context = buildContext({
       ix: this.ix, registry: this.deps.registry, step, readBackState: !o.again && rb?.deliveredAtTurn != null && rb.revision === this.revision ? "delivered" : "needed",
       notes: this.notes, instead: this.instead, lead: this.lead, purpose: this.purpose, ask: this.ask, plan: this.plan, tools: o.tools ?? this.toolsFor(step, o.said), onScreen: this.onScreen, correcting: this.wantsCorrection(o.said) ? o.said : null, opening: o.opening ?? null, acts: o.acts,
+      ...(this.bounded ? { state: this.stateFor(step, o.said) } : {}),
     });
     if (this.saveTrouble) context.expects = null;
     this.saveTrouble = false;
@@ -365,18 +390,71 @@ export class ApplicationConversation {
     this.deps.record({ kind: "context_built", durationMs: Math.round((this.clock() - started) * 100) / 100, code: step.kind, version: this.revision, status: `tools:${context.stats.tools} facts:${context.stats.facts} chars:${context.stats.characters}`, ...("field" in step ? { fieldId: step.field.address.fieldId, ...(step.field.address.recordId ? { recordId: step.field.address.recordId } : {}) } : {}) });
     return context;
   }
+  // -------------------------------------------------------------------------
+  // Bounded mode: what the model needs to know and to hear (selection.ts)
+
+  /** Known to the server, and otherwise only to be found in the conversation. */
+  private stateFor(step: Step, said: string): string[] {
+    const lines = [PARTIAL_VIEW];
+    if (this.cutOff) lines.push("Your last reply was cut off. The user may not have heard the end of it.");
+    const c = step.kind === "answer" ? this.collectors.get(step.field.key) : undefined;
+    if (c) {
+      const open = c.defs.filter((d) => d.required && !c.parts.get(d.key)?.value).map((d) => d.name);
+      const heard = c.defs.filter((d) => c.parts.get(d.key)?.value).map((d) => `${d.name.replace(/^(?:the|an?) /, "")} "${c.parts.get(d.key)!.value!}"`);
+      if (heard.length) lines.push(`Heard so far, not confirmed: ${heard.join(", ")}.`);
+      if (open.length) lines.push(`Still missing: ${open.join(", ")}.`);
+    }
+    const shown = new Set(step.kind === "confirm" && step.items ? step.items.map((i) => i.field.key) : "field" in step ? [step.field.key] : []);
+    const waiting = [...this.ix.fields.values()].filter((f) => f.pending && !shown.has(f.key)).slice(0, OTHER_PENDING);
+    if (waiting.length) lines.push("Also noted, not confirmed yet and not asked about now:", ...waiting.map((f) => `- ${f.question} ${speakable(f, f.pending!.display)}`));
+    if (said && this.wantsCorrection(said)) {
+      const last = this.recent.map((k) => this.ix.fields.get(k)).filter((f): f is FieldView => f !== undefined && f.confirmed !== null);
+      if (last.length) lines.push("Confirmed most recently, newest first (reference: question and answer):", ...last.map((f) => answerLine(this.ix, f)));
+    }
+    if (said && refersBack(said) === "answer") {
+      const alike = this.sameKind(step);
+      if (alike.length) lines.push("Confirmed answers of the same kind, in case the user means one of them. They do not answer this question: ask the user to say the answer itself.", ...alike.map((f) => answerLine(this.ix, f)));
+    }
+    return lines;
+  }
+  private sameKind(step: Step): FieldView[] {
+    if (!("field" in step)) return [];
+    return [...this.ix.fields.values()].filter((f) => f.confirmed !== null && f.dataType === step.field.dataType && f.key !== step.field.key && !["boolean", "enum", "multi_select"].includes(f.dataType)).slice(0, SAME_KIND_ANSWERS);
+  }
+  /** Called with every context: notices that the talk has moved on to another question. */
+  private follow(step: Step): void {
+    const key = "field" in step ? step.field.key : "group" in step ? step.group.groupId : step.kind;
+    if (this.topic.key !== key) this.topic = { key, since: this.basis.turns.at(-1)?.userTurnSeq ?? -1 };
+  }
+  private select(step: Step, toolChoice: Reply["toolChoice"]): Selection {
+    const { turns, afterTool } = this.basis, last = turns.at(-1);
+    const forced = typeof toolChoice === "object";
+    // A forced call can only record what was said about this question, so nothing earlier can help it.
+    const back = last && !forced && !afterTool ? refersBack(last.transcript ?? "") : null;
+    if (back === "conversation") return { whole: "asks_about_conversation" };
+    if (back === "answer" && this.sameKind(step).length === 0) return { whole: "earlier_reference" };
+    // An answer can take several turns: spelling, an address, words split by a pause. Lists only ever look at the last one.
+    const needed = turns.filter((t) => t === last || t.userTurnSeq > this.heardUpTo || ("field" in step && t.userTurnSeq > this.topic.since));
+    if (needed.length > MAX_TURNS) return { whole: "too_many_turns" };
+    return { turns: needed.map((t) => t.userTurnSeq), lastReply: !afterTool && (toolChoice === "auto" || this.cutOff), toolResults: afterTool };
+  }
+
   private reply(context: VoiceContext, toolChoice: Reply["toolChoice"], forget = false): Reply {
-    return { instructions: context.instructions, tools: toolChoice === "none" ? [] : context.tools, toolChoice, forget, forced: typeof toolChoice === "object", standalone: toolChoice === "none" && context.exact };
+    const standalone = toolChoice === "none" && context.exact;
+    if (this.bounded) this.follow(context.step);
+    return { ...(this.bounded && !standalone ? { select: this.select(context.step, toolChoice) } : {}), instructions: context.instructions, tools: toolChoice === "none" ? [] : context.tools, toolChoice, forget, forced: typeof toolChoice === "object", standalone };
   }
 
   async greeting(): Promise<Reply> {
     const opening = this.ix.view.progress.confirmed > 0 || this.ix.view.revision > 0 ? "resume" : "new";
     this.opened = true;
+    this.basis = { turns: [], afterTool: false };
     return this.reply(this.compose({ said: "", acts: false, opening }), "none");
   }
 
   /** Says the current question or read-back again, changing nothing. `lead`: what is said in front of it. */
   async repeat(lead: string): Promise<Reply> {
+    this.basis = { turns: this.basis.turns, afterTool: false };
     const changed = await this.refresh();
     if (!changed) this.notes = [];
     this.instead = null;
@@ -392,6 +470,7 @@ export class ApplicationConversation {
 
   /** After tool results, or after a change on screen. */
   async continue(turns: readonly UtteranceTurn[]): Promise<Reply> {
+    this.basis = { turns, afterTool: this.chain > 0 };
     await this.refresh();
     const said = turns.at(-1)?.transcript ?? "";
     if (this.again) {
@@ -421,6 +500,7 @@ export class ApplicationConversation {
 
   /** One accepted user turn. */
   async respond(turns: readonly UtteranceTurn[]): Promise<Reply> {
+    this.basis = { turns, afterTool: false };
     this.chain = 0;
     this.addedInTurn = false;
     this.recovered = null;
@@ -1392,6 +1472,7 @@ export class ApplicationConversation {
   onPlayback(replyId: string, outcome: "delivered" | "interrupted", currentTurn: number): boolean {
     const r = this.replies.get(replyId);
     if (outcome === "delivered") this.heardUpTo = currentTurn;
+    this.cutOff = outcome === "interrupted";
     if (r && outcome === "interrupted" && r.asked && r.readBackId === null) {
       // The question was cut off: a yes, no or skip after it may not be about it.
       if (r.asked.before) this.asked.set(r.step.id, r.asked.before);

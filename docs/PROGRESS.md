@@ -1122,6 +1122,29 @@ It stays one command per answer. When an atomic command becomes necessary: DECIS
 | Unreadable lines in the estimates were skipped, so spent money could be missed | Nothing starts |
 | The printed command could stop at a default limit halfway | It names every limit that must be raised |
 
+## 2026-12-17 — TASK-COST-002 Bounded context — implemented on `feature/context-cost-optimization`, awaiting review and live check
+
+**Paid API use in this task: $0.** No live call was made. The worktree has no API key.
+
+**Added:** `VOICE_CONTEXT=bounded` (experimental, default `full`). Replies get references to the items their question needs, plus the server's own state. If the server cannot tell what is needed, or OpenAI refuses the selection, the reply gets everything and the reason is recorded. Details, limits and the proposed live check: [CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md).
+
+**Results**
+
+| Check | Result |
+|---|---|
+| Unit tests | 1,192 passed in both modes, 55 of them new |
+| PostgreSQL tests | 106 passed in both modes |
+| Type check, lint, both builds, both browser walkthroughs | no errors |
+| Setting off, compared with the commit before | the same 199 events in a scripted call |
+| Same synthetic calls in both modes | the same saved commands |
+| Estimated cost of the same calls | 49% to 72% less |
+
+**Limitations**
+- **How well the real model understands with less context is not known.** The mocked model always calls the right tool.
+- OpenAI's documentation does not say whether audio and tool items can be referenced. If not, calls fall back to the whole conversation after two refusals, and nothing is saved in cost.
+- Tokens and dollars are estimates. Speed was not measured.
+- The first-name test and the Studio text agent always use everything.
+
 ## 2026-12-17 — Repository-wide testing policy — implemented on `feature/free-test-policy`, awaiting review
 
 **Paid API use: $0.** Live tests were skipped.

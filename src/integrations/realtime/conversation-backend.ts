@@ -1,4 +1,5 @@
 import type { UtteranceTurn } from "../../core/harness/confirmation-evidence";
+import type { Selection } from "../../core/voice/selection";
 import type { TurnContext } from "../../core/harness/operations";
 import type { ResponseRecord } from "../../core/harness/voice-turn-tracker";
 import type { TimelineEntry } from "./voice-session-controller";
@@ -13,6 +14,8 @@ export interface ResponsePlan {
   forced: boolean;
   /** Remove the user's last audio from the model's memory. */
   forget?: boolean;
+  /** The part of the conversation this reply needs. Without it: what `response` says, by default everything. */
+  select?: Selection;
 }
 
 export interface BackendCall {
@@ -40,6 +43,8 @@ export interface BackendResult {
  * (application-backend.ts).
  */
 export interface ConversationBackend {
+  /** Replies may name the items they need, so tool results need IDs that can be referenced. */
+  readonly selectsContext?: boolean;
   /** State version when a reply starts. */
   version(): Promise<number>;
   planResponse(kind: ResponseKind, turns: UtteranceTurn[]): ResponsePlan | Promise<ResponsePlan>;

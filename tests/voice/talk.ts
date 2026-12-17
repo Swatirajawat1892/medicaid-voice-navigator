@@ -6,10 +6,14 @@ import { createFormState, type FormState, getAnswer } from "@/core/form-engine";
 import type { UtteranceTurn } from "@/core/harness/confirmation-evidence";
 import { ApplicationConversation, type ApplicationPort, type ConversationEvent, type Reply } from "@/core/voice/conversation";
 import type { ConfirmationPlan } from "@/core/voice/policy";
+import type { ContextMode } from "@/core/voice/selection";
 import { ohioMedicaidRegistry as reg } from "@forms/ohio-medicaid/2025-11";
 import { spokenChoices } from "@forms/ohio-medicaid/2025-11/voice";
 import { commandIdFor } from "@/server/applications/voice-port";
 import { turn } from "./fixtures";
+
+/** `npm run test:bounded` runs the whole voice suite in the other mode. */
+export const testContext: ContextMode = process.env.VOICE_TEST_CONTEXT === "bounded" ? "bounded" : "full";
 
 const ctx = { asOf: "2026-12-15" };
 
@@ -54,10 +58,10 @@ export function memoryApplication(initial: FormState = createFormState(reg)) {
 export type MemoryApplication = ReturnType<typeof memoryApplication>;
 
 /** SYNTHETIC. A conversation with a scripted assistant that says exactly what its instructions ask for. */
-export async function talk(app: MemoryApplication = memoryApplication(), plan?: ConfirmationPlan) {
+export async function talk(app: MemoryApplication = memoryApplication(), plan?: ConfirmationPlan, o: { context?: ContextMode } = {}) {
   const events: ConversationEvent[] = [];
   const call = `call ${randomUUID()}`; // every call has its own binding
-  const c = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, record: (e) => events.push(e), commandId: (a) => commandIdFor(call, a), ...(plan ? { plan } : {}) });
+  const c = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, record: (e) => events.push(e), commandId: (a) => commandIdFor(call, a), ...(plan ? { plan } : {}), context: o.context ?? testContext });
   const turns: UtteranceTurn[] = [];
   let replies = 0;
   let calls = 0;

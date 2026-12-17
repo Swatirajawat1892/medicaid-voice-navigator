@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { ContextMode } from "../../core/voice/selection";
 import { z } from "zod";
 import { APP_BUILD } from "../../config/build";
 import { listWritableFields, getFieldDefinition, normalizeFieldValue } from "../../core/form-engine/field-catalog";
@@ -131,6 +132,7 @@ export interface VoiceSessionManagerOptions {
   telemetry?: Telemetry;
   /** Only to show it there. The conversation gets its plan from `applications`. */
   confirmationMode?: "grouped" | "immediate";
+  contextMode?: ContextMode;
   now?: () => number;
   maxActiveSessions?: number;
   ttlMs?: number;
@@ -244,7 +246,7 @@ export class VoiceSessionManager {
       reconnectAttempts: 0,
       clientMetrics: [],
       clientAudio: null,
-      telemetry: this.opts.telemetry?.voiceSession({ sessionId, savedApplication: saved !== null, model: this.opts.config.model, transcriptionModel: this.opts.config.transcriptionModel, ...(saved ? { applicationRef: applicationRef(saved.applicationId), interruptionMode: this.opts.config.interruption ?? "controlled", confirmationMode: this.opts.confirmationMode } : {}) }) ?? null,
+      telemetry: this.opts.telemetry?.voiceSession({ sessionId, savedApplication: saved !== null, model: this.opts.config.model, transcriptionModel: this.opts.config.transcriptionModel, ...(saved ? { applicationRef: applicationRef(saved.applicationId), interruptionMode: this.opts.config.interruption ?? "controlled", confirmationMode: this.opts.confirmationMode, contextMode: this.opts.contextMode } : {}) }) ?? null,
       controller: undefined as unknown as VoiceSessionController,
     };
     const { telemetry } = session;

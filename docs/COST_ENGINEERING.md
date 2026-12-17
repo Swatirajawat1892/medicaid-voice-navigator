@@ -173,6 +173,8 @@ OpenAI also offers `gpt-live-1.1` at $0.05 a minute active and $0.02 standby. 29
 | Preferred $0.75 | Steps 1 and 2: about $0.54 |
 | Stretch $0.50 | Steps 1 and 2 nearly; also shorter sentences or cheaper transcription |
 
+Step 1 exists as an experimental setting, tested without live calls: [CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md).
+
 **Recommended order:** step 1, checked with free tests and then one small approved live run; measure with this report; then evaluate step 2 on names, addresses and corrections. Do not do 4 to 6 before that.
 
 ## Testing without cost
