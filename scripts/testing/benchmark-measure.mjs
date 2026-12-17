@@ -1,5 +1,5 @@
 // What a benchmark run is measured by, and when it passes (docs/MODEL_BENCHMARKING.md). Pure functions on one record per call.
-// Records of real calls ("live") and of the mocked provider ("mocked") have the same form and are never put together.
+// Records of real calls ("live") and of the mocked provider ("mocked") have the same form and are never put together. "rehearsed": a whole call with a stand-in for the provider, judged like a live one.
 import { createHash } from "node:crypto";
 import { comparedVariable } from "./benchmark.mjs";
 import { COVERAGE, mustStop } from "./live-scenarios.mjs";
@@ -46,6 +46,19 @@ export function metricsOf(run) {
   };
 }
 
+/** Evidence that only a real call has. What is missing in a record is a failure as well: nothing passes because it was not looked at. */
+function liveFailures(run) {
+  const x = run.reconciliation, list = (v, what) => (Array.isArray(v) ? v : [`no record of ${what}`]);
+  return [
+    ...list(run.notVerified, "the provider's configuration").map((v) => `not verified: ${v}`),
+    ...(run.ended === true ? [] : ["the end of the call was not confirmed"]),
+    ...(x?.ok === true ? [] : [`usage not reconciled: ${x ? (x.why ?? "differences") : "not compared"}`]),
+    ...list(run.missingReferences, "the context references"),
+    ...list(run.failedChecks, "the checks").map((v) => `check failed: ${v}`),
+    ...(run.runner === "finished" ? [] : [`runner: ${run.runner ?? "no record"}`]),
+  ];
+}
+
 /** What this run fails by. Empty: it passes. Transient wrong proposals are no failure; they are reported. */
 export function failures(run) {
   const m = metricsOf(run);
@@ -55,7 +68,7 @@ export function failures(run) {
     ...(m.completed ? [] : [`not completed: ${run.error ?? (run.result.problems.join("; ") || "stopped early")}`]),
     ...(m.clarifications > MAX_CLARIFICATIONS ? [`${m.clarifications} clarifications`] : []),
     ...run.timeline.map(mustStop).filter(Boolean),
-    ...(run.kind === "live" ? [...run.notVerified.map((x) => `not verified: ${x}`), ...(run.ended ? [] : ["the end of the call was not confirmed"])] : []),
+    ...(run.kind === "mocked" ? [] : liveFailures(run)),
   ];
 }
 
@@ -81,7 +94,7 @@ export function summarize(runs) {
     scenarios: Object.fromEntries([...new Set(runs.map((r) => r.scenario))].map((s) => [s, `${passed(s)}/${all(s)}`])),
     failed: failed.map((r) => ({ scenario: r.scenario, at: r.at, why: failures(r) })),
     // Mocked runs never decide anything about a model.
-    verdict: kinds.has("mocked") ? "MOCKED: says nothing about the model" : failed.length ? "REJECTED: at least one run failed" : open.length ? `NOT DECIDED: fewer than ${MIN_RUNS} runs of ${open.join(", ")}` : "PASSED",
+    verdict: !kinds.has("live") ? "MOCKED: says nothing about the model" : failed.length ? "REJECTED: at least one run failed" : open.length ? `NOT DECIDED: fewer than ${MIN_RUNS} runs of ${open.join(", ")}` : "PASSED",
   };
 }
 

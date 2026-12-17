@@ -245,6 +245,10 @@ export function createJudge(scenario, before) {
       const p = new Map([...values(v, "pending")].map(([k, x]) => [named(k), x]));
       return { missing: wanted.filter((x) => !p.has(split(x)[0])), wrong: wanted.filter((x) => p.has(split(x)[0]) && p.get(split(x)[0]) !== split(x)[1]) };
     },
+    /** Every revision since the start, with roles instead of record IDs. No values. */
+    revisions: (events) => events.filter((e) => e.revision > before.revision).map((e) => ({ revision: e.revision, type: e.type, what: e.fieldId ? named(keyOf(e)) : e.recordId ? (ids.get(e.recordId) ?? `unknown record ${e.recordId}`) : null })),
+    /** Saved answers that are not what they were at the start. */
+    changes: (v) => [...values(v, "confirmed")].filter(([k, x]) => old.get(k) !== x).map(([k, x]) => named(k, x)),
     /** How many of the answers of the whole scenario are saved at the end. Those never reached are not. */
     accuracy(v) {
       const want = new Map(scenario.steps.flatMap((s) => s.confirmed ?? []).map(split)), is = now(v);
@@ -311,10 +315,14 @@ export function createCaller(scenario, judge, io, { onStep = () => undefined, on
     if (step.cut) { r.turns++; if (x?.interrupted === false) r.problems.push("the assistant was not interrupted, so this showed nothing"); }
   };
   const again = (step, n) => { if (n >= CALLER_LIMITS.repeatsPerStep || r.repeats >= CALLER_LIMITS.repeats) throw new Error(`still not right after ${n} repetitions: ${r.missing.join("; ") || step.say}`); r.repeats++; };
+  let current = {};
   return {
+    /** The step that is running, or the last one. What it asks for is expected, also if the call ended in the middle of it. */
+    get current() { return current; },
     async run() {
       let statement = null;
       for (const step of scenario.steps) {
+        current = step;
         if (step.noise || step.silence) {
           const revision = (await io.view()).revision, replies = step.noise ? (await io.noise(), 0) : await io.silence();
           if (replies > 0) r.problems.push(`${replies} replies to silence`);

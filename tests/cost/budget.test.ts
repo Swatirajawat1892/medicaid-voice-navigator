@@ -158,6 +158,11 @@ describe("approval", () => {
   it("is asked for in every script that can reach the provider, before it can", () => {
     const scripts = readdirSync("scripts", { recursive: true, encoding: "utf8" }).filter((f) => /\.(mjs|ts)$/.test(f)).map((f) => path.join("scripts", f));
     const paid = scripts.filter((f) => /from "openai"|api\.openai\.com|Start (voice|conversation)" \}\)/.test(readFileSync(f, "utf8")));
+    // This one only redirects that address to this computer, for rehearsals (tests/testing-policy.test.ts).
+    const route = path.join("scripts", "testing", "fake-route.mjs");
+    expect(paid).toContain(route);
+    expect(readFileSync(route, "utf8")).toContain('host: "127.0.0.1"');
+    paid.splice(paid.indexOf(route), 1);
     expect(paid.length).toBe(9);
     for (const f of paid) {
       const s = readFileSync(f, "utf8"), gate = s.indexOf("openPaidRun({");

@@ -54,6 +54,27 @@ export function createCall({ minutes, hangUp, isOver, settle, onStop = () => und
 }
 
 /**
+ * Waits until the provider itself names the configuration of the running call. The last report counts: the first one may still show
+ * defaults. reports(): [{ model, effort }] so far, oldest first. compare: compareSession for what was asked for. ask(): makes the
+ * provider report again without changing anything; used once, if something is missing or different.
+ * Returns an entry like `provider_session` of the timeline, or null if there was no report at all. It decides nothing.
+ */
+export async function reportedSession({ reports, compare, ask, waitMs = 5_000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now }) {
+  let entry = null;
+  for (const again of [false, true]) {
+    if (again) await ask();
+    for (const until = now() + waitMs; now() < until; await sleep(100)) {
+      const last = (await reports()).at(-1);
+      if (!last) continue;
+      const s = compare({ model: last.model ?? undefined, reasoning: { effort: last.effort ?? undefined } });
+      entry = { kind: "provider_session", status: s.modelAgreement, code: s.effortAgreement, model: s.model ?? "not_reported", effort: s.reasoningEffort ?? "not_reported" };
+      if (entry.status === "as_requested" && entry.code === "as_requested") return entry;
+    }
+  }
+  return entry;
+}
+
+/**
  * Exit code and words for a run. results: [{ ok }]. done: scenarios that were finished (or, in a rehearsal, ready).
  * 2 is what every paid script returns when nothing was started; only a complete rehearsal gets it.
  */

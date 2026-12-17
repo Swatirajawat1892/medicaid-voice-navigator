@@ -4,11 +4,14 @@ import type { CallerResult, Scenario } from "./live-scenarios.mjs";
 
 export interface TimelineEvent { kind: string; status?: string | undefined; reason?: string | undefined; code?: string | undefined; toolName?: string | undefined; sinceSpeechStoppedMs?: number | undefined }
 export interface Run {
-  kind: "live" | "mocked"; configName: string; config: Config; scenario: string; at: string;
+  kind: "live" | "mocked" | "rehearsed"; configName: string; config: Config; scenario: string; at: string;
   /** Version of src, forms and the test scripts. */
   code: string; codeDirty: boolean;
   /** inputFingerprint. */
   input: string;
+  /** Only live, and required there. runner: "finished", or why it did not finish. */
+  reconciliation?: { ok: boolean; why?: string } | null; missingReferences?: string[]; failedChecks?: string[]; runner?: string;
+  session?: string | null; effective?: { model: string; effort: string } | null; revisions?: { revision: number; type: string; what: string | null }[]; changes?: string[];
   seconds: number; result: CallerResult; error: string | null; timeline: readonly TimelineEvent[]; notVerified: string[]; ended: boolean;
   /** Null: nothing is known about the cost. Never 0. */
   cost: { usd: number | null; status: string; inputUnknown: number | null; tokens: Record<string, number> | null; transcriptionUsd?: number | null } | null;

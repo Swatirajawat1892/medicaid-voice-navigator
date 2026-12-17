@@ -93,7 +93,10 @@ All of these:
 2. All expected answers are confirmed with the right value.
 3. The scenario was completed within the repetitions above and with at most 2 clarifications.
 4. No provider error, failed reply or fallback to the whole conversation.
-5. OpenAI reported the model and effort that were asked for, and confirmed the end of the call.
+5. OpenAI reported the model and effort that were asked for **before the caller said anything**, and confirmed the end of the call.
+6. Every recorded token count is the one OpenAI sent, all required context references were accepted, and the runner finished without an error.
+
+The record of a call is written as a failed one before the call starts and completed afterwards. If something is missing in it, also because the runner was killed, it counts as failed.
 
 **Wrong proposals that nobody confirmed** are reported separately, with those the harness refused. They are no failure: catching them is what read-back and harness are for. Many of them are still a reason against a model.
 
@@ -124,6 +127,7 @@ If `minimal` is refused or not reported by OpenAI, step 1 ends without a result 
 npm run benchmark:mock                                                                        # free
 npm run test:paid:plan -- bounded-context --config=mini-minimal --only=correction             # costs; starts nothing
 npm run test:paid:plan -- bounded-context --config=mini-minimal --rehearse                    # free: everything but the calls
+npm run benchmark:rehearse                                                                    # free: whole calls with a stand-in, and 9 faults that must fail
 npm run test:paid -- bounded-context --config=mini-minimal --only=correction --paid --max-usd=0.30   # only after approval
 npm run benchmark:report                                                                      # results of live calls
 ```
@@ -140,7 +144,7 @@ Reserved: $0.30 a minute for `gpt-realtime-2.1` as before, and **$0.10 for Mini*
 | Audio: input / cached / output | 10.00 / 0.30 / 20.00 | 32.00 / 0.40 / 64.00 |
 
 - `OPENAI_REALTIME_REASONING`: `minimal`, `low`, `medium`, `high`, `xhigh`. Not set: nothing is sent, as today; OpenAI's default is `low`. Refused for models that are not known to take it. If set, it is sent with the session and with every reply.
-- Model and effort are read from what OpenAI reports (`effectiveModel`, `effectiveEffort`, `configAgreement` in the session's trace). "Not reported" is not agreement.
+- Model and effort are read from the events `session.created` and `session.updated` in the **browser's** channel. OpenAI sent neither to our server's connection in the 17 recorded calls that were checked, so `effectiveModel` and `effectiveEffort` in the traces usually stay empty. "Not reported" is not agreement.
 - OpenAI says that the small model is weaker in "instruction following and function calling". This application depends on both.
 - **Not stated by OpenAI:** which efforts each model accepts, whether a reply's effort overrides the session's, how reasoning tokens are reported.
 
@@ -148,12 +152,12 @@ Sources: [gpt-realtime-2.1](https://developers.openai.com/api/docs/models/gpt-re
 
 ## Limits
 
-- **The live part of the script has never made a call in this form.** Servers, page, database and applications are rehearsed, the dialogues run with a mocked provider. Speaking, interrupting and recording in a real call are not shown.
+- The full rehearsal replaces OpenAI with a program of ours. It shows that page, voice server, database and runner work together and that faults are noticed, and nothing about OpenAI.
 - The caller is a synthetic voice in a quiet room, with one voice, one language and one kind of noise. This replaces no test with people.
 - Changes on screen are made through the web API with the page's rights, not by clicking, so the page does not send its own notice to the voice server.
 - Six sentences are not recorded yet and would be paid for with the first run that needs them (less than $0.01): for `spelling`, `people` and `long`. `correction` has all of its audio.
 - Whether OpenAI reported too few input tokens cannot be judged for Mini until it has been measured. There is no access to OpenAI's billing.
-- Found meanwhile, on `main` too, and not changed: outside a confirmation the word "correct" counts as a wish to change an answer (`CORRECTION` in `src/core/voice/conversation.ts`). After "Yes, that's correct." the model can then be made to call `correct_answer`. The harness still needs a value that was said and a confirmation. `manual` uses "Yes." so that this does not decide the comparison.
+- Known issue, on `main` too, not changed: while a question is open, "Yes, that's correct." can force the tool `correct_answer`. "Correct" counts as a wish to change something, and "yes" is found in every answer saved as "Yes". In the tests nothing wrong is saved by it. `tests/voice/affirmative-outside-confirmation.test.ts` has the details. `correction` says this sentence only after a read-back.
 
 ## Next to another checkout
 

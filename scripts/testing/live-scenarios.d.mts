@@ -15,6 +15,8 @@ export interface Judge {
   readonly ids: ReadonlyMap<string, string>; readonly last: Findings;
   keyFor(name: string): string;
   waiting(wanted: readonly string[], v: ApplicationView): { missing: string[]; wrong: string[] };
+  revisions(events: readonly HistoryEvent[]): { revision: number; type: string; what: string | null }[];
+  changes(v: ApplicationView): string[];
   accuracy(v: ApplicationView): { expected: number; correct: number };
   step(step: Step, after: ApplicationView, events: readonly HistoryEvent[]): string[];
 }
@@ -27,7 +29,7 @@ export interface CallerAccess {
 export interface CallerResult {
   steps: number; turns: number; repeats: number; denials: number; confirmationsAsked: number; saves: string[]; missing: string[]; transient: string[]; problems: string[]; finished: boolean; accuracy: { expected: number; correct: number };
 }
-export function createCaller(scenario: Scenario, judge: Judge, io: CallerAccess, o?: { onStep?: (step: Step, found: Findings) => void; onWrong?: (why: string) => void }): { run(): Promise<void>; result(): Promise<CallerResult> };
+export function createCaller(scenario: Scenario, judge: Judge, io: CallerAccess, o?: { onStep?: (step: Step, found: Findings) => void; onWrong?: (why: string) => void }): { readonly current: Step; run(): Promise<void>; result(): Promise<CallerResult> };
 type Event = { kind: string; status?: string | undefined; reason?: string | undefined; code?: string | undefined; items?: string | undefined; model?: string | undefined; effort?: string | undefined };
 export function mustStop(e: Event): string | null;
 export function acceptedKinds(timeline: readonly Event[]): Set<string>;

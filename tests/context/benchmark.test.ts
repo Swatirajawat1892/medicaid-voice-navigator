@@ -6,7 +6,7 @@ import { DEFAULT_PRICES } from "@/cost/pricing";
 import { estimateOf, PAID_DEFAULTS, PaidRun, proposal } from "@/cost/budget";
 import { configOf, CONFIGS, ORDER, reservePerMinute, settingsFor } from "../../scripts/testing/benchmark.mjs";
 import { assertComparable, failures, inputFingerprint, metricsOf, MIN_RUNS, notPlayed, type Run, summarize } from "../../scripts/testing/benchmark-measure.mjs";
-import { loadRuns, saveRun } from "../../scripts/testing/benchmark-store.mjs";
+import { loadRuns, saveRun, updateRun } from "../../scripts/testing/benchmark-store.mjs";
 import { COVERAGE, SCENARIOS } from "../../scripts/testing/live-scenarios.mjs";
 import { expectedUsd, mockedRun } from "./mocked-run";
 import { play } from "./play";
@@ -87,7 +87,7 @@ describe("the same input for every configuration", () => {
 describe("measures and acceptance", () => {
   const live = async (o: Partial<Run> = {}, configName = "mini-minimal", scenario: Name = "yes_no"): Promise<Run> => {
     const { run } = await mockedRun(configName, scenario);
-    return { ...run, kind: "live", at: "2026-12-17T00:00:00.000Z", code: "c1", cost: { usd: 0.03, status: "complete", inputUnknown: 0, tokens: { input_text: 1000 } }, ...o };
+    return { ...run, kind: "live", at: "2026-12-17T00:00:00.000Z", code: "c1", reconciliation: { ok: true }, missingReferences: [], failedChecks: [], runner: "finished", cost: { usd: 0.03, status: "complete", inputUnknown: 0, tokens: { input_text: 1000 } }, ...o };
   };
   it("a good run passes, and one run decides nothing", async () => {
     const run = await live();
@@ -111,6 +111,31 @@ describe("measures and acceptance", () => {
     expect(with_({ timeline: [...run.timeline, ...Array.from({ length: 3 }, () => ({ kind: "response_requested", reason: "clarify" }))] })).toEqual(["3 clarifications"]);
     expect(with_({ result: { ...result, transient: ["pending x"] } })).toEqual([]); // reported, not a failure
     expect(failures({ ...run, result: notPlayed(SCENARIOS.yes_no), error: "no connection" })).toContain("0 of 3 expected answers");
+  });
+  it("a live record without its evidence, or with bad evidence, never passes", async () => {
+    const run = await live(), with_ = (o: Partial<Run>) => failures({ ...run, ...o });
+    expect(with_({ reconciliation: { ok: false, why: "output: 37 / 30" } })).toEqual(["usage not reconciled: output: 37 / 30"]);
+    expect(with_({ reconciliation: null })).toEqual(["usage not reconciled: not compared"]);
+    expect(with_({ missingReferences: ["no accepted reference to user_audio"] })).toEqual(["no accepted reference to user_audio"]);
+    expect(with_({ failedChecks: ["x"] })).toEqual(["check failed: x"]);
+    expect(with_({ runner: "failed: web server: x" })).toEqual(["runner: failed: web server: x"]);
+    // Records of an older runner, or damaged ones.
+    for (const k of ["reconciliation", "missingReferences", "failedChecks", "runner", "ended", "notVerified"] as const) { const { [k]: _, ...rest } = run; expect(_, k).toBeDefined(); expect(failures(rest as Run).length, k).toBeGreaterThan(0); }
+    expect(summarize([{ ...run, reconciliation: null }]).verdict).toMatch(/^REJECTED/);
+    // A full rehearsal is judged like a live call, but decides nothing.
+    expect(failures({ ...run, kind: "rehearsed", reconciliation: null })).not.toEqual([]);
+    expect(summarize([{ ...run, kind: "rehearsed" }]).verdict).toMatch(/^MOCKED/);
+  });
+  it("the record exists as a failed one from the start of the call, and is completed in place", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "bench-")), run = await live(), started: Run = { ...run, result: notPlayed(SCENARIOS.yes_no), error: "the call did not finish", timeline: [], ended: false, cost: null, reconciliation: null, runner: "broke off during the call" };
+    const file = saveRun(started, dir);
+    expect(failures(loadRuns(dir)[0]!).length).toBeGreaterThan(3); // a killed runner leaves this
+    updateRun(file, run);
+    expect(loadRuns(dir)).toHaveLength(1);
+    expect(failures(loadRuns(dir)[0]!)).toEqual([]);
+    expect(() => updateRun(path.join(dir, "other.json"), run)).toThrow("ENOENT");
+    const script = readFileSync("scripts/smoke/bounded-context-check.mjs", "utf8");
+    expect(script.indexOf("saveRun(run")).toBeLessThan(script.indexOf('name: "Start voice" }).click()'));
   });
   it("latency, and costs that are unknown or incomplete", async () => {
     const at = (ms: number) => ({ kind: "model_audio_started", sinceSpeechStoppedMs: ms }), base = await live();

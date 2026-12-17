@@ -148,5 +148,10 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] **Owner: approve step 1: `mini-minimal`, `correction`, one call, at most about $0.24.**
 - [ ] The following steps, each with its own approval.
 
+## Open issue — A yes with the word "correct" outside a confirmation (found in TASK-COST-003, not fixed)
+While a question is open, "Yes, that's correct." can force the tool `correct_answer`, because "correct" counts as a wish to change an answer and "yes" matches every answer saved as "Yes" (`wantsOther` in `src/core/voice/conversation.ts`, `correctable` in `src/core/voice/context.ts`). The conversation may then go back to an answer nobody wanted to change. Nothing wrong is saved in the tests: a new value still has to be said and confirmed.
+- [x] Reproduced for free: `tests/voice/affirmative-outside-confirmation.test.ts`. Its test "WANTED" starts to pass when the issue is fixed.
+- [ ] **Owner: decide whether to fix it.** It changes how corrections are recognized, so it needs its own task.
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.
