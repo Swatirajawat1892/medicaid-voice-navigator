@@ -17,7 +17,7 @@ import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { openPaidRun } from "../../src/cost/budget.ts";
 import { createPool } from "../../src/server/db/pool.ts";
 import { CONFIGS, notVerified, settingsFor } from "../testing/benchmark.mjs";
-import { createCall, outcome } from "../testing/live-call.mjs";
+import { callEnded, createCall, outcome } from "../testing/live-call.mjs";
 import { createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, usageNumbers } from "../testing/live-scenarios.mjs";
 import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
 
@@ -96,9 +96,8 @@ async function run(name) {
   const call = createCall({
     minutes: scenario.minutes,
     hangUp: () => page.getByRole("button", { name: "End voice" }).click({ timeout: 4000 }),
-    // The page shows the start button again only after the server ended the session.
-    isOver: () => page.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 10_000 }).then(() => true),
-    settle: () => paid.end(reserved),
+    isOver: async () => { for (const t = Date.now() + 12_000; Date.now() < t && !callEnded(snap); await sleep(100)); return callEnded(snap); },
+    settle: (over) => paid.settle(reserved, over),
     onStop: (why) => console.log(`STOP [${name}] ${why}`),
   });
   page.on("response", async (r) => {
@@ -166,7 +165,7 @@ async function run(name) {
     if (REHEARSE && !ready && results.every((x) => x.ok)) check(name, "everything up to the call works", false);
   }
   if (!from) return null;
-  check(name, "the call was ended properly", over, over ? "" : "the page did not confirm it; the browser was closed");
+  check(name, "the call was ended properly", over, over ? "" : "the server did not confirm it; the browser was closed, and the reservation stays counted");
   const missing = notShown(scenario, timeline(), config.context), unsure = notVerified(config, timeline());
   check(name, config.context === "full" ? "no provider error" : "bounded context worked, without a fallback", missing.length === 0, missing.join("; "));
   if (CONFIG) check(name, "the provider used this model and effort", unsure.length === 0, unsure.join("; "));

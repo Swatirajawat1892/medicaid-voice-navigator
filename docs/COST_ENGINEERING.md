@@ -238,6 +238,7 @@ When a limit is reached, no new call starts. Recorded speech is reused, and only
 - If the lock stays after a crash, or the file cannot be read, nothing starts until somebody looks at it.
 - **Each checkout and each computer has its own file.** Two worktrees can each use their full daily limit. Deleting the file resets it.
 - `--max-usd` and the limits for calls, minutes and repetitions count one run. The daily limit counts all runs of the checkout.
+- A reservation is given back only when the provider confirmed the end of the call to our server (`call_hangup` or `call_already_ended`). The page is no proof: it offers "Start voice" again also when hanging up failed. Without proof, or if the script stops, crashes or is killed, the whole reservation stays counted (for 24 hours in the daily budget) and the run starts no other call. If such a call really goes on, it can still cost more than was reserved.
 - A running call goes on until it ends, even past its reservation. Other runs see its extra time only after it ended.
 - The time limit ends the script. If its browser or connection does not close cleanly, the call can go on until the server ends it.
 - Amounts are assumed prices per minute. Real cost can be higher, and the OpenAI library repeats failed speech requests by itself, up to twice.

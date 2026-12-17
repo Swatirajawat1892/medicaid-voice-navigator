@@ -1,12 +1,16 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createCall, outcome } from "../../scripts/testing/live-call.mjs";
+import { callEnded, createCall, outcome } from "../../scripts/testing/live-call.mjs";
+import { PAID_DEFAULTS, PaidRun, readLedger, spent } from "@/cost/budget";
 
 /** Review of PR #5: how a paid call ends, and what a run reports. No browser and no provider. */
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 function call(o: { hangUp?: () => unknown; isOver?: () => unknown } = {}) {
   const log: string[] = [];
-  const c = createCall({ minutes: 2, hangUp: o.hangUp ?? (() => { log.push("hang up"); }), isOver: o.isOver ?? (() => true), settle: () => log.push("settled"), onStop: (w) => log.push(`stop: ${w}`) });
+  const c = createCall({ minutes: 2, hangUp: o.hangUp ?? (() => { log.push("hang up"); }), isOver: o.isOver ?? (() => true), settle: (over) => log.push(over ? "settled" : "kept"), onStop: (w) => log.push(`stop: ${w}`) });
   return { c, log };
 }
 
@@ -46,17 +50,38 @@ describe("a paid call", () => {
     expect(over).toBe(true);
     expect(log).toEqual(["stop: provider error x", "hung up", "settled"]);
   });
-  it.each<[string, { hangUp?: () => unknown; isOver: () => unknown }]>([["the button does not work", { hangUp: () => { throw new Error("no button"); }, isOver: () => false }], ["nobody can tell", { isOver: () => { throw new Error("page is gone"); } }]])("says so when %s, and gives the reservation back", async (_, o) => {
+  it.each<[string, { hangUp?: () => unknown; isOver: () => unknown }]>([["the button does not work", { hangUp: () => { throw new Error("no button"); }, isOver: () => false }], ["nobody can tell", { isOver: () => { throw new Error("page is gone"); } }]])("says so when %s, and keeps the reservation", async (_, o) => {
     const { c, log } = call(o);
     c.start();
     await expect(c.end()).resolves.toBe(false);
-    expect(log.at(-1)).toBe("settled");
+    expect(log.at(-1)).toBe("kept");
+    expect(log).not.toContain("settled");
     expect(vi.getTimerCount()).toBe(0);
   });
   it("that never started has nothing to end", async () => {
     const { c, log } = call();
     await expect(c.end()).resolves.toBe(true);
     expect(log).toEqual([]);
+  });
+});
+
+describe("the proof that a call is over", () => {
+  const t = (...kinds: string[]) => ({ timeline: kinds.map((kind) => ({ kind })) });
+  it("is only what the provider answered to our server", () => {
+    expect(callEnded(t("session_ended", "call_hangup"))).toBe(true);
+    expect(callEnded(t("session_ended", "call_already_ended"))).toBe(true);
+    // The page looks the same in all of these: "Start voice" is back.
+    for (const s of [t("session_ended", "call_hangup_failed"), t("session_ended"), t("sideband_closed"), t(), {}, null, undefined]) expect(callEnded(s)).toBe(false);
+  });
+  it.each([["hung up", "call_hangup", 0.2], ["hanging up failed", "call_hangup_failed", 0.72], ["no answer", "session_ended", 0.72]])("decides about the reservation: %s", async (_, kind, usd) => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "call-")), "ledger.jsonl");
+    const paid = new PaidRun({ script: "test", file, limits: { ...PAID_DEFAULTS, maxUsd: 5 } }), id = paid.begin(2.4);
+    const c = createCall({ minutes: 2.4, hangUp: () => undefined, isOver: () => callEnded(t(kind)), settle: (over) => paid.settle(id, over) });
+    c.start();
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(await c.end()).toBe(usd < 0.7);
+    expect(paid.usd).toBeCloseTo(usd, 5);
+    expect(spent(readLedger(file), new Date(0))).toBeCloseTo(usd, 5); // what the next script sees
   });
 });
 
