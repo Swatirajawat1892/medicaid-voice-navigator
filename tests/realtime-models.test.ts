@@ -87,12 +87,12 @@ describe("in the traces", () => {
 describe("the experiment", () => {
   it("starts with the cheapest and compares one variable at a time", () => {
     expect(ORDER).toEqual(["mini-minimal", "mini-low", "mini-medium", "large-minimal", "large-low"]);
-    expect(COMPARISONS.map(([a, b]) => comparedVariable(CONFIGS[a]!, CONFIGS[b]!))).toEqual(["effort", "effort", "model", "model", "effort"]);
+    expect(COMPARISONS.map(([a, b]) => comparedVariable(CONFIGS[a]!, CONFIGS[b]!))).toEqual(["effort", "effort", "model", "model", "effort", "context"]);
     expect(() => comparedVariable(CONFIGS["mini-minimal"]!, CONFIGS["large-low"]!)).toThrow("model and effort differ");
-    expect(() => comparedVariable(CONFIGS["large-low"]!, CONFIGS.today!)).toThrow("nothing differs"); // the default is "low"
-    expect(comparedVariable(CONFIGS["mini-low"]!, variant("mini-low", { context: "bounded" }))).toBe("context");
+    expect(() => comparedVariable(CONFIGS["large-low"]!, variant("today", { context: "bounded" }))).toThrow("nothing differs"); // the default is "low"
+    expect(comparedVariable(CONFIGS["mini-low"]!, variant("mini-low", { context: "full" }))).toBe("context");
     expect(comparedVariable(CONFIGS["mini-low"]!, variant("mini-low", { input: "text" }))).toBe("input");
-    expect(differences(CONFIGS["mini-low"]!, variant("large-low", { context: "bounded", input: "text" }))).toEqual(["model", "context", "input"]);
+    expect(differences(CONFIGS["mini-low"]!, variant("large-low", { context: "full", input: "text" }))).toEqual(["model", "context", "input"]);
   });
   it("every configuration is accepted by the application, and changes only its own settings", () => {
     const today = voiceConfigFromEnv(loadEnv(settingsFor(CONFIGS.today!)));

@@ -2,15 +2,32 @@ import type { ApplicationCommand } from "../../src/core/application/commands";
 import type { ApplicationView } from "../../src/core/application/view";
 
 export interface Access { view(): Promise<ApplicationView>; command(c: ApplicationCommand): Promise<{ candidateId?: string; recordId?: string }> }
-export interface Step { say: string; model?: [string, unknown | ((instructions: string) => unknown)][]; confirmed?: string[]; adds?: Record<string, { group: string; parent?: string; field?: string; value?: string }> }
+export interface Step { say?: string; answer?: boolean; cut?: string; noise?: boolean; silence?: boolean; edit?: { key: string; raw: unknown }; model?: [string, unknown | ((instructions: string) => unknown)][]; confirmed?: string[]; adds?: Record<string, { group: string; parent?: string; field?: string; value?: string }> }
 export interface Scenario { title: string; minutes: number; start: "empty" | "example"; known(view: ApplicationView): Record<string, string | undefined>; needs: string[]; setup(o: Access): Promise<void>; steps: Step[]; pending: RegExp[] }
-export const SCENARIOS: Readonly<Record<"references" | "correction" | "address" | "spelling" | "people", Scenario>>;
+export const SCENARIOS: Readonly<Record<"references" | "correction" | "address" | "spelling" | "people" | "yes_no" | "group" | "interruption" | "manual" | "long", Scenario>>;
+export const COVERAGE: Readonly<Record<string, keyof typeof SCENARIOS>>;
 export function put(o: Access, key: string, raw: unknown): Promise<void>;
 export function keepOnly(o: Access, wanted: (key: string) => boolean): Promise<void>;
 /** One row of application_events. */
 export interface HistoryEvent { type: string; fieldId: string | null; recordId: string | null; revision: number }
-export interface Judge { readonly ids: ReadonlyMap<string, string>; step(step: Pick<Step, "say" | "adds" | "confirmed">, after: ApplicationView, events: readonly HistoryEvent[]): string[] }
+export interface Findings { saves: string[]; missing: string[]; transient: string[] }
+export interface Judge {
+  readonly ids: ReadonlyMap<string, string>; readonly last: Findings;
+  keyFor(name: string): string;
+  waiting(wanted: readonly string[], v: ApplicationView): { missing: string[]; wrong: string[] };
+  accuracy(v: ApplicationView): { expected: number; correct: number };
+  step(step: Step, after: ApplicationView, events: readonly HistoryEvent[]): string[];
+}
 export function createJudge(scenario: Scenario, before: ApplicationView): Judge;
+export const CALLER_LIMITS: { repeatsPerStep: number; repeats: number };
+export interface CallerAccess {
+  say(step: Step, cut?: string): Promise<{ interrupted?: boolean } | void>; noise(): Promise<unknown>; silence(): Promise<number>; edit(key: string, raw: unknown): Promise<unknown>;
+  view(): Promise<ApplicationView>; history(): Promise<readonly HistoryEvent[]>;
+}
+export interface CallerResult {
+  steps: number; turns: number; repeats: number; denials: number; confirmationsAsked: number; saves: string[]; missing: string[]; transient: string[]; problems: string[]; finished: boolean; accuracy: { expected: number; correct: number };
+}
+export function createCaller(scenario: Scenario, judge: Judge, io: CallerAccess, o?: { onStep?: (step: Step, found: Findings) => void; onWrong?: (why: string) => void }): { run(): Promise<void>; result(): Promise<CallerResult> };
 type Event = { kind: string; status?: string | undefined; reason?: string | undefined; code?: string | undefined; items?: string | undefined; model?: string | undefined; effort?: string | undefined };
 export function mustStop(e: Event): string | null;
 export function acceptedKinds(timeline: readonly Event[]): Set<string>;

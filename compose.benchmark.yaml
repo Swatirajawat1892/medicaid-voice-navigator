@@ -1,4 +1,4 @@
-# Databases of the model-benchmark worktree, next to the ones in compose.yaml (docs/MODEL_BENCHMARK.md).
+# Databases of the model-benchmark worktree, next to the ones in compose.yaml (docs/MODEL_BENCHMARKING.md).
 # A project name, ports and a volume of its own: nothing is shared with another checkout. Synthetic data only.
 name: medicaid-benchmark
 

@@ -146,3 +146,7 @@
 | A fallback in the live check is a failure | It works for the caller, but shows nothing about bounded context | Done (TASK-COST-002.1), as the owner required |
 | A configured effort is sent with the session and with every reply | The documentation gives a reply its own default and does not say which comes first | Done (TASK-COST-003), to be checked live |
 | A model or effort the provider does not report is "not verified", and the result does not count | Otherwise a result could be put down to a configuration that was never used | Done (TASK-COST-003) |
+| All new configurations use bounded context; full context is a variant | By arithmetic nothing else reaches the target | Done (TASK-COST-003), as the owner recommended |
+| A wrong proposal that nobody confirmed is reported, and is no failure. This also applies to the live check of bounded context, which failed on it before | The owner's criteria. Read-back and harness are there to catch it | Done (TASK-COST-003) |
+| The synthetic caller looks at what is pending before it says yes | A fixed script would confirm wrong answers, and the model would be blamed for a save the script made | Done (TASK-COST-003), reviewer to confirm |
+| One failed call rejects a configuration; at least 3 calls for each scenario before it passes | Wrong saves in a Medicaid application are not averaged away | Done (TASK-COST-003), **owner to confirm** |

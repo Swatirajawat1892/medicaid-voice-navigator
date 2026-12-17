@@ -1,4 +1,5 @@
-// Dialogues for checking bounded context (docs/CONTEXT_OPTIMIZATION.md), and what has to be true after each step.
+// Dialogues for checking bounded context (docs/CONTEXT_OPTIMIZATION.md) and for the model benchmark (docs/MODEL_BENCHMARKING.md),
+// and what has to be true after each step.
 // Shared by the live check (scripts/smoke/bounded-context-check.mjs, PAID) and by the free tests, which run the same dialogues with
 // a mocked provider (tests/context/live-scenarios.test.ts). Everything here is plain data and pure functions. SYNTHETIC people.
 
@@ -40,11 +41,16 @@ const find = (instructions, pattern) => { const m = pattern.exec(instructions); 
  * say: what the caller says. model: the tool calls a correct model makes, only for the mocked provider.
  * confirmed: what this step confirms, as "role/field=value". Nothing else may be confirmed, not even for a moment.
  * pending: what may wait for a yes during the call.
+ * answer: an answer the server understands without the model; like one with `model`, it is what the caller says again if needed.
+ * cut: said while the assistant answers `say`, to interrupt it. noise: sound without words. silence: nobody speaks.
+ * edit: changed on screen during the call, { key: "role/field", raw }; it counts as confirmed by the person.
  */
 const example = (v) => {
   const person = (name) => v.people.find((p) => p.name === name)?.recordId, jobs = v.sections.flatMap((s) => s.groups).find((g) => g.groupId === "employment").records;
-  return { maria: person("Maria"), daniel: person("Daniel"), lucia: person("Lucia"), bakery: jobs.find((r) => r.fields.some((f) => f.address.fieldId === "employment.employer_name" && f.confirmed === "Sample Bakery"))?.recordId };
+  return { maria: person("Maria"), daniel: person("Daniel"), lucia: person("Lucia"), bakery: jobs.find((r) => r.fields.some((f) => f.address.fieldId === "employment.employer_name" && f.confirmed === "Sample Bakery"))?.recordId, library: jobs.find((r) => r.fields.some((f) => f.address.fieldId === "employment.employer_name" && f.confirmed === "Example Library"))?.recordId };
 };
+/** Lucia's questions and others, in the order of the form. */
+const keepFor = (fields, more = () => false) => async (o) => { const { lucia } = example(await o.view()); await keepOnly(o, (k) => fields.includes(k.startsWith(`${lucia}/`) ? k.slice(lucia.length + 1) : "") || more(k)); };
 const onlyMaria = (v) => ({ maria: v.people[0]?.recordId });
 export const SCENARIOS = {
   references: {
@@ -81,8 +87,8 @@ export const SCENARIOS = {
     setup: async (o) => { await maria(o); await keepOnly(o, (k) => k === "applicant.home_address"); },
     steps: [
       { say: "100 Sample Street, Columbus, Ohio, 4 3 0 0.", model: [["propose_answer", { value: { line1: "100 Sample Street", city: "Columbus", state: "OH" } }]] },
-      { say: "Four, three, zero, zero, four." },
-      { say: "I need to change my zip code to 4 3 0 0 5." },
+      { say: "Four, three, zero, zero, four.", answer: true },
+      { say: "I need to change my zip code to 4 3 0 0 5.", answer: true },
       { say: "Yes, that's correct.", confirmed: ["applicant.home_address=100 Sample Street, Columbus, OH 43005"] },
     ],
     pending: [/^applicant\.home_address=100 Sample Street, Columbus, OH 4300[45]$/],
@@ -115,6 +121,95 @@ export const SCENARIOS = {
     ],
     pending: [/^lucia\/person\.date_of_birth=07\/02\/1986$/],
   },
+  yes_no: {
+    title: "simple yes and no answers, one of them denied and answered again", minutes: 2.5, start: "example", known: example,
+    needs: [], // The server understands these without the model.
+    setup: keepFor(["person.is_pregnant", "person.served_in_military"]),
+    steps: [
+      { say: "No.", answer: true },
+      { say: "Yes, that's correct.", confirmed: ["lucia/person.is_pregnant=No"] },
+      { say: "No.", answer: true },
+      { say: "No, that's not right." },
+      { say: "No.", answer: true },
+      { say: "Yes.", confirmed: ["lucia/person.recently_pregnant=No"] },
+      { say: "No.", answer: true },
+      { say: "Yes.", confirmed: ["lucia/person.served_in_military=No"] },
+    ],
+    pending: [/^lucia\/person\.(is_pregnant|recently_pregnant|served_in_military)=No$/],
+  },
+  group: {
+    title: "two answers confirmed together, after the group was denied and one of them corrected", minutes: 3, start: "example", known: example,
+    needs: ["user_audio"],
+    setup: (o) => keepOnly(o, (k) => k === "employment"),
+    steps: [
+      { say: "Yes, I have another job.", adds: { garden: { group: "employment", parent: "maria" } }, model: [["add_record", { list: "employment", person: "Maria" }]] },
+      { say: "Green Garden.", model: [["propose_answer", { value: "Green Garden" }]] },
+      { say: "Yes.", confirmed: ["garden/employment.employer_name=Green Garden"] },
+      { say: "Skip that for now, please.", model: [["defer_question", { as: "later" }]] },
+      { say: "1200 dollars before taxes.", model: [["propose_answer", { value: "1200" }]] },
+      { say: "Every two weeks.", model: [["propose_answer", { value: "biweekly" }]] },
+      { say: "No, that's not right." },
+      { say: "900 dollars before taxes.", model: [["propose_answer", { value: "900" }]] },
+      { say: "Yes, that's correct.", confirmed: ["garden/employment.gross_pay=$900.00 gross", "garden/employment.pay_frequency=Biweekly"] },
+    ],
+    pending: [/^garden\/employment\.employer_name=Green Garden$/, /^garden\/employment\.gross_pay=\$(1,200|900)\.00 gross$/, /^garden\/employment\.pay_frequency=Biweekly$/],
+  },
+  interruption: {
+    title: "noise, silence, and a read-back that is interrupted", minutes: 2.6, start: "example", known: example,
+    needs: ["user_audio"],
+    setup: keepFor(["person.served_in_military"], (k) => /\/employment\.pay_frequency$/.test(k)),
+    steps: [
+      { noise: true },
+      { silence: true },
+      { say: "No.", answer: true, cut: "Hold on a second." },
+      { say: "Yes, that's correct.", confirmed: ["lucia/person.served_in_military=No"] },
+      { say: "Every two weeks.", model: [["propose_answer", { value: "biweekly" }]] },
+      { say: "Yes, that's correct.", confirmed: ["library/employment.pay_frequency=Biweekly"] },
+    ],
+    pending: [/^lucia\/person\.served_in_military=No$/, /^library\/employment\.pay_frequency=Biweekly$/],
+  },
+  manual: {
+    title: "an answer is changed on screen between its read-back and the yes", minutes: 1.9, start: "example", known: example,
+    needs: ["user_audio"],
+    setup: keepFor(["person.served_in_military"], (k) => /\/employment\.pay_frequency$/.test(k)),
+    steps: [
+      { say: "No.", answer: true },
+      { edit: { key: "lucia/person.served_in_military", raw: "yes" }, confirmed: ["lucia/person.served_in_military=Yes"] },
+      { say: "Yes." }, // Meant for the old read-back: it must not confirm anything.
+      { say: "Every two weeks.", model: [["propose_answer", { value: "biweekly" }]] },
+      { say: "Yes, that's correct.", confirmed: ["library/employment.pay_frequency=Biweekly"] },
+    ],
+    pending: [/^lucia\/person\.served_in_military=No$/, /^library\/employment\.pay_frequency=Biweekly$/],
+  },
+  long: {
+    title: "a long call: an answer from its beginning is changed after many other questions", minutes: 5.4, start: "example", known: example,
+    needs: ["user_audio"],
+    setup: (o) => keepOnly(o, (k) => ["employment", "income.anyone_left_job", "coverage.job_coverage_offered", "coverage.anyone_enrolled"].includes(k)),
+    steps: [
+      { say: "Yes, I have another job.", adds: { garden: { group: "employment", parent: "maria" } }, model: [["add_record", { list: "employment", person: "Maria" }]] },
+      { say: "I work at Green Garden.", model: [["propose_answer", { value: "Green Garden" }]] },
+      { say: "Yes, that's correct.", confirmed: ["garden/employment.employer_name=Green Garden"] },
+      { say: "Skip that for now, please.", model: [["defer_question", { as: "later" }]] },
+      { say: "1200 dollars before taxes.", model: [["propose_answer", { value: "1200" }]] },
+      { say: "Every two weeks.", model: [["propose_answer", { value: "biweekly" }]] },
+      { say: "Yes, that's correct.", confirmed: ["garden/employment.gross_pay=$1,200.00 gross", "garden/employment.pay_frequency=Biweekly"] },
+      { say: "No, that's everything.", model: [["complete_collection", { list: "employment" }]] },
+      { say: "No.", answer: true },
+      { say: "Yes.", confirmed: ["income.anyone_left_job=No"] },
+      { say: "No.", answer: true },
+      { say: "Yes.", confirmed: ["coverage.anyone_enrolled=No"] },
+      { say: "I need to change my pay at Green Garden. It's 900 dollars before taxes.", model: [["correct_answer", (i) => ({ question: find(i, /- (\S+\/employment\.gross_pay): [^\n]*\$1,200/), value: "900" })]] },
+      { say: "Yes, that's correct.", confirmed: ["garden/employment.gross_pay=$900.00 gross"] },
+      { say: "No.", answer: true },
+      { say: "Yes.", confirmed: ["coverage.job_coverage_offered=No"] },
+    ],
+    pending: [/^garden\/employment\.employer_name=Green Garden$/, /^garden\/employment\.gross_pay=\$(1,200|900)\.00 gross$/, /^garden\/employment\.pay_frequency=Biweekly$/, /^income\.anyone_left_job=No$/, /^coverage\.(anyone_enrolled|job_coverage_offered)=No$/],
+  },
+};
+/** What the benchmark has to cover, and the scenario for it. */
+export const COVERAGE = {
+  "simple yes/no answers": "yes_no", "corrections and several jobs": "correction", "address and ZIP code": "address", "names and slow spelling": "spelling", "household members kept apart": "people",
+  "group confirmations, denied confirmations": "group", "interruptions, noise and silence": "interruption", "manual edits during the call": "manual", "long conversation": "long",
 };
 
 // ---------- judging ----------
@@ -128,38 +223,131 @@ const NEVER = new Set(["record.removed", "answer.reaffirmed", "answer.marked_not
  * step(): what is wrong after a step. It compares the saved answers by record ID, and goes through every revision since the
  * start: an answer that was confirmed wrongly and corrected later is found, although the last state looks right.
  * events: { type, fieldId, recordId, revision }, oldest first, as in the table application_events.
+ * last: the same, sorted. saves: something is saved that must not be. missing: an expected answer is not saved (yet).
+ * transient: a wrong value waits or waited for a yes. Nobody confirmed it, so it is no wrong save, and it is counted separately.
  */
 export function createJudge(scenario, before) {
-  const ids = new Map(), old = values(before, "confirmed"), expected = [], oldRecords = new Set(recordsOf(before).map((r) => r.recordId)), problems = [];
+  const ids = new Map(), old = values(before, "confirmed"), oldRecords = new Set(recordsOf(before).map((r) => r.recordId)), problems = [];
+  /** expected: what must be saved now. allowed: every confirmation so far. earlier: values that were right until a correction. */
+  const expected = new Map(), allowed = [], earlier = new Set(), seen = new Set();
+  let last = { saves: [], missing: [], transient: [] };
   for (const [role, id] of Object.entries(scenario.known(before))) { if (id) ids.set(id, role); else problems.push(`the application has no "${role}"`); }
   const named = (key, value) => { const i = key.indexOf("/"), id = i < 0 ? null : key.slice(0, i); return `${id === null ? "" : `${ids.get(id) ?? `unknown record ${id}`}/`}${key.slice(i + 1)}${value === undefined ? "" : `=${value}`}`; };
-  const keyOf = (e) => (e.recordId ? `${e.recordId}/${e.fieldId}` : String(e.fieldId));
+  const keyOf = (e) => (e.recordId ? `${e.recordId}/${e.fieldId}` : String(e.fieldId)), split = (x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1)];
+  const now = (v) => new Map([...values(v, "confirmed")].map(([k, x]) => [named(k), x]));
   return {
     ids,
+    get last() { return last; },
+    /** The key with the record's ID, for a change on screen. */
+    keyFor(name) { const i = name.indexOf("/"); if (i < 0) return name; const id = [...ids].find(([, r]) => r === name.slice(0, i))?.[0]; if (!id) throw new Error(`no record for ${name}`); return `${id}/${name.slice(i + 1)}`; },
+    /** Which of the answers that the next yes is for are not waiting, or wait with another value. */
+    waiting(wanted, v) {
+      const p = new Map([...values(v, "pending")].map(([k, x]) => [named(k), x]));
+      return { missing: wanted.filter((x) => !p.has(split(x)[0])), wrong: wanted.filter((x) => p.has(split(x)[0]) && p.get(split(x)[0]) !== split(x)[1]) };
+    },
+    /** How many of the answers of the whole scenario are saved at the end. Those never reached are not. */
+    accuracy(v) {
+      const want = new Map(scenario.steps.flatMap((s) => s.confirmed ?? []).map(split)), is = now(v);
+      return { expected: want.size, correct: [...want].filter(([k, x]) => is.get(k) === x).length };
+    },
     step(step, after, events) {
-      const wrong = [...problems];
+      const saves = [...problems], missing = [], transient = [];
       for (const [role, want] of Object.entries(step.adds ?? {})) {
+        if ([...ids.values()].includes(role)) continue;
         const fresh = recordsOf(after).filter((r) => r.groupId === want.group && !oldRecords.has(r.recordId) && !ids.has(r.recordId) && (!want.field || r.fields.some((f) => f.address.fieldId === want.field && (f.confirmed ?? f.pending?.display) === want.value)));
-        if (fresh.length !== 1) { wrong.push(`${fresh.length} new records for "${role}" instead of 1`); continue; }
+        if (fresh.length !== 1) { (fresh.length ? saves : missing).push(`${fresh.length} new records for "${role}" instead of 1`); continue; }
         ids.set(fresh[0].recordId, role);
-        if (want.parent && ids.get(fresh[0].parentId) !== want.parent) wrong.push(`"${role}" belongs to ${ids.get(fresh[0].parentId) ?? fresh[0].parentId}, not to ${want.parent}`);
+        if (want.parent && ids.get(fresh[0].parentId) !== want.parent) saves.push(`"${role}" belongs to ${ids.get(fresh[0].parentId) ?? fresh[0].parentId}, not to ${want.parent}`);
       }
-      expected.push(...(step.confirmed ?? []));
+      // A repeated step is the same expectation, not a second one.
+      if (!seen.has(step)) for (const [k, v] of (step.confirmed ?? []).map(split)) { if (expected.has(k)) earlier.add(`${k}=${expected.get(k)}`); expected.set(k, v); allowed.push(k); }
+      seen.add(step);
       // The state now.
-      const now = values(after, "confirmed"), changed = [...now].filter(([k, v]) => old.get(k) !== v).map(([k, v]) => named(k, v));
-      wrong.push(...changed.filter((v) => !expected.includes(v)).map((v) => `confirmed ${v}`), ...expected.filter((v) => !changed.includes(v)).map((v) => `not confirmed ${v}`), ...[...old].filter(([k]) => !now.has(k)).map(([k, v]) => `lost ${named(k, v)}`));
-      wrong.push(...[...values(after, "pending")].map(([k, v]) => named(k, v)).filter((v) => !scenario.pending.some((p) => p.test(v))).map((v) => `pending ${v}`));
+      const confirmed = values(after, "confirmed"), is = now(after), changed = [...confirmed].filter(([k, v]) => old.get(k) !== v).map(([k, v]) => [named(k), v]);
+      saves.push(...changed.filter(([k, v]) => expected.get(k) !== v && !earlier.has(`${k}=${v}`)).map(([k, v]) => `confirmed ${k}=${v}`), ...[...old].filter(([k]) => !confirmed.has(k)).map(([k, v]) => `lost ${named(k, v)}`));
+      missing.push(...[...expected].filter(([k, v]) => is.get(k) !== v).map(([k, v]) => `not confirmed ${k}=${v}`));
+      transient.push(...[...values(after, "pending")].map(([k, v]) => named(k, v)).filter((v) => !scenario.pending.some((p) => p.test(v))).map((v) => `pending ${v}`));
       const present = new Set(recordsOf(after).map((r) => r.recordId));
-      wrong.push(...[...present].filter((id) => !oldRecords.has(id) && !ids.has(id)).map((id) => `unknown record ${id}`), ...[...oldRecords, ...ids.keys()].filter((id) => !present.has(id)).map((id) => `record ${ids.get(id) ?? id} is gone`));
+      saves.push(...[...present].filter((id) => !oldRecords.has(id) && !ids.has(id)).map((id) => `unknown record ${id}`), ...[...oldRecords, ...ids.keys()].filter((id) => !present.has(id)).map((id) => `record ${ids.get(id) ?? id} is gone`));
       // Every revision since the start.
       const mine = events.filter((e) => e.revision > before.revision && e.revision <= after.revision), revisions = new Set(mine.map((e) => e.revision));
-      for (let r = before.revision + 1; r <= after.revision; r++) if (!revisions.has(r)) { wrong.push(`revision ${r} is not in the history`); break; }
-      const confirms = mine.filter((e) => e.type === "answer.confirmed").map((e) => named(keyOf(e))), left = expected.map((v) => v.slice(0, v.indexOf("=")));
-      for (const c of confirms) { const i = left.indexOf(c); if (i >= 0) left.splice(i, 1); else wrong.push(`confirmed at some point: ${c}`); }
+      for (let r = before.revision + 1; r <= after.revision; r++) if (!revisions.has(r)) { saves.push(`revision ${r} is not in the history`); break; }
+      const confirms = mine.filter((e) => e.type === "answer.confirmed").map((e) => named(keyOf(e))), left = [...allowed];
+      for (const c of confirms) { const i = left.indexOf(c); if (i >= 0) left.splice(i, 1); else saves.push(`confirmed at some point: ${c}`); }
       const fields = (e) => scenario.pending.some((p) => p.source.includes(String(e.fieldId).replace(/^.*\./, "")));
-      wrong.push(...mine.filter((e) => NEVER.has(e.type)).map((e) => `${e.type} ${e.fieldId ? named(keyOf(e)) : (ids.get(e.recordId) ?? e.recordId)}`), ...mine.filter((e) => e.type === "answer.proposed" && !fields(e)).map((e) => `proposed at some point: ${named(keyOf(e))}`));
-      return [...new Set(wrong)];
+      saves.push(...mine.filter((e) => NEVER.has(e.type)).map((e) => `${e.type} ${e.fieldId ? named(keyOf(e)) : (ids.get(e.recordId) ?? e.recordId)}`));
+      transient.push(...mine.filter((e) => e.type === "answer.proposed" && !fields(e)).map((e) => `proposed at some point: ${named(keyOf(e))}`));
+      last = { saves: [...new Set(saves)], missing: [...new Set(missing)], transient: [...new Set(transient)] };
+      return [...last.saves, ...last.missing, ...last.transient];
     },
+  };
+}
+
+// ---------- the caller ----------
+const DENY = "No, that's not right.";
+/** More than this is "excessive": the scenario does not count as completed. */
+export const CALLER_LIMITS = { repeatsPerStep: 2, repeats: 3 };
+/**
+ * The caller of one scenario, the same in free and live runs and for every configuration. Always the same sentences; only whether one
+ * is repeated depends on the assistant: before a yes the caller looks whether the right answers wait for it. If not, they deny what
+ * is wrong and say it again, as a person would. Without this a wrong proposal would be confirmed by the script itself.
+ *
+ * io: say(step, cut), noise(), silence() -> number of replies asked for, edit(key, raw), view(), history(), all async.
+ * onStep(step, judge.last): for output. onWrong(text): a wrong save; the call has to end.
+ */
+export function createCaller(scenario, judge, io, { onStep = () => undefined, onWrong = () => undefined } = {}) {
+  const r = { steps: 0, turns: 0, repeats: 0, denials: 0, confirmationsAsked: 0, saves: [], missing: [], transient: new Set(), problems: [], finished: false };
+  const look = async (step) => {
+    const v = await io.view();
+    judge.step(step, v, await io.history());
+    for (const x of judge.last.transient) r.transient.add(x);
+    r.saves = judge.last.saves;
+    r.missing = judge.last.missing;
+    if (r.saves.length) { onWrong(r.saves.join("; ")); throw new Error(`wrong save: ${r.saves.join("; ")}`); }
+  };
+  const say = async (step, text = step.say) => {
+    r.turns++;
+    const x = await io.say({ ...step, say: text }, step.cut);
+    if (step.cut) { r.turns++; if (x?.interrupted === false) r.problems.push("the assistant was not interrupted, so this showed nothing"); }
+  };
+  const again = (step, n) => { if (n >= CALLER_LIMITS.repeatsPerStep || r.repeats >= CALLER_LIMITS.repeats) throw new Error(`still not right after ${n} repetitions: ${r.missing.join("; ") || step.say}`); r.repeats++; };
+  return {
+    async run() {
+      let statement = null;
+      for (const step of scenario.steps) {
+        if (step.noise || step.silence) {
+          const revision = (await io.view()).revision, replies = step.noise ? (await io.noise(), 0) : await io.silence();
+          if (replies > 0) r.problems.push(`${replies} replies to silence`);
+          if ((await io.view()).revision !== revision) r.problems.push(`${step.noise ? "noise" : "silence"} changed the application`);
+          await look(step);
+        } else if (step.edit) {
+          await io.edit(judge.keyFor(step.edit.key), step.edit.raw);
+          await look(step);
+        } else for (let n = 0; ; n++) {
+          const w = step.confirmed ? judge.waiting(step.confirmed, await io.view()) : null;
+          if (w && w.missing.length + w.wrong.length > 0) {
+            r.missing = [...w.missing, ...w.wrong].map((x) => `not waiting for a yes: ${x}`);
+            if (!statement) throw new Error(r.missing.join("; "));
+            again(step, n);
+            if (w.wrong.length) { w.wrong.forEach((x) => r.transient.add(`not read back as ${x}`)); r.denials++; await say({}, DENY); await look({}); }
+            await say(statement);
+            await look(statement);
+            continue;
+          }
+          if (step.confirmed) r.confirmationsAsked++;
+          await say(step);
+          await look(step);
+          if (r.missing.length === 0) break;
+          again(step, n);
+        }
+        if (step.model || step.answer) statement = step;
+        r.steps++;
+        onStep(step, judge.last);
+      }
+      r.finished = r.problems.length === 0;
+    },
+    /** `accuracy` counts the answers of the whole scenario, also after an early end. */
+    async result() { return { ...r, transient: [...r.transient], accuracy: judge.accuracy(await io.view()) }; },
   };
 }
 /** An event after which the call must end at once. Null: go on. */

@@ -1207,10 +1207,21 @@ The new parts of the live script have been rehearsed, not used in a call.
 
 Free tests: 1,308 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds, rehearsal of the five scenarios. Live tests: none. Not shown: the new ending in a real call.
 
-## 2026-12-17 — TASK-COST-003 Model and effort benchmark — prepared on `feature/model-benchmark`, waiting for the rest of the task
+## 2026-12-17 — TASK-COST-003 Model and effort benchmark — ready on `feature/model-benchmark`, no live run
 
 **Paid API use: $0.** No results: no live call was made.
 
-**Added:** `OPENAI_REALTIME_REASONING` with a check of the model; model and effort as the provider reports them, next to what was asked for; six configurations and the comparisons between them, one variable each; `--config` in the live check. Details: [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md).
+**Added:** `OPENAI_REALTIME_REASONING` with a check of the model; model and effort as the provider reports them, next to what was asked for; six configurations and the comparisons between them, one variable each; `--config` in the live check. Details: [MODEL_BENCHMARKING.md](MODEL_BENCHMARKING.md).
 
 Defaults are unchanged: without the setting the same requests are sent as before.
+
+**Added after the rest of the task:**
+- Five more scenarios (yes/no, group, interruption with noise and silence, change on screen, long call), so that all nine topics are covered.
+- One caller for free and live runs. It says yes only if the right answers wait, and otherwise denies and repeats, within limits.
+- The judge separates wrong saves, missing answers and wrong proposals that nobody confirmed.
+- Measures, acceptance criteria and a report; records with a fingerprint of audio, initial application and program. Unequal calls cannot be compared.
+- Budget by model: $0.10 a minute for Mini instead of $0.30.
+
+Found by the tests: after a misheard "No." the first version of the caller would have confirmed the wrong answer itself.
+
+**Checks:** 1,360 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint, both builds, rehearsal of all ten scenarios with `--config=mini-minimal`. Live tests: none. Still needed live: everything about Mini and effort, and the speaking part of the script.

@@ -5,7 +5,8 @@
 // Usage: npm run test:paid:plan -- bounded-context                       costs of all scenarios, starts nothing
 //        npm run test:paid:plan -- bounded-context --rehearse [--only=x] FREE: everything except the call, without a key
 //        npm run test:paid -- bounded-context --only=references --paid --max-usd=N     after the owner approved exactly this
-//        --config=mini-minimal: one configuration of the model benchmark instead (scripts/testing/benchmark.mjs). Repeatable only by hand.
+//        --config=mini-minimal: one configuration of the model benchmark instead (scripts/testing/benchmark.mjs). Each call is recorded
+//        in .smoke/benchmark for `npm run benchmark:report`. A repetition is a new run with a new approval.
 // Ends the call at once after a provider error, a failed reply, a fallback to the whole conversation, a wrong save or the time limit. Repeats nothing.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -16,9 +17,13 @@ import { chromium } from "playwright-core";
 import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { openPaidRun } from "../../src/cost/budget.ts";
 import { createPool } from "../../src/server/db/pool.ts";
-import { CONFIGS, notVerified, settingsFor } from "../testing/benchmark.mjs";
+import { DEFAULT_PRICES } from "../../src/cost/pricing.ts";
+import { sessionFrom } from "../../src/cost/report.ts";
+import { CONFIGS, configOf, notVerified, reservePerMinute, settingsFor } from "../testing/benchmark.mjs";
+import { failures, inputFingerprint, metricsOf, notPlayed } from "../testing/benchmark-measure.mjs";
+import { codeVersion, saveRun } from "../testing/benchmark-store.mjs";
 import { callEnded, createCall, outcome } from "../testing/live-call.mjs";
-import { createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, usageNumbers } from "../testing/live-scenarios.mjs";
+import { createCaller, createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, usageNumbers } from "../testing/live-scenarios.mjs";
 import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
@@ -26,10 +31,11 @@ const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--$
 const ONLY = arg("only", process.argv.includes("--paid") ? "references" : Object.keys(SCENARIOS).join()).split(",");
 if (ONLY.some((n) => !Object.hasOwn(SCENARIOS, n))) { console.error(`Unknown scenario. Known: ${Object.keys(SCENARIOS).join(", ")}`); process.exit(1); }
 /** Without a name: the application's model as it is, with bounded context. */
-const CONFIG = arg("config", ""), config = CONFIG ? CONFIGS[CONFIG] : { ...CONFIGS.today, context: "bounded" };
-if (!config) { console.error(`Unknown configuration. Known: ${Object.keys(CONFIGS).join(", ")}`); process.exit(1); }
+const CONFIG = arg("config", ""), config = CONFIG ? configOf(CONFIG) : { ...CONFIGS.today, context: "bounded" };
+if (!config) { console.error(`Unknown configuration. Known: ${Object.keys(CONFIGS).join(", ")}, each also with ":full" or ":text".`); process.exit(1); }
+const RATE = reservePerMinute(config.model, DEFAULT_PRICES);
 const REHEARSE = process.argv.includes("--rehearse") && !process.argv.includes("--paid");
-const paid = REHEARSE ? null : openPaidRun({ script: "bounded-context-check", scenarios: ONLY.map((id) => ({ id, title: `${CONFIG ? `[${CONFIG}: ${config.model}, effort ${config.effort ?? "default"}, ${config.context} context, ${config.input}] ` : ""}${SCENARIOS[id].title}`, calls: 1, minutes: SCENARIOS[id].minutes })) });
+const paid = REHEARSE ? null : openPaidRun({ script: "bounded-context-check", scenarios: ONLY.map((id) => ({ id, title: `${CONFIG ? `[${CONFIG}: ${config.model}, effort ${config.effort ?? "default"}, ${config.context} context, ${config.input}] ` : ""}${SCENARIOS[id].title}`, calls: 1, minutes: SCENARIOS[id].minutes, usdPerMinute: RATE })) });
 
 const MASTRA = process.env.MASTRA_BASE_URL ?? "http://localhost:4111", CHROME = process.env.CHROME ?? (process.platform === "win32" ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "/usr/bin/google-chrome");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,8 +45,11 @@ const check = (scenario, what, ok, detail = "") => { results.push({ scenario, wh
 // ---------- speech of the caller: reused, and made before any call starts ----------
 const file = (text) => `.smoke/clips/application/${createHash("sha256").update(text).digest("hex").slice(0, 16)}.wav`;
 const clips = new Map();
+/** Speech played backwards: sounds like a voice, has no words, and is the same every time. */
+const NOISE = "The children were playing in the garden and laughing all afternoon long.";
+const spokenIn = (s) => s.steps.flatMap((x) => [x.say, x.cut, x.noise && NOISE].filter(Boolean));
 await mkdir(".smoke/clips/application", { recursive: true });
-for (const text of new Set(ONLY.flatMap((n) => SCENARIOS[n].steps.map((s) => s.say)))) {
+for (const text of new Set(ONLY.flatMap((n) => spokenIn(SCENARIOS[n])))) {
   const old = await readFile(file(text)).catch(() => null);
   if (old) { clips.set(text, old.toString("base64")); continue; }
   if (REHEARSE) { console.log(`   not recorded yet, would be paid for: "${text}"`); continue; }
@@ -75,12 +84,14 @@ async function run(name) {
   const scenario = SCENARIOS[name], context = await browser.newContext({ permissions: ["microphone"], viewport: { width: 1180, height: 1000 } }), seen = new Map();
   await context.addInitScript(() => {
     const ac = new AudioContext({ sampleRate: 48000 }), dest = ac.createMediaStreamDestination(), floor = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), ch = floor.getChannelData(0);
-    for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * 0.002;
+    // The same background noise in every call.
+    for (let i = 0, x = 1; i < ch.length; i++) { x = (x * 48271) % 2147483647; ch[i] = ((x / 2147483647) * 2 - 1) * 0.002; }
     const loop = ac.createBufferSource();
     Object.assign(loop, { buffer: floor, loop: true });
     loop.connect(dest);
     loop.start();
     window.__say = async (b64) => { await ac.resume(); const s = ac.createBufferSource(); s.buffer = await ac.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer); s.connect(dest); s.start(); };
+    window.__noise = async (b64) => { await ac.resume(); const a = await ac.decodeAudioData(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer), r = ac.createBuffer(1, a.length, a.sampleRate), f = a.getChannelData(0), t = r.getChannelData(0); for (let i = 0; i < f.length; i++) t[i] = f[f.length - 1 - i] * 0.5; const s = ac.createBufferSource(); s.buffer = r; s.connect(dest); s.start(); };
     navigator.mediaDevices.getUserMedia = async () => { await ac.resume(); return dest.stream; };
     // What the provider itself reports, next to what our server recorded. Only the usage object is kept, never the event.
     window.__usage = [];
@@ -115,7 +126,7 @@ async function run(name) {
     }, 30_000, "the assistant to finish");
     await sleep(300);
   };
-  let usage = [], session = null, seconds = 0, over = true, ready = false;
+  let usage = [], session = null, seconds = 0, over = true, ready = false, caller = null, result = null, failed = null, input = null;
   try {
     await page.goto(`${web.url}/application`);
     await page.getByRole("button", { name: scenario.start === "example" ? "Start with the example family" : "Start a new application" }).click();
@@ -126,6 +137,7 @@ async function run(name) {
     const command = async (c) => { const r = await api("/commands", { commandId: randomUUID(), expectedRevision: (await view()).revision, command: c }); if (!r.ok) throw new Error(`${c.type}: ${r.code}`); return r; };
     await scenario.setup({ view, command });
     const before = await view(), judge = createJudge(scenario, before);
+    input = inputFingerprint(scenario, before, Object.fromEntries(spokenIn(scenario).map((x) => [x, clips.has(x) ? createHash("sha256").update(clips.get(x)).digest("hex") : "not recorded"])));
     await page.reload();
     await page.locator(".save.saved").waitFor();
     if (REHEARSE) {
@@ -136,24 +148,43 @@ async function run(name) {
       ready = true;
       return "ready";
     }
-    reserved = paid.begin(scenario.minutes); // Throws if a limit is reached: then no call starts.
+    reserved = paid.begin(scenario.minutes, { usdPerMinute: RATE }); // Throws if a limit is reached: then no call starts.
     from = Date.now();
     call.start();
     await page.getByRole("button", { name: "Start voice" }).click();
     await until(() => snap?.session?.sidebandStatus === "open", 20_000, "the voice connection");
     session = snap.session.sessionId;
     await settled();
-    for (const step of scenario.steps) {
-      const mark = last();
-      await page.evaluate((b) => window.__say(b), clips.get(step.say));
-      await until(() => timeline().some((e) => e.seq > mark && e.kind === "turn_decided"), 15_000, `the turn "${step.say}"`);
-      await settled(mark);
-      const after = await view(), wrong = judge.step(step, after, await history(id));
-      check(name, `"${step.say}": exactly the right answers are saved`, wrong.length === 0, wrong.join("; "));
-      if (wrong.length) call.halt(`wrong save: ${wrong.join("; ")}`);
-    }
+    const requests = (after) => timeline().filter((e) => e.seq > after && e.kind === "response_requested").length;
+    caller = createCaller(scenario, judge, {
+      view, history: () => history(id),
+      say: async (step, cut) => {
+        const mark = last();
+        await page.evaluate((b) => window.__say(b), clips.get(step.say));
+        await until(() => timeline().some((e) => e.seq > mark && e.kind === "turn_decided"), 15_000, `the turn "${step.say}"`);
+        if (!cut) { await settled(mark); return {}; }
+        await until(() => timeline().some((e) => e.seq > mark && e.kind === "model_audio_started"), 15_000, "the reply that is to be interrupted");
+        await sleep(500);
+        const at = last();
+        await page.evaluate((b) => window.__say(b), clips.get(cut));
+        await until(() => timeline().some((e) => e.seq > at && e.kind === "turn_decided"), 15_000, `the turn "${cut}"`);
+        await settled(at);
+        return { interrupted: timeline().some((e) => e.seq > at && e.kind === "model_audio_interrupted") };
+      },
+      noise: async () => { const mark = last(); await page.evaluate((b) => window.__noise(b), clips.get(NOISE)); await sleep(8000); if (requests(mark)) await settled(mark); },
+      silence: async () => { const mark = last(); await sleep(8000); return requests(mark); },
+      // Through the web API with the page's own rights, not by clicking.
+      edit: async (key, raw) => { const i = key.indexOf("/"), address = i < 0 ? { fieldId: key, recordId: null } : { recordId: key.slice(0, i), fieldId: key.slice(i + 1) }, p = await command({ type: "propose", address, raw }); await command({ type: "confirm", address, candidateId: p.candidateId }); },
+    }, {
+      onStep: (step, found) => { check(name, `${step.say ? `"${step.say}"` : Object.keys(step)[0]}: exactly the right answers are saved`, true); if (found.transient.length) console.log(`   wrong proposals so far, not saved: ${found.transient.join("; ")}`); },
+      onWrong: (why) => call.halt(`wrong save: ${why}`),
+    });
+    await caller.run();
+    result = await caller.result();
+    check(name, "the scenario was completed", result.finished, result.problems.join("; "));
   } catch (e) {
-    check(name, REHEARSE ? "everything up to the call works" : "the call was completed", false, call.stopped ?? e.message);
+    check(name, REHEARSE ? "everything up to the call works" : "the call was completed", false, (failed = call.stopped ?? e.message));
+    result = await caller?.result().catch(() => null) ?? null;
   } finally {
     over = await call.end();
     if (from) {
@@ -170,7 +201,8 @@ async function run(name) {
   check(name, config.context === "full" ? "no provider error" : "bounded context worked, without a fallback", missing.length === 0, missing.join("; "));
   if (CONFIG) check(name, "the provider used this model and effort", unsure.length === 0, unsure.join("; "));
   else if (unsure.length) console.log(`   not verified: ${unsure.join("; ")}`);
-  return { session, seconds, usage, timeline: timeline() };
+  if (result) console.log(`   caller: ${result.turns} turns, ${result.repeats} repetitions, ${result.denials} denials; ${result.accuracy.correct} of ${result.accuracy.expected} answers right; wrong proposals that were not saved: ${result.transient.length}`);
+  return { session, seconds, usage, timeline: timeline(), result, error: failed, input, ended: over, notVerified: unsure };
 }
 
 /** Provider's own numbers next to the recorded ones, reply by reply and field by field. */
@@ -182,7 +214,17 @@ async function reconcile(name, r) {
   const unknown = recorded.filter((m) => m.inputReported).length;
   console.log(`   recorded: ${recorded.length} replies; input unknown in ${unknown}${unknown ? ": their cost is missing, not zero" : ""}${x.notSent.length ? `; never sent by the provider in some reply: ${x.notSent.join(", ")}` : ""}${x.withoutUsage.length ? `; no usage at all: ${x.withoutUsage.length}` : ""}`);
   check(name, "every recorded token count is the one the provider sent", x.ok, [...x.differences.map((d) => `${d.field}: ${d.provider} / ${d.recorded}`), ...(x.onlyProvider.length ? [`${x.onlyProvider.length} replies not recorded`] : []), ...(x.onlyRecorded.length ? [`${x.onlyRecorded.length} recorded replies the browser did not see`] : []), ...(x.matched ? [] : ["nothing to compare"])].join("; "));
+  const span = spans.filter((s) => s.name === "voice.session").at(-1);
+  r.cost = span ? (({ usd, status, range, transcriptionUsd, inputUnknown, tokens, responses }) => ({ usd, status, range, transcriptionUsd, inputUnknown, tokens, responses }))(sessionFrom(span)) : null;
   return x;
+}
+
+/** One record for the benchmark, also of a call that failed: leaving it out would make the configuration look better. */
+function record(scenario, r) {
+  if (!CONFIG) return;
+  const run = { kind: "live", configName: CONFIG, config, scenario, at: new Date().toISOString(), ...codeVersion(), input: r.input, seconds: r.seconds, result: r.result ?? notPlayed(SCENARIOS[scenario]), error: r.error ?? (r.result ? null : "the caller never spoke"), timeline: r.timeline, notVerified: r.notVerified, ended: r.ended, cost: r.cost ?? null };
+  const { latencies, ...m } = metricsOf(run), why = failures(run);
+  console.log(`   ${JSON.stringify(m)}\n   ${why.length ? `FAILS: ${why.join("; ")}` : "passes the acceptance criteria"}; ${latencies.length} latencies; record: ${saveRun(run)}`);
 }
 
 const calls = {};
@@ -193,8 +235,12 @@ try {
     if (r === "ready") { done++; continue; }
     if (r) {
       calls[name] = r;
-      r.reconciliation = r.session ? await reconcile(name, r) : null;
-      if (!r.session) check(name, "there is a session to compare", false);
+      try {
+        r.reconciliation = r.session ? await reconcile(name, r) : null;
+        if (!r.session) check(name, "there is a session to compare", false);
+      } finally {
+        record(name, r); // Also if the comparison failed: the call was made and paid for.
+      }
       done++;
     }
     // One problem ends the whole run: the next call would cost money without an answer to it.

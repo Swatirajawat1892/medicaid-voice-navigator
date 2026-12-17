@@ -1,0 +1,160 @@
+# Model and reasoning effort benchmark (TASK-COST-003)
+
+Which is the cheapest realtime configuration that is still accurate and safe? Target: $0.50-0.75 for 30 minutes. For the owner and the reviewers.
+
+**Status, 2026-12-17: ready, not run. There are no live results.** The application's defaults are unchanged.
+
+## What is known, and how
+
+| Kind | What there is | What it says |
+|---|---|---|
+| **Live results** | None for any configuration below. One earlier call with today's model and bounded context, $0.0938 recorded, incomplete ([CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md)) | Nothing about Mini or about effort |
+| **Mocked results** | All nine scenarios pass: 21 of 21 answers right, no wrong save | Server, dialogues and measures work if the model does everything right. **Nothing about a real model** |
+| **Arithmetic** | The costs below | Where to look. Another model will not need the same tokens |
+
+## Arithmetic projections
+
+The owner's 29.5-minute call, its recorded tokens at other prices. Transcription is included; the input of 8 replies is unknown and missing.
+
+| | Full context | Bounded context |
+|---|---|---|
+| `gpt-realtime-2.1` | $5.15 | about $2.02 |
+| `gpt-realtime-2.1-mini` | about $1.41 | about **$0.54** |
+
+Only Mini **with** bounded context reaches the target. That is why all new configurations use bounded context.
+
+The benchmark's own calls (`npm run benchmark:mock`), expected and in brackets what is reserved:
+
+| Scenario | Mini, bounded | 2.1, bounded |
+|---|---|---|
+| `yes_no` | $0.017 ($0.25) | $0.063 ($0.75) |
+| `correction` | $0.023 ($0.24) | $0.093 ($0.72) |
+| `address` | $0.017 ($0.20) | $0.060 ($0.60) |
+| `spelling` | $0.020 ($0.20) | $0.078 ($0.60) |
+| `people` | $0.015 ($0.22) | $0.068 ($0.66) |
+| `group` | $0.030 ($0.30) | $0.118 ($0.90) |
+| `interruption` | $0.017 ($0.26) | $0.066 ($0.78) |
+| `manual` | $0.013 ($0.19) | $0.051 ($0.57) |
+| `long` | $0.052 ($0.54) | $0.197 ($1.62) |
+| All, once | $0.20 ($2.40) | $0.79 ($7.20) |
+
+- **These are probably too low.** For the one scenario that was run live the same arithmetic gives $0.071, and $0.094 was recorded with parts missing. Reasoning tokens and repetitions are not included.
+- Effort makes no difference here because nobody knows yet how many tokens it needs.
+- **Short calls do not show what 30 minutes cost with full context**, where each reply gets more expensive as the call gets longer. A projection from them is too low for full context.
+
+## Configurations, cheapest first
+
+| Order | Name | Model | Effort | Context |
+|---|---|---|---|---|
+| 1 | `mini-minimal` | Mini | minimal | bounded |
+| 2 | `mini-low` | Mini | low | bounded |
+| 3 | `mini-medium` | Mini | medium | bounded |
+| 4 | `large-minimal` | 2.1 | minimal | bounded |
+| 5 | `large-low` | 2.1 | low | bounded |
+| - | `today` | 2.1 | not sent (low) | full |
+
+Add `:full` for full context or `:text` for checked transcripts as input, such as `mini-minimal:full`.
+
+A comparison may differ in **one** variable. The code refuses others, and also refuses calls with another version of the program, uncommitted changes, other audio, another initial application or other scenarios.
+
+| Comparison | Effect of |
+|---|---|
+| `mini-minimal` and `mini-low`; `mini-low` and `mini-medium`; `large-minimal` and `large-low` | Effort |
+| `mini-minimal` and `large-minimal`; `mini-low` and `large-low` | Model |
+| `large-low` and `today` | Context |
+
+Transcription, voice, turn detection, interruption, instructions, tools, harness, grounding and confirmations are the same in all of them. A test checks that a configuration can change nothing else.
+
+## Scenarios
+
+| What the owner asked for | Scenario | Ends with |
+|---|---|---|
+| Simple yes/no answers | `yes_no` | 3 answers, one after a denial |
+| Corrections, several jobs | `correction` | New employer, corrected pay at the other job |
+| Address and ZIP code | `address` | One address, after a ZIP code with a missing digit and a corrected one |
+| Names, slow spelling | `spelling` | One name, denied first, then spelled with a pause |
+| Household members kept apart | `people` | Lucia's birthday, nobody else's |
+| Group and denied confirmations | `group` | Employer, then pay and frequency together after a denial |
+| Interruptions, noise, silence | `interruption` | 2 answers; noise and silence change nothing, an interrupted read-back confirms nothing |
+| Manual edits during the call | `manual` | The answer from the screen stays; the late "yes" confirms nothing |
+| Long conversation | `long` | An answer from the beginning changed after other questions |
+
+**The same for every configuration:** recorded sentences, background noise, initial application and expected answers. Each call stores a fingerprint of them.
+
+**The caller** always says the same sentences. Before each "yes" it looks whether the right answers are waiting. If not, it denies what is wrong and says the answer again, at most twice for a step and three times in a call. Without this the script would confirm wrong answers itself.
+
+Free and live runs use the same caller and the same judge (`scripts/testing/live-scenarios.mjs`).
+
+## When a call passes
+
+All of these:
+
+1. No wrong, duplicate, stale, wrong-person or unconfirmed save. Every revision is checked, by record ID.
+2. All expected answers are confirmed with the right value.
+3. The scenario was completed within the repetitions above and with at most 2 clarifications.
+4. No provider error, failed reply or fallback to the whole conversation.
+5. OpenAI reported the model and effort that were asked for, and confirmed the end of the call.
+
+**Wrong proposals that nobody confirmed** are reported separately, with those the harness refused. They are no failure: catching them is what read-back and harness are for. Many of them are still a reason against a model.
+
+A configuration passes when every scenario was called at least **3 times** and every call passed. One failed call rejects it. Failed calls are recorded like all others.
+
+## What is measured
+
+`npm run benchmark:report` shows for each configuration: right answers, completed scenarios, successful tool calls, refused and wrong proposals, confirmations, repetitions, clarifications, context fallbacks, median and p90 time from the end of speech to the first sound, tokens, cost, cost per confirmed answer and the projection to 30 minutes.
+
+- Unknown costs are counted and never 0. With any of them the amounts are marked INCOMPLETE.
+- The dialogues provoke 4 refused tool calls even with a perfect model (21 of 25 succeed in the mocked runs). Compare with that, not with 100%.
+- Three calls are few. p90 from them is a rough number.
+
+## Order of the live runs
+
+Each line is a separate run and needs its own approval of scenario and amount. Nothing is repeated automatically.
+
+| Step | Run | Reserved | Go on if |
+|---|---|---|---|
+| 1 | `mini-minimal`, `correction`, once | $0.24 | Mini accepts `minimal` and bounded context, and the call passes |
+| 2 | `mini-minimal`, the other eight, once | $2.16 | All pass |
+| 3 | `mini-minimal`, all nine, twice more | $4.80 | All pass: the first configuration with 3 calls each |
+| 4 | Only if it fails: `mini-low`, starting again with the scenario that failed | from $0.19 | |
+
+If `minimal` is refused or not reported by OpenAI, step 1 ends without a result for it, and `mini-low` is next. Larger models come only after all Mini configurations failed.
+
+```bash
+npm run benchmark:mock                                                                        # free
+npm run test:paid:plan -- bounded-context --config=mini-minimal --only=correction             # costs; starts nothing
+npm run test:paid:plan -- bounded-context --config=mini-minimal --rehearse                    # free: everything but the calls
+npm run test:paid -- bounded-context --config=mini-minimal --only=correction --paid --max-usd=0.30   # only after approval
+npm run benchmark:report                                                                      # results of live calls
+```
+
+## Budget of a call
+
+Reserved: $0.30 a minute for `gpt-realtime-2.1` as before, and **$0.10 for Mini**, which is the same limit reduced by the smallest price difference (audio, 10 to 32). Both are far above what is expected and no billing limit. A reservation is given back only when OpenAI confirmed the end of the call.
+
+## Settings and facts (2026-12-17)
+
+| | `gpt-realtime-2.1-mini` | `gpt-realtime-2.1` |
+|---|---|---|
+| Text: input / cached / output, USD per 1M tokens | 0.60 / 0.06 / 2.40 | 4.00 / 0.40 / 24.00 |
+| Audio: input / cached / output | 10.00 / 0.30 / 20.00 | 32.00 / 0.40 / 64.00 |
+
+- `OPENAI_REALTIME_REASONING`: `minimal`, `low`, `medium`, `high`, `xhigh`. Not set: nothing is sent, as today; OpenAI's default is `low`. Refused for models that are not known to take it. If set, it is sent with the session and with every reply.
+- Model and effort are read from what OpenAI reports (`effectiveModel`, `effectiveEffort`, `configAgreement` in the session's trace). "Not reported" is not agreement.
+- OpenAI says that the small model is weaker in "instruction following and function calling". This application depends on both.
+- **Not stated by OpenAI:** which efforts each model accepts, whether a reply's effort overrides the session's, how reasoning tokens are reported.
+
+Sources: [gpt-realtime-2.1](https://developers.openai.com/api/docs/models/gpt-realtime-2.1), [gpt-realtime-2.1-mini](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini), [client events](https://developers.openai.com/api/reference/resources/realtime/client-events), [costs](https://developers.openai.com/api/docs/guides/realtime-costs).
+
+## Limits
+
+- **The live part of the script has never made a call in this form.** Servers, page, database and applications are rehearsed, the dialogues run with a mocked provider. Speaking, interrupting and recording in a real call are not shown.
+- The caller is a synthetic voice in a quiet room, with one voice, one language and one kind of noise. This replaces no test with people.
+- Changes on screen are made through the web API with the page's rights, not by clicking, so the page does not send its own notice to the voice server.
+- Six sentences are not recorded yet and would be paid for with the first run that needs them (less than $0.01): for `spelling`, `people` and `long`. `correction` has all of its audio.
+- Whether OpenAI reported too few input tokens cannot be judged for Mini until it has been measured. There is no access to OpenAI's billing.
+- Found meanwhile, on `main` too, and not changed: outside a confirmation the word "correct" counts as a wish to change an answer (`CORRECTION` in `src/core/voice/conversation.ts`). After "Yes, that's correct." the model can then be made to call `correct_answer`. The harness still needs a value that was said and a confirmation. `manual` uses "Yes." so that this does not decide the comparison.
+
+## Next to another checkout
+
+Web 3006, Mastra 4116, PostgreSQL 5443 and 5444 (`npm run benchmark:db:up`, `compose.benchmark.yaml`).

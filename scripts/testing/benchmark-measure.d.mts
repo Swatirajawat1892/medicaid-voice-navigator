@@ -1,0 +1,32 @@
+import type { ApplicationView } from "../../src/core/application/view";
+import type { Config } from "./benchmark.mjs";
+import type { CallerResult, Scenario } from "./live-scenarios.mjs";
+
+export interface TimelineEvent { kind: string; status?: string | undefined; reason?: string | undefined; code?: string | undefined; toolName?: string | undefined; sinceSpeechStoppedMs?: number | undefined }
+export interface Run {
+  kind: "live" | "mocked"; configName: string; config: Config; scenario: string; at: string;
+  /** Version of src, forms and the test scripts. */
+  code: string; codeDirty: boolean;
+  /** inputFingerprint. */
+  input: string;
+  seconds: number; result: CallerResult; error: string | null; timeline: readonly TimelineEvent[]; notVerified: string[]; ended: boolean;
+  /** Null: nothing is known about the cost. Never 0. */
+  cost: { usd: number | null; status: string; inputUnknown: number | null; tokens: Record<string, number> | null; transcriptionUsd?: number | null } | null;
+}
+export const MAX_CLARIFICATIONS: number;
+export const MIN_RUNS: number;
+export function inputFingerprint(scenario: Scenario, view: ApplicationView, audio: Readonly<Record<string, string>>): string;
+export function notPlayed(scenario: Scenario): CallerResult;
+export interface Metrics {
+  completed: boolean; expected: number; correct: number; toolCalls: number; toolCallsDone: number; rejectedProposals: number; rejectedWhy: string[]; confirmationsAsked: number; readBacks: number; saved: number;
+  repeats: number; denials: number; clarifications: number; fallbacks: number; latencies: number[]; transient: string[]; saves: string[];
+}
+export function metricsOf(run: Run): Metrics;
+export function failures(run: Run): string[];
+export interface Summary {
+  kind: string; configName: string; runs: number; completed: number; expected: number; correct: number; wrongSaves: number; toolCalls: number; toolCallsDone: number; rejectedProposals: number; transient: number;
+  confirmationsAsked: number; saved: number; repeats: number; clarifications: number; fallbacks: number; medianMs: number | null; p90Ms: number | null; latencies: number; tokens: Record<string, number>;
+  usd: number | null; perConfirmed: number | null; per30Minutes: number | null; withoutCost: number; incompleteCost: number; inputUnknown: number; scenarios: Record<string, string>; failed: { scenario: string; at: string; why: string[] }[]; verdict: string;
+}
+export function summarize(runs: readonly Run[]): Summary;
+export function assertComparable(a: readonly Run[], b: readonly Run[]): keyof Config;
