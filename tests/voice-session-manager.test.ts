@@ -1,3 +1,4 @@
+import { callEnded } from "../scripts/testing/live-call.mjs";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import { createExecutor } from "@/core/harness/executor";
@@ -25,7 +26,7 @@ class FakeSocket extends EventEmitter implements SidebandSocket {
   }
 }
 
-function setup(opts: { maxActiveSessions?: number; failCreate?: boolean } = {}) {
+function setup(opts: { maxActiveSessions?: number; failCreate?: boolean; hangupError?: Error } = {}) {
   const repo = new InMemoryApplicationStateRepository();
   const sockets: FakeSocket[] = [];
   const calls: { sdp: string; session: unknown }[] = [];
@@ -38,6 +39,7 @@ function setup(opts: { maxActiveSessions?: number; failCreate?: boolean } = {}) 
     },
     async hangup(callId) {
       hangups.push(callId);
+      if (opts.hangupError) throw opts.hangupError;
     },
     openSideband() {
       const s = new FakeSocket();
@@ -123,6 +125,16 @@ describe("VoiceSessionManager", () => {
     expect(hangups).toEqual(["rtc_test123"]);
     expect(sockets[0]!.closed).toBe(true);
     expect((await mgr.snapshot(s)).session).toMatchObject({ status: "ended", endReason: "client_end" });
+  });
+
+  it.each([["accepted", undefined, true], ["already over", Object.assign(new Error("x"), { status: 404 }), true], ["server error", Object.assign(new Error("x"), { status: 500 }), false], ["no network", new Error("x"), false]])("says whether the provider confirmed the end: %s (paid scripts depend on it)", async (_, hangupError, confirmed) => {
+    const { mgr } = setup({ hangupError });
+    const c = await mgr.create(), s = mgr.authorize(c.sessionId, c.sessionToken);
+    await mgr.startCall(s, "v=0\r\noffer");
+    expect(callEnded(await mgr.snapshot(s))).toBe(false);
+    await mgr.end(s, "client_end");
+    expect((await mgr.snapshot(s)).session.status).toBe("ended"); // in every case, so this is no proof
+    expect(callEnded(await mgr.snapshot(s))).toBe(confirmed);
   });
 
   it("reconnects the sideband after an unexpected close, up to the limit", async () => {

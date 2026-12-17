@@ -43,7 +43,7 @@ describe("telemetry", () => {
     const session = async (m: "full" | "bounded") => { const c = await call(m); o!.stop(); return { ...sessionFrom({ startedAt: "2026-12-17T05:00:00Z", metadata: c.named("voice.session")[0]!.metadata }), traffic: "human" as const }; };
     const text = costReport([await session("full"), await session("bounded")], { title: "x", sessionsPerMonth: 1 });
     expect(text).toMatch(/context full: 1 sessions, average \$/);
-    expect(text).toMatch(/context bounded: 1 sessions, .*largest input 5000 tokens; whole conversation in 1 of 4 replies \(asks_about_conversation 1\)/);
+    expect(text).toMatch(/context bounded: 1 sessions, .*largest reported input 5000 tokens; whole conversation in 1 of 4 replies \(asks_about_conversation 1\)/);
   });
 });
 

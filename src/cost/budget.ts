@@ -48,10 +48,11 @@ export interface LedgerLine {
   at: string;
   script: string;
   component: "assistant_and_transcription" | "synthetic_caller" | "evaluation";
-  state: "reserved" | "done";
+  /** "unconfirmed": nobody could tell whether the call is over. `usd` is then at least what was reserved. */
+  state: "reserved" | "done" | "unconfirmed";
   usd: number;
 }
-/** A call that never reported back keeps its full reservation. */
+/** A call that never reported back, or whose end was not confirmed, keeps its full reservation. */
 export function spent(lines: readonly LedgerLine[], since: Date): number {
   const last = new Map<string, LedgerLine>();
   for (const l of lines) if (Date.parse(l.at) >= since.getTime() && last.get(l.id)?.state !== "done") last.set(l.id, l);
@@ -122,6 +123,7 @@ export class PaidRun {
   private readonly startedAt: number;
   private readonly open = new Map<string, { at: number; reserved: number; component: LedgerLine["component"] }>();
   private readonly mine = new Set<string>();
+  private unconfirmed = 0;
   private calls = 0;
   private retries = 0;
   private readonly lockWaitMs: number;
@@ -157,6 +159,8 @@ export class PaidRun {
   }
   /** Before every paid call. Reserves its expected cost; throws instead of going over a limit. */
   begin(minutes: number, o: { retry?: boolean; component?: LedgerLine["component"] } = {}): string {
+    // It may still be running and costing money, so nothing is started next to it.
+    if (this.unconfirmed > 0) throw new PaidLimitError("CALL_NOT_ENDED", "The end of an earlier call of this run was not confirmed. Nothing new is started.");
     if (o.retry && this.retries >= this.limits.maxRetries) throw new PaidLimitError("RETRY_LIMIT", `No more repetitions: ${this.limits.maxRetries} allowed.`);
     if (this.calls >= this.limits.maxCalls) throw new PaidLimitError("CALL_LIMIT", `Call limit reached: ${this.limits.maxCalls}.`);
     const reserved = minutes * this.limits.usdPerMinute;
@@ -172,15 +176,31 @@ export class PaidRun {
     this.open.set(id, { at: this.now(), reserved, component });
     return id;
   }
-  /** After it. `usd`: the estimate from its reported usage, if there is one; otherwise its length counts. */
+  /**
+   * Only after its end is CONFIRMED: gives back what was reserved and not used. Not known? Then `keep`.
+   * `usd`: the estimate from its reported usage, if there is one; otherwise its length counts.
+   */
   end(id: string | null | undefined, usd?: number | null): void {
     const c = id ? this.open.get(id) : undefined;
     if (!id || !c) return;
     this.open.delete(id);
     this.write({ id, component: c.component, state: "done", usd: usd ?? ((this.now() - c.at) / 60_000) * this.limits.usdPerMinute });
   }
-  endAll(): void {
-    for (const id of [...this.open.keys()]) this.end(id);
+  /** Its end could not be confirmed: the reservation stays, or its length if that is more, and this run starts nothing else. */
+  keep(id: string | null | undefined): void {
+    const c = id ? this.open.get(id) : undefined;
+    if (!id || !c) return;
+    this.open.delete(id);
+    this.unconfirmed++;
+    this.write({ id, component: c.component, state: "unconfirmed", usd: Math.max(c.reserved, ((this.now() - c.at) / 60_000) * this.limits.usdPerMinute) });
+  }
+  settle(id: string | null | undefined, ended: boolean): void {
+    if (ended) this.end(id);
+    else this.keep(id);
+  }
+  /** When the process ends. Leaving is no proof that a call is over. */
+  keepOpenCalls(): void {
+    for (const id of [...this.open.keys()]) this.keep(id);
   }
   /** Before speech is synthesized for the caller. Cached clips cost nothing and need no call. */
   tts(text: string): void {
@@ -192,7 +212,7 @@ export class PaidRun {
     this.mine.add(id);
   }
   summary(): string {
-    return `paid run: ${this.calls} calls, ${this.retries} repetitions, about $${this.usd.toFixed(2)} (estimate, of $${this.limits.maxUsd.toFixed(2)} allowed), ${((this.now() - this.startedAt) / 60_000).toFixed(1)} minutes`;
+    return `paid run: ${this.calls} calls, ${this.retries} repetitions, about $${this.usd.toFixed(2)} (estimate, of $${this.limits.maxUsd.toFixed(2)} allowed), ${((this.now() - this.startedAt) / 60_000).toFixed(1)} minutes${this.unconfirmed ? `; ${this.unconfirmed} calls whose end was NOT confirmed: their full reservation stays counted` : ""}`;
   }
 }
 
@@ -241,7 +261,7 @@ export function openPaidRun(o: { script: string; scenarios: readonly PaidScenari
   if (!o.exit) {
     // A hanging script must not keep a paid connection open.
     setTimeout(() => { say(`Time limit of ${limits.maxMinutes} minutes reached. Stopping.`); process.exit(3); }, limits.maxMinutes * 60_000).unref();
-    process.on("exit", () => { run.endAll(); say(run.summary()); });
+    process.on("exit", () => { run.keepOpenCalls(); say(run.summary()); });
   }
   return run;
 }

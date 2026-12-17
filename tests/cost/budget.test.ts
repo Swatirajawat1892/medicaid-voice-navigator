@@ -58,6 +58,45 @@ describe("limits of paid runs", () => {
   });
 });
 
+describe("a call whose end is not confirmed", () => {
+  it("keeps its whole reservation, or its length if that is more, and this run starts nothing else", () => {
+    const r = run(), a = r.begin(6);
+    now += 60_000;
+    r.settle(a, false);
+    expect(r.usd).toBeCloseTo(0.6, 10);
+    expect(code(() => r.begin(1))).toBe("CALL_NOT_ENDED");
+    r.end(a); // too late: it cannot be given back any more
+    expect(r.usd).toBeCloseTo(0.6, 10);
+    expect(readLedger(file).at(-1)).toMatchObject({ state: "unconfirmed" });
+    expect(r.summary()).toContain("1 calls whose end was NOT confirmed");
+    const long = run({ maxUsdPerDay: 9 }), b = long.begin(1);
+    now += 5 * 60_000;
+    long.keep(b);
+    expect(long.usd).toBeCloseTo(0.5, 10);
+  });
+  it("counts in full for every later run of the day", () => {
+    const r = run();
+    r.keep(r.begin(8));
+    expect(code(() => run({ maxUsdPerDay: 1 }).begin(3))).toBe("DAILY_BUDGET_REACHED");
+    expect(paidTestUsd(readLedger(file), new Date(0))).toEqual({ assistant_and_transcription: 0.8 });
+  });
+  it.each([["leaves", "process.exit(1)"], ["crashes", "throw new Error('x')"], ["is killed", "process.kill(process.pid, 'SIGKILL')"]])("keeps it when the script %s during the call", (_, how) => {
+    const url = JSON.stringify(new URL("../../src/cost/budget.ts", import.meta.url).href);
+    try { execFileSync(process.execPath, ["--input-type=module", "-e", `const { openPaidRun } = await import(${url}); const r = openPaidRun({ script: "test", scenarios: [], argv: ["--paid", "--max-usd=1"], env: {}, file: ${JSON.stringify(file)} }); r.begin(2); ${how}`], { stdio: "pipe" }); } catch { /* that is the case */ }
+    expect(spent(readLedger(file), new Date(0))).toBeCloseTo(0.6, 10);
+  });
+  it("is settled by every script with the server's proof, or with the closed connection", () => {
+    for (const f of readdirSync("scripts", { recursive: true, encoding: "utf8" }).filter((x) => x.endsWith(".mjs")).map((x) => path.join("scripts", x))) {
+      const s = readFileSync(f, "utf8");
+      if (!s.includes("paid.begin(")) continue;
+      if (s.includes('ws.on("close", () => paid.end(')) continue;
+      expect(s, f).toContain("callEnded(");
+      expect(s, f).toContain("paid.settle(");
+      expect(s, f).not.toContain("paid.end(");
+    }
+  });
+});
+
 describe("several scripts at once", () => {
   const budget = JSON.stringify(new URL("../../src/cost/budget.ts", import.meta.url).href);
   /** Own processes, started together. Each tries to reserve $1 three times. They call nothing. */
@@ -119,7 +158,7 @@ describe("approval", () => {
   it("is asked for in every script that can reach the provider, before it can", () => {
     const scripts = readdirSync("scripts", { recursive: true, encoding: "utf8" }).filter((f) => /\.(mjs|ts)$/.test(f)).map((f) => path.join("scripts", f));
     const paid = scripts.filter((f) => /from "openai"|api\.openai\.com|Start (voice|conversation)" \}\)/.test(readFileSync(f, "utf8")));
-    expect(paid.length).toBe(8);
+    expect(paid.length).toBe(9);
     for (const f of paid) {
       const s = readFileSync(f, "utf8"), gate = s.indexOf("openPaidRun({");
       expect(gate, f).toBeGreaterThan(0);
@@ -132,7 +171,7 @@ describe("approval", () => {
     const env = { PATH: process.env.PATH ?? "", NODE_ENV: "test" as const }; // no key
     const results = await Promise.all(readdirSync("scripts", { recursive: true, encoding: "utf8" }).map((f) => path.join("scripts", f)).filter((f) => f.endsWith(".mjs") && readFileSync(f, "utf8").includes("openPaidRun("))
       .map((f) => new Promise<{ f: string; exit: unknown; out: string }>((done) => execFile(process.execPath, ["--import", "tsx", f], { env, timeout: 30_000 }, (e, out) => done({ f, exit: e?.code, out })))));
-    expect(results).toHaveLength(8);
+    expect(results).toHaveLength(9);
     for (const r of results) {
       expect(r.exit, r.f).toBe(2);
       expect(r.out, r.f).toContain("Nothing was started");

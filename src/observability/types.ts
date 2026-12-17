@@ -26,6 +26,8 @@ export interface TokenUsage {
   cacheSplit?: "unknown" | "cached_only";
   outputText: number;
   outputAudio: number;
+  /** As reported, only to notice when the parts do not add up to it. */
+  totalTokens?: number;
 }
 export type ProviderUsage = { for: "response"; responseId: string; usage: TokenUsage } | { for: "transcription"; itemId: string; usage: TokenUsage };
 

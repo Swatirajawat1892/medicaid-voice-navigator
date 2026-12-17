@@ -19,7 +19,7 @@ const ctx = { asOf: "2026-12-15" };
 
 /** A saved application in memory with the repository's rules: revision check and idempotency. */
 export function memoryApplication(initial: FormState = createFormState(reg)) {
-  const s = { state: initial, applied: new Map<string, { candidateId?: string; recordId?: string }>(), commands: [] as ApplicationCommand[], /** "before": lost before saving; "after": saved, but the answer is lost. */ fail: null as "before" | "after" | null, reachable: true, queries: 0 };
+  const s = { state: initial, applied: new Map<string, { candidateId?: string; recordId?: string }>(), commands: [] as ApplicationCommand[], /** Like application_events in the database: one entry for each revision. */ log: [] as { revision: number; command: ApplicationCommand; recordId?: string }[], /** "before": lost before saving; "after": saved, but the answer is lost. */ fail: null as "before" | "after" | null, reachable: true, queries: 0 };
   const view = () => projectApplication(reg, s.state);
   const apply = (command: ApplicationCommand, commandId: string, revision: number, context: ExecutionContext, binding: string | null) => {
     const done = s.applied.get(commandId);
@@ -29,6 +29,7 @@ export function memoryApplication(initial: FormState = createFormState(reg)) {
     if (!r.ok) return { ...r, view: view() };
     s.state = r.state;
     s.commands.push(command);
+    s.log.push({ revision: s.state.revision, command, ...(r.recordId ? { recordId: r.recordId } : {}) });
     const ids = { ...(r.candidateId ? { candidateId: r.candidateId } : {}), ...(r.recordId ? { recordId: r.recordId } : {}) };
     s.applied.set(commandId, ids);
     return { ok: true as const, view: view(), ...ids, replayed: false };

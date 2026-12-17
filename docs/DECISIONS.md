@@ -141,3 +141,6 @@
 | Free tests may connect to this computer only, instead of a list of forbidden providers | A list would miss the next provider. A refused attempt fails the run even if the code caught the error | Done (testing policy, 2026-12-17) |
 | One live test per command, named, with both flags | One approval is for one run | Done (testing policy, 2026-12-17) |
 | No CI workflow was added; a test checks every workflow that is added later | There was none, and the owner did not ask for one | Done, **owner to decide** |
+| Input that OpenAI did not or only partly report is "unknown" and is counted, not estimated | A guess would look like a measurement. The length of the instructions is used only to doubt a number | Done (TASK-COST-002.1), reviewer to confirm |
+| Free tests and live check share their dialogues and checks | What is paid for has been proven for free first, and both mean the same by "passed" | Done (TASK-COST-002.1) |
+| A fallback in the live check is a failure | It works for the caller, but shows nothing about bounded context | Done (TASK-COST-002.1), as the owner required |

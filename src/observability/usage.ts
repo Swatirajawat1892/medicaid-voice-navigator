@@ -25,6 +25,7 @@ function tokens(u: unknown): TokenUsage | null {
     inputTokens: count(u, "input_tokens"), outputTokens: count(u, "output_tokens"),
     inputText: count(i, "text_tokens"), inputAudio: count(i, "audio_tokens"), cached, cachedAudio: cachedAudio ?? 0,
     outputText: count(o, "text_tokens"), outputAudio: count(o, "audio_tokens"),
+    ...(typeof (u as { total_tokens?: unknown }).total_tokens === "number" ? { totalTokens: count(u, "total_tokens") } : {}),
     ...(cachedAudio === undefined ? { cacheSplit: "unknown" as const } : {}),
   };
 }

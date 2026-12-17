@@ -60,7 +60,34 @@ export function priceFor(prices: PriceCatalog, model: string): z.infer<typeof Mo
 
 export const LANES = ["input_text", "input_text_cached", "input_audio", "input_audio_cached", "output_text", "output_audio"] as const;
 export type LaneName = (typeof LANES)[number];
-export type Reason = "missing_usage" | "unknown_model" | "no_price_for_kind" | "inconsistent_usage" | "zero_usage" | "unknown_cache_split";
+export type Reason = "missing_usage" | "unknown_model" | "no_price_for_kind" | "inconsistent_usage" | "zero_usage" | "unknown_cache_split" | "less_than_instructions" | "total_mismatch";
+/**
+ * OpenAI often reports no input, or only a part of it, for replies without speech: tool calls and cancelled replies
+ * (60 of 92 on 2026-12-16, none of 363 spoken ones; docs/COST_ENGINEERING.md). A reply has at least its instructions
+ * as input. How many tokens they need was measured for each model by itself: another model may count differently, so
+ * without an entry nothing is doubted, and reports say that this was not checked. Used to doubt a count, never to
+ * replace one. New entries come from `fitInstructionTokens` (analysis.ts) and spoken replies of that model.
+ */
+export interface InstructionFit { base: number; perCharacter: number; /** Largest error seen, with a reserve. */ error: number }
+export const INSTRUCTION_FITS: Readonly<Record<string, InstructionFit>> = {
+  // 155 spoken replies of 2026-12-17, largest error 38 tokens.
+  "gpt-realtime-2.1": { base: 13, perCharacter: 0.2211, error: 50 },
+};
+/** Exactly this model or a dated snapshot of it. "gpt-realtime-2.1-mini" is another model. */
+export function instructionFit(model: string): InstructionFit | null {
+  const name = model.replace(/^openai\//, "");
+  for (const n of [name, name.replace(/-\d{4}-\d{2}-\d{2}$/, "")]) if (Object.hasOwn(INSTRUCTION_FITS, n)) return INSTRUCTION_FITS[n]!;
+  return null;
+}
+/** Null: cannot be said, because the model was never measured or the length is not known. */
+export function tooFewTokens(model: string, u: TokenUsage, instructionCharacters: number | undefined): boolean | null {
+  const fit = instructionFit(model);
+  if (!fit || instructionCharacters === undefined) return null;
+  return u.inputTokens > 0 && u.inputTokens < fit.base + instructionCharacters * fit.perCharacter - fit.error;
+}
+/** The input of the reply is not known, whatever number was reported. */
+export const inputUnknown = (e: Pick<Estimate, "reasons">): boolean => e.reasons.some((r) => r === "missing_usage" || r === "zero_usage" || r === "less_than_instructions");
+
 /** In order of how little is known. */
 export const COST_STATUS = ["complete", "uncertain", "partial", "unknown"] as const;
 export interface Estimate {
@@ -97,7 +124,7 @@ function assumedCachedAudio(u: TokenUsage): number {
   return input ? Math.min(high, Math.max(low, Math.round((u.cached * u.inputAudio) / input))) : 0;
 }
 
-export function estimate(prices: PriceCatalog, model: string, u: TokenUsage | null): Estimate {
+export function estimate(prices: PriceCatalog, model: string, u: TokenUsage | null, o: { /** Length of the reply's instructions, if known. */ instructionCharacters?: number | undefined } = {}): Estimate {
   if (!u) return { status: "unknown", usd: null, range: null, reasons: ["missing_usage"], tokens: none(), byLane: none() };
   const p = priceFor(prices, model), tokens = lanesOf(u);
   if (!p) return { status: "unknown", usd: null, range: null, reasons: ["unknown_model"], tokens, byLane: none() };
@@ -116,6 +143,8 @@ export function estimate(prices: PriceCatalog, model: string, u: TokenUsage | nu
   if (u.inputText + u.inputAudio !== u.inputTokens || u.outputText + u.outputAudio !== u.outputTokens || u.cached > u.inputTokens || u.cachedAudio > u.cached || u.cachedAudio > u.inputAudio) reasons.add("inconsistent_usage");
   // Seen for cancelled and for silent replies (2026-12-16 and -17): there was input, but the provider reports none.
   if (u.inputTokens === 0) reasons.add("zero_usage");
+  if (tooFewTokens(model, u, o.instructionCharacters)) reasons.add("less_than_instructions");
+  if (u.totalTokens !== undefined && u.totalTokens !== u.inputTokens + u.outputTokens) reasons.add("total_mismatch");
   let range: readonly [number, number] = [sum, sum];
   if (u.cacheSplit && u.cached > 0) {
     // The amount changes evenly with the split, so the two extremes are the lowest and the highest amount.
