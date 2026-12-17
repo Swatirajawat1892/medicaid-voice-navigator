@@ -45,9 +45,10 @@ export const voiceSessions = new VoiceSessionManager({
   execute,
   api: env.OPENAI_API_KEY ? createRealtimeCallsApi(env.OPENAI_API_KEY) : null,
   config: voiceConfigFromEnv(env),
-  applications: applicationAccess(env.VOICE_CONFIRMATION),
+  applications: applicationAccess(env.VOICE_CONFIRMATION, env.VOICE_CONTEXT),
   ...(env.VOICE_DIAGNOSTICS_DIR ? { onEnded: (report: SessionReport) => saveDiagnostics(env.VOICE_DIAGNOSTICS_DIR!, report) } : {}),
   telemetry,
   confirmationMode: env.VOICE_CONFIRMATION,
+  contextMode: env.VOICE_CONTEXT,
 });
 voiceSessions.startSweeper();

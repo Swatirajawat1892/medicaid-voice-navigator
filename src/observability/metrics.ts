@@ -60,6 +60,8 @@ export const METRICS = {
   cost_unpriced: { unit: "count", about: "Replies and transcripts whose cost is unknown, incomplete or rests on an assumption.", labels: ["component", "reason"] },
   cost_tokens: { unit: "tokens", about: "Tokens of the replies by price lane. Cached tokens are in no other lane.", labels: ["kind", "pricedModel", "traffic"] },
   context_input_tokens: { unit: "tokens", about: "Input of one reply: instructions, tools and conversation history, cached or not.", labels: ["category"] },
+  context_selection: { unit: "count", about: "Bounded context: replies with selected items, or with the whole conversation and why.", labels: ["status", "reason"] },
+  context_items: { unit: "items", about: "Bounded context: items of the conversation one reply got.", labels: [] },
   cache_hit_percent: { unit: "percent", about: "Share of one reply's input tokens that came from the cache.", labels: ["category"] },
   cost_session_usd: { unit: "usd", about: "Estimated cost of a voice session. partial: only what is known. uncertain: an assumed split of cached tokens.", labels: ["costStatus", "traffic"] },
   cost_session_per_minute_usd: { unit: "usd", about: "Estimated session cost per minute.", labels: ["traffic"] },

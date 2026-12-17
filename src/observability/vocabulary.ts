@@ -1,3 +1,4 @@
+import { WHOLE_REASONS } from "../core/voice/selection";
 import { ADDRESS_PARTS } from "../core/voice/address";
 import { APPLICATION_TOOLS } from "../core/voice/tools";
 import { TOOL_SPECS } from "../core/harness/tool-specs";
@@ -33,6 +34,8 @@ const CODES = new Set<string>([
   ...words("boolean enum multi_select record_refs date integer money phone email address text person_name"),
   // Cost (src/cost)
   ...words("missing_usage unknown_model no_price_for_kind inconsistent_usage zero_usage unknown_cache_split"),
+  // Bounded context (src/core/voice/selection.ts)
+  ...WHOLE_REASONS, ...words("selected whole"),
   // TASK-003D.2: notices, revisions, parts, groups, interruptions
   ...words("none quiet obsolete started reopened left_for_screen confirmed_on_screen not_confirmed not_understood planned asked_again confirmation_asked confirmation_asked_again partial speech_detected push_to_talk sustained_speech closing_words sound_held possible_speech pressed released on off active inactive requested corrected unclear missing not_asked"),
 ]);

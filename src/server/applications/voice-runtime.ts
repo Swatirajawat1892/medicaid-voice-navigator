@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { loadDatabaseTarget } from "../../config/database";
 import type { ApplicationRepository } from "../../core/application/repository";
 import { ApplicationConversation } from "../../core/voice/conversation";
+import type { ContextMode } from "../../core/voice/selection";
 import type { ApplicationAccess } from "../../integrations/realtime/voice-session-manager";
 import { confirmationPlan } from "../../../forms/ohio-medicaid/2025-11/confirmation";
 import { spokenChoices } from "../../../forms/ohio-medicaid/2025-11/voice";
@@ -18,7 +19,7 @@ import { commandIdFor, createTypedPort, createVoicePort } from "./voice-port";
 const createPostgresRepository = (p: Pool) => observeRepository(plainRepository(p));
 
 /** Saved applications for the voice backend (Mastra process). Same repository and rules as the web API, with its own connections. */
-export function createApplicationAccess(services: () => { repository: ApplicationRepository; voice: VoiceAccess }, o: { confirmation?: "grouped" | "immediate" } = {}): ApplicationAccess {
+export function createApplicationAccess(services: () => { repository: ApplicationRepository; voice: VoiceAccess }, o: { confirmation?: "grouped" | "immediate"; context?: ContextMode } = {}): ApplicationAccess {
   return {
     open: async (grant, record) => {
       const { repository, voice } = services();
@@ -30,7 +31,7 @@ export function createApplicationAccess(services: () => { repository: Applicatio
         const port = createVoicePort(repository, actor, applicationId);
         const { formId, schemaVersion } = await port.load();
         const registry = findRegistry(formId, schemaVersion)!;
-        const conversation = await ApplicationConversation.open({ registry, port, phrases: spokenChoices, record, ...(o.confirmation === "grouped" ? { plan: confirmationPlan } : {}), commandId: (action) => commandIdFor(actor.voiceBindingId, action) });
+        const conversation = await ApplicationConversation.open({ registry, port, phrases: spokenChoices, record, ...(o.confirmation === "grouped" ? { plan: confirmationPlan } : {}), commandId: (action) => commandIdFor(actor.voiceBindingId, action), ...(o.context ? { context: o.context } : {}) });
         return { conversation, applicationId, bindingId: actor.voiceBindingId, end };
       } catch (e) {
         // Never leave a permission behind that nobody uses.
@@ -57,6 +58,6 @@ export async function openSandboxConversation(): Promise<{ conversation: Applica
 }
 
 /** Connects on first use: the voice server starts, and the first-name test works, without a database. */
-export const applicationAccess = (confirmation: "grouped" | "immediate"): ApplicationAccess => createApplicationAccess(() => {
+export const applicationAccess = (confirmation: "grouped" | "immediate", context: ContextMode = "full"): ApplicationAccess => createApplicationAccess(() => {
   return { repository: createPostgresRepository(connection()), voice: createVoiceAccess(connection()) };
-}, { confirmation });
+}, { confirmation, context });

@@ -131,5 +131,14 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] Compare the estimate with OpenAI's usage page.
 - [ ] A real call recorded with the new cost fields (not done: the budget of this task was $0).
 
+## TASK-COST-002 — Bounded context (P0, experimental) — implemented 2026-12-17, awaiting review and live check
+- [x] `VOICE_CONTEXT=bounded`: each reply gets what its question needs. Default and behaviour without it are unchanged. docs/CONTEXT_OPTIMIZATION.md.
+- [x] Fallback to the whole conversation, counted with its reason.
+- [x] Regression tests first; both suites pass in both modes.
+- [x] Comparison of both modes on the same synthetic calls (estimates).
+- [ ] **Owner: approve the live check (at most about $4.20, first step $0.60).**
+- [ ] Scenario for names and references between people has to be written for it.
+- [ ] Decide about the default after that.
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

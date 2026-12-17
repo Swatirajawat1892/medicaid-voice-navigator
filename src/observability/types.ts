@@ -36,6 +36,8 @@ export interface VoiceSessionInfo {
   transcriptionModel: string;
   interruptionMode?: "controlled" | "provider" | undefined;
   confirmationMode?: "grouped" | "immediate" | undefined;
+  /** How much of the conversation a reply sees (TASK-COST-002). */
+  contextMode?: "full" | "bounded" | undefined;
   /** Only to add up the calls of one application. Never the application's own ID (see applicationRef). */
   applicationRef?: string | undefined;
 }

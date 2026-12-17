@@ -24,6 +24,11 @@ export interface SessionCost {
   reachedEnd: boolean;
   applicationRef: string | null;
   cacheHitPercent: number | null;
+  contextMode?: "full" | "bounded";
+  maxInputTokens?: number | null;
+  /** Bounded context: replies that got the whole conversation, and why. */
+  wholeReplies?: number | null;
+  wholeReasons?: string | null;
   pricesVersion: string | null;
   tokens: Record<LaneName, number> | null;
 }
@@ -46,7 +51,7 @@ export function sessionFrom(span: { startedAt: string; endedAt?: string | null; 
     range: usd("costLowMicroUsd") !== null && usd("costHighMicroUsd") !== null ? [usd("costLowMicroUsd")!, usd("costHighMicroUsd")!] : null,
     usd: status ? usd("costMicroUsd") : null, transcriptionUsd: usd("transcriptionMicroUsd"), cancelledUsd: usd("cancelledMicroUsd"),
     responses: num("responses"), cancelled: num("cancelled"), recoveries: num("recoveries"), confirmations: num("confirmations"), confirmedFields: num("confirmedFields"),
-    reachedEnd: m.reachedEnd === true, applicationRef: word("applicationRef"), cacheHitPercent: num("cacheHitPercent"), pricesVersion: word("pricesVersion"),
+    reachedEnd: m.reachedEnd === true, applicationRef: word("applicationRef"), cacheHitPercent: num("cacheHitPercent"), contextMode: word("contextMode") === "bounded" ? "bounded" : "full", maxInputTokens: num("maxInputTokens"), wholeReplies: num("wholeReplies"), wholeReasons: word("wholeReasons"), pricesVersion: word("pricesVersion"),
     tokens: status ? (Object.fromEntries(LANES.map((l) => [l, num(LANE_KEYS[l]) ?? 0])) as Record<LaneName, number>) : null,
   };
 }
@@ -157,6 +162,13 @@ export function costReport(sessions: readonly SessionCost[], o: ReportOptions): 
         `  transcription ${money(g.transcriptionUsd)}; input from the cache ${percent(g.cacheShare)}`,
         `  projection: ${o.sessionsPerMonth} such sessions a month = ${money(g.averageUsd! * o.sessionsPerMonth)}${low} (average times an assumed volume)`,
       );
+      for (const mode of ["full", "bounded"] as const) {
+        const xs = mine.filter((s) => (s.contextMode ?? "full") === mode && s.usd !== null);
+        if (xs.length === 0 || (mode === "full" && xs.length === g.priced)) continue;
+        const x = groupOf(xs), all = completedApplications(xs), reasons = new Map<string, number>();
+        for (const s of xs) for (const [, k, n] of (s.wholeReasons ?? "").matchAll(/(\w+):(\d+)/g)) reasons.set(k!, (reasons.get(k!) ?? 0) + Number(n));
+        lines.push(`  context ${mode}: ${x.priced} sessions, average ${money(x.averageUsd)}, per confirmed question ${money(x.perConfirmedFieldUsd)}, per completed application ${all.priced ? money(all.averageUsd) : "-"}, largest input ${Math.max(0, ...xs.map((s) => s.maxInputTokens ?? 0)) || "unknown"} tokens${mode === "bounded" ? `; whole conversation in ${total(xs, (s) => s.wholeReplies ?? null)} of ${x.responses} replies${reasons.size ? ` (${[...reasons].map(([k, n]) => `${k} ${n}`).join(", ")})` : ""}` : ""}`);
+      }
       const models = [...new Set(mine.filter((s) => s.usd !== null).map((s) => s.model))];
       for (const m of models) { const x = groupOf(mine.filter((s) => s.model === m)); lines.push(`  model ${m}: ${money(x.totalUsd)} in ${x.priced}, average ${money(x.averageUsd)}`); }
     }

@@ -8,7 +8,7 @@ import { commandIdFor } from "@/server/applications/voice-port";
 import { ohioMedicaidRegistry as reg } from "@forms/ohio-medicaid/2025-11";
 import { confirmationPlan } from "@forms/ohio-medicaid/2025-11/confirmation";
 import { spokenChoices } from "@forms/ohio-medicaid/2025-11/voice";
-import { memoryApplication } from "../voice/talk";
+import { memoryApplication, testContext } from "../voice/talk";
 
 /** What an exporter or database would receive. */
 export interface Span {
@@ -46,9 +46,9 @@ export const SESSION = "vs_00000000-0000-4000-8000-000000000001";
 export const settle = () => new Promise((r) => setTimeout(r, 0));
 
 /** SYNTHETIC. The real controller, backend and conversation; only the provider's events are simulated. */
-export async function voiceCall(signals: ReturnType<typeof observe>["signals"] | null, app = memoryApplication(), o: { grouped?: boolean } = {}) {
-  const recorder = signals ? new VoiceRecorder(signals, { sessionId: SESSION, savedApplication: true, model: "gpt-realtime-2.1", transcriptionModel: "gpt-4o-transcribe", interruptionMode: "controlled", confirmationMode: o.grouped ? "grouped" : "immediate" }) : null;
-  const conversation = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, record: (e) => c.record(e), ...(o.grouped ? { plan: confirmationPlan } : {}), commandId: (a) => commandIdFor("binding", a) });
+export async function voiceCall(signals: ReturnType<typeof observe>["signals"] | null, app = memoryApplication(), o: { grouped?: boolean; context?: "full" | "bounded" } = {}) {
+  const recorder = signals ? new VoiceRecorder(signals, { sessionId: SESSION, savedApplication: true, model: "gpt-realtime-2.1", transcriptionModel: "gpt-4o-transcribe", interruptionMode: "controlled", confirmationMode: o.grouped ? "grouped" : "immediate", contextMode: o.context ?? testContext }) : null;
+  const conversation = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, context: o.context ?? testContext, record: (e) => c.record(e), ...(o.grouped ? { plan: confirmationPlan } : {}), commandId: (a) => commandIdFor("binding", a) });
   const sent: Record<string, unknown>[] = [];
   const backend = new ApplicationBackend({ conversation, onAccessEnded: () => undefined, record: (code) => c.record({ kind: "application_error", code }) });
   const c: VoiceSessionController = new VoiceSessionController({ backend: recorder?.backend(backend) ?? backend, ...(recorder ? { telemetry: recorder } : {}), send: (e) => sent.push(e), clock: () => performance.now(), gate: "guarded", transcriptWaitMs: 60 });

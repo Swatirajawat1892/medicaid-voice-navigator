@@ -43,6 +43,8 @@ interface Response {
   omitted: boolean;
   /** Started by the provider and not reported as done. */
   unfinished: boolean;
+  /** Bounded context: what this reply got to see. */
+  selection: Data;
 }
 
 const TALK: Readonly<Record<string, string>> = { talk_pressed: "pressed", talk_released: "released", hold_to_talk_on: "on", hold_to_talk_off: "off" };
@@ -95,11 +97,12 @@ export class VoiceRecorder implements VoiceTelemetry {
   private traffic: Traffic = "unlabelled";
   private confirmations = 0;
   private recoveries = 0;
+  private readonly whole = new Map<string, number>();
   private reachedEnd = false;
 
   constructor(private readonly signals: Signals, private readonly info: VoiceSessionInfo, prices: PriceCatalog = DEFAULT_PRICES) {
     this.ledger = new SessionLedger(prices, { assistant: info.model, transcription: info.transcriptionModel });
-    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, transcriptionModel: info.transcriptionModel, interruptionMode: info.interruptionMode, confirmationMode: info.confirmationMode, applicationRef: info.applicationRef });
+    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, transcriptionModel: info.transcriptionModel, interruptionMode: info.interruptionMode, confirmationMode: info.confirmationMode, contextMode: info.contextMode, applicationRef: info.applicationRef });
     this.sessionScope = { signals, at: this.session, channel: "voice", limiter: new LogLimiter(), memory: { planned: null } };
   }
 
@@ -393,6 +396,14 @@ export class VoiceRecorder implements VoiceTelemetry {
         this.touch(r.turn);
         return;
       }
+      case "context_selected": {
+        const r = this.requested, reason = str("reason"), count = typeof e.count === "number" ? e.count : undefined;
+        if (r) r.selection = { selection: str("status"), wholeReason: reason, selectedItems: count };
+        if (reason) this.whole.set(reason, (this.whole.get(reason) ?? 0) + 1);
+        signals.metric("context_selection", 1, { status: str("status"), reason }, r?.op ?? this.session);
+        if (count !== undefined) signals.metric("context_items", count, {}, r?.op ?? this.session);
+        return;
+      }
       case "response_request_dropped":
         return log(this.scopeOf(this.latest), "error", "response.dropped", { trigger: str("code") });
       case "response_withheld":
@@ -573,7 +584,8 @@ export class VoiceRecorder implements VoiceTelemetry {
     return {
       costMicroUsd: micro(s.usd), costStatus: s.status, ...rangeOf(s), pricesVersion: this.ledger.version, traffic, durationMs: ms, reachedEnd: this.reachedEnd,
       assistantMicroUsd: micro(s.assistantUsd), transcriptionMicroUsd: micro(s.transcriptionUsd), cancelledMicroUsd: micro(s.cancelledUsd), cancelled: s.cancelled, failed: s.failed, unpriced: s.unpriced, transcriptions: s.transcriptions,
-      confirmedFields: s.confirmedFields, confirmations: this.confirmations, recoveries: this.recoveries, cacheHitPercent: s.cacheShare === null ? undefined : Math.round(s.cacheShare * 1000) / 10,
+      confirmedFields: s.confirmedFields, confirmations: this.confirmations, recoveries: this.recoveries, maxInputTokens: s.maxInputTokens,
+      ...(this.info.contextMode === "bounded" ? { wholeReplies: [...this.whole.values()].reduce((a, b) => a + b, 0), ...(this.whole.size ? { wholeReasons: [...this.whole].map(([k, n]) => `${k}:${n}`).join(" ") } : {}) } : {}), cacheHitPercent: s.cacheShare === null ? undefined : Math.round(s.cacheShare * 1000) / 10,
       inputTextTokens: t.input_text, inputTextCachedTokens: t.input_text_cached, inputAudioTokens: t.input_audio, inputAudioCachedTokens: t.input_audio_cached, outputTextTokens: t.output_text, outputAudioTokens: t.output_audio,
     };
   }
@@ -586,7 +598,7 @@ export class VoiceRecorder implements VoiceTelemetry {
 
   private startResponse(turn: Turn, trigger: string): Response {
     const op = this.open(turn, turn.op.child("realtime.response", { trigger }, { type: SpanType.MODEL_GENERATION, attributes: { model: this.info.model, provider: "openai", streaming: true } }));
-    const r: Response = { turn, op, trigger, requestedAt: Date.now(), playback: null, hasAudio: false, step: this.planned, omitted: false, unfinished: false };
+    const r: Response = { turn, op, trigger, requestedAt: Date.now(), playback: null, hasAudio: false, step: this.planned, omitted: false, unfinished: false, selection: {} };
     this.planned = null;
     this.counts.responses++;
     return r;
@@ -598,7 +610,7 @@ export class VoiceRecorder implements VoiceTelemetry {
     // A reply the provider never started has no ID and no cost to look up.
     const cost = responseId ? this.priced(r, responseId, u ?? null, status ?? outcome, calledTool) : {};
     this.signals.metric("voice_response_ms", Date.now() - r.requestedAt, { status: status ?? outcome, trigger: r.trigger }, r.op);
-    r.op.end({ outcome, reason, data: { status: status ?? outcome, ...cost }, attributes: { resultType: calledTool ? "tool_selection" : "response_generation", ...(u ? { usage: usageStats(u), // The provider reports 0 input tokens for replies without audio (measured 2026-12-16).
+    r.op.end({ outcome, reason, data: { status: status ?? outcome, ...cost, ...r.selection }, attributes: { resultType: calledTool ? "tool_selection" : "response_generation", ...(u ? { usage: usageStats(u), // The provider reports 0 input tokens for replies without audio (measured 2026-12-16).
       ...(u.inputTokens === 0 ? { usageIncomplete: true } : {}) } : {}) } });
     r.turn.open.delete(r.op);
     this.touch(r.turn);

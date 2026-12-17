@@ -55,6 +55,8 @@ export interface ContextInput {
   opening: "new" | "resume" | null;
   /** False: this reply only speaks. */
   acts: boolean;
+  /** Bounded mode: what the model would otherwise know from the conversation. Not needed for one given sentence. */
+  state?: readonly string[];
 }
 
 const base = (acts: boolean) => `You are the Medicaid Application Navigator, an AI assistant helping someone fill in an Ohio Medicaid application by voice. This is a SYNTHETIC DEMO with fictional people.
@@ -179,7 +181,10 @@ export function buildContext(i: ContextInput): VoiceContext {
   const people = ix.people.map((p) => `${p.label}${p.name !== null ? ` (Person ${p.number}${p.relationship ? `, ${p.relationship.toLowerCase()}` : ""})` : ""}${p.isPrimary && ix.view.speakerIsPrimary ? " = the user" : ""}`);
   if (people.length) lines.push(`Household: ${people.join("; ")}`);
   if (facts.length) lines.push("Related confirmed answers:", ...facts.map((x) => `- ${x}`));
-  if (i.correcting && i.tools.includes("correct_answer")) lines.push("Confirmed answers the user may want to change (reference: question and answer):", ...correctable(ix, i.correcting).map((f) => `- ${f.key}: ${f.question}${about(ix, f) ? ` [${about(ix, f)}]` : ""} ${speakable(f, f.confirmed!)}`));
+  if (i.correcting && i.tools.includes("correct_answer")) lines.push("Confirmed answers the user may want to change (reference: question and answer):", ...correctable(ix, i.correcting).map((f) => answerLine(ix, f)));
+
+  const alone = exact && i.instead === null && !i.acts;
+  if (i.state?.length && !alone) lines.push(...i.state);
 
   const lists = [...ix.groups.values()].filter((g) => g.applicability === "applicable" && g.implementation === "implemented").map((g) => g.groupId);
   const tools = declareTools(i.tools, value, lists);
@@ -191,7 +196,7 @@ export function buildContext(i: ContextInput): VoiceContext {
     ...(i.notes.length ? ["Just happened:", ...i.notes.map((n) => `- ${n}`)] : []),
     `\nNOW: ${opening}${i.instead ?? `${i.notes.length && !i.opening && !exact ? "Acknowledge what just happened in a few words, and in the same reply: " : ""}${now}`}`,
   ].join("\n");
-  return { step, revision: ix.view.revision, subject, readBack, prompt, expects: i.instead !== null ? "request" : expects, tools, instructions, exact: exact && i.instead === null && !i.acts, stats: { facts: facts.length, tools: tools.length, characters: instructions.length } };
+  return { step, revision: ix.view.revision, subject, readBack, prompt, expects: i.instead !== null ? "request" : expects, tools, instructions, exact: alone, stats: { facts: facts.length, tools: tools.length, characters: instructions.length } };
 }
 
 /** An address without an apartment or county is said to have none, so that a missing one is noticed. Nothing is assumed. */
@@ -202,6 +207,9 @@ function missingParts(display: string, f: FieldView): string {
   const none = [...(p.unit === null && q.includes("apartment") ? ["apartment number"] : []), ...(p.county === null && q.includes("county") ? ["county"] : [])];
   return none.length ? `Without ${none.length === 2 ? "an apartment number or a county" : none[0] === "county" ? "a county" : "an apartment number"}, ` : "";
 }
+
+/** One confirmed answer as a line, with the reference the tools need. */
+export const answerLine = (ix: ViewIndex, f: FieldView): string => `- ${f.key}: ${f.question}${about(ix, f) ? ` [${about(ix, f)}]` : ""} ${speakable(f, f.confirmed!)}`;
 
 /** Whether a reply left the user with the current question. */
 export const asksCurrent = (transcript: string, c: Pick<VoiceContext, "prompt">, ix: ViewIndex): boolean => c.prompt !== null && asksPrompt(transcript, c.prompt, knownQuestions(ix));

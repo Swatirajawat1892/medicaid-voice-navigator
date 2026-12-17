@@ -11,6 +11,7 @@ import { createApplicationAccess } from "@/server/applications/voice-runtime";
 import { createPool } from "@/server/db/pool";
 import { parseDatabaseUrl } from "@/config/database";
 import { openApplication, person, repositoryOn, testPool } from "./helpers";
+import { testContext } from "../voice/talk";
 
 /**
  * TASK-003D. The real session manager, controller, conversation, repository
@@ -47,7 +48,7 @@ function server(o: { failCall?: boolean; pool?: typeof pool; grouped?: boolean }
     onEnded: (r) => reports.push(r),
     repo, execute: createExecutor({ repo }), api, now: () => Date.now() + offset,
     config: { model: "gpt-realtime-2.1", voice: "marin", transcriptionModel: "gpt-4o-transcribe", turnDetection: "server_vad", transcriptWaitMs: 500 },
-    applications: createApplicationAccess(() => ({ repository: repositoryOn(p), voice: createVoiceAccess(p) }), { confirmation: o.grouped ? "grouped" : "immediate" }),
+    applications: createApplicationAccess(() => ({ repository: repositoryOn(p), voice: createVoiceAccess(p) }), { confirmation: o.grouped ? "grouped" : "immediate", context: testContext }),
   });
   return { manager, reports, sockets, hangups, sessions, later: (ms: number) => { offset += ms; } };
 }

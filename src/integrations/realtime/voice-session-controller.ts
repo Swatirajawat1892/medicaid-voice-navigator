@@ -8,6 +8,7 @@ import { VoiceTurnTracker, type ResponseRecord } from "../../core/harness/voice-
 import { randomUUID } from "node:crypto";
 import type { ApplicationStateRepository } from "../../core/state/repository";
 import type { TrustedScope } from "../../core/state/types";
+import type { Selection, WholeReason } from "../../core/voice/selection";
 import type { ConversationBackend, ResponseKind } from "./conversation-backend";
 import { FirstNameBackend } from "./first-name-backend";
 import type { VoiceTelemetry } from "../../observability/types";
@@ -79,9 +80,12 @@ export interface InputTurnDiagnostics {
 }
 
 type ServerEvent = { type: string; [k: string]: unknown };
-type FunctionCallItem = { type: "function_call"; name: string; arguments: string; call_id?: string; status?: string };
+type FunctionCallItem = { type: "function_call"; id?: string; name: string; arguments: string; call_id?: string; status?: string };
+/** An item of the provider's conversation. `order`: where it stands in it. */
+interface KnownItem { id: string; order: number }
 interface Candidate {
   seq: number;
+  order: number;
   itemId: string;
   committedAtMs: number;
   speechMs: number | null;
@@ -106,6 +110,8 @@ interface Candidate {
   forcedPropose: boolean;
 }
 
+/** After this many selections the provider did not accept, the rest of the call uses the whole conversation. */
+const MAX_REFUSED_SELECTIONS = 2;
 const MAX_TIMELINE = 3000;
 const MAX_CANDIDATES = 20;
 const MAX_ORPHANS = 10;
@@ -182,7 +188,7 @@ export class VoiceSessionController {
   private readonly maxResumes: number;
   private greetingRequested = false;
   private responseActive = false;
-  private responsePending: { kind: ResponseKind; candidate: Candidate | null; eventId: string } | null = null;
+  private responsePending: { kind: ResponseKind; candidate: Candidate | null; eventId: string; /** The same reply without a selection, in case that is refused. */ whole?: Record<string, unknown> | undefined } | null = null;
   private pendingContinuation: string | null = null;
   private readonly backend: ConversationBackend;
   /** The user typed a value on screen; the model should read it back. */
@@ -230,6 +236,60 @@ export class VoiceSessionController {
     this.timeline.push({ seq: ++this.seq, atMs: Math.round(this.deps.clock()), ...entry });
     if (this.timeline.length > MAX_TIMELINE) this.timeline.splice(0, this.timeline.length - MAX_TIMELINE);
     this.deps.telemetry?.event(entry);
+  }
+
+  // -------------------------------------------------------------------------
+  // Bounded context (core/voice/selection.ts)
+
+  private itemOrder = 0;
+  private replyOrder = 0;
+  private lastSpoken: KnownItem | null = null;
+  /** Tool calls since the last user turn that got a reply. Null: the provider gave no ID, or the result was not sent. */
+  private turnCalls: { call: KnownItem | null; output: KnownItem | null }[] = [];
+  /** Selections the provider did not accept. */
+  private refusedSelections = 0;
+  private readonly selectedReplies = new Set<string>();
+
+  /** The items for `response.input`, or why the reply gets the whole conversation. */
+  private resolve(s: Selection): { items: KnownItem[] } | { whole: WholeReason } {
+    if (this.refusedSelections >= MAX_REFUSED_SELECTIONS) return { whole: "switched_off" };
+    if ("whole" in s) return s;
+    const items: KnownItem[] = [];
+    for (const seq of s.turns) {
+      const c = [...this.candidates.values()].find((x) => x.seq === seq);
+      if (!c) return { whole: "turn_unavailable" };
+      if (c.itemState === "in_context") items.push({ id: c.itemId, order: c.order });
+      else if (c.itemState === "replaced_by_text" && c.textItemId) items.push({ id: c.textItemId, order: c.order });
+      // Otherwise it was removed on purpose. The whole conversation must not bring it back either.
+    }
+    if (s.toolResults) {
+      for (const { call, output } of this.turnCalls) {
+        if (!call || !output) return { whole: "tool_item_unavailable" };
+        items.push(call, output);
+      }
+    }
+    if (s.lastReply && this.lastSpoken) items.push(this.lastSpoken);
+    return { items: items.sort((a, b) => a.order - b.order) };
+  }
+  private recordSelection(r: { items: KnownItem[] } | { whole: WholeReason }) {
+    this.record({ kind: "context_selected", ...("whole" in r ? { status: "whole", reason: r.whole } : { status: "selected", count: r.items.length }) });
+  }
+  /** The provider did not accept the selection: the same reply once more, with the whole conversation. */
+  private sendWhole(p: { kind: ResponseKind; candidate: Candidate | null; whole?: Record<string, unknown> | undefined }) {
+    this.refusedSelections++;
+    if (this.closed || !p.whole) return;
+    if (this.speechBegan) {
+      this.retryReply = true;
+      this.record({ kind: "response_withheld", code: "USER_SPEAKING" });
+      return;
+    }
+    const eventId = `gate_resp_${++this.eventCounter}`;
+    if (this.deps.send({ type: "response.create", event_id: eventId, response: p.whole }) === false) {
+      this.record({ kind: "response_request_dropped", code: p.kind });
+      return;
+    }
+    this.responsePending = { kind: p.kind, candidate: p.candidate, eventId };
+    this.recordSelection({ whole: "provider_rejected" });
   }
 
   /** Opening turn (AI disclosure + first question): requested once per session. */
@@ -419,9 +479,11 @@ export class VoiceSessionController {
         const record = this.tracker.onResponseCreated(response.id, await this.backend.version());
         this.backend.onResponseStarted?.(response.id, record.basisUserTurnSeq);
         this.responseActive = true;
+        this.replyOrder = ++this.itemOrder;
         const pending = this.responsePending;
         this.responsePending = null;
         if (pending?.candidate) pending.candidate.responseId = response.id;
+        if (pending?.whole) this.selectedReplies.add(response.id);
         this.record({
           kind: "response_created",
           responseId: response.id,
@@ -461,7 +523,8 @@ export class VoiceSessionController {
         const err = event.error as { type?: string; code?: string | null; event_id?: string | null } | undefined;
         const code = String(err?.code ?? err?.type ?? "unknown").slice(0, 64);
         const eventId = typeof err?.event_id === "string" ? err.event_id : "";
-        if (eventId && this.responsePending?.eventId === eventId) this.responsePending = null;
+        const refused = eventId && this.responsePending?.eventId === eventId ? this.responsePending : null;
+        if (refused) this.responsePending = null;
         const failedDelete = eventId.startsWith("gate_del_") ? [...this.candidates.values()].find((c) => eventId === `gate_del_${c.itemId}`) : undefined;
         if (failedDelete) failedDelete.itemState = "delete_failed";
         const failedCreate = eventId.startsWith("gate_txt_") ? [...this.candidates.values()].find((c) => eventId === `gate_txt_${c.itemId}`) : undefined;
@@ -470,6 +533,8 @@ export class VoiceSessionController {
         // No immediate retry (a refused response.create could loop); the next
         // response.done or gate decision flushes again.
         this.record({ kind: "provider_error", code, ...(eventId ? { reason: eventId.replace(/_[A-Za-z0-9-]+$/, "") } : {}) });
+        // Not when the problem is something else that sending more would not solve.
+        if (refused?.whole && !/active_response|rate_limit|quota|expired/.test(code)) this.sendWhole(refused);
         return;
       }
       default:
@@ -497,6 +562,7 @@ export class VoiceSessionController {
         : null;
     const c: Candidate = {
       seq,
+      order: ++this.itemOrder,
       itemId,
       committedAtMs: Math.round(this.deps.clock()),
       speechMs,
@@ -725,7 +791,12 @@ export class VoiceSessionController {
       this.responsePending = null;
       throw e;
     }
-    const response = plan.response;
+    if (kind === "turn" || kind === "clarify") this.turnCalls = [];
+    const chosen = plan.select && plan.response && this.guarded ? this.resolve(plan.select) : null;
+    const picked = chosen && "items" in chosen ? chosen.items : null;
+    const response = picked ? { ...plan.response, input: picked.map((i) => ({ type: "item_reference", id: i.id })) } : plan.response;
+    // To be sent instead if the provider does not accept the references.
+    if (picked && picked.length > 0 && this.responsePending?.eventId === eventId) this.responsePending.whole = plan.response;
     if (candidate) candidate.forcedPropose = plan.forced;
     if (plan.forget && candidate) this.deleteItem(candidate);
     if (this.closed) return;
@@ -749,6 +820,7 @@ export class VoiceSessionController {
       ...(candidate ? { turnId: `turn_${candidate.seq}` } : {}),
       ...(forResponseId ? { responseId: forResponseId } : {}),
     });
+    if (chosen) this.recordSelection(chosen);
   }
 
   /** Accepted, transcribed user turns up to `seq`, oldest first. */
@@ -848,6 +920,10 @@ export class VoiceSessionController {
     });
 
     const calls = (response.output ?? []).filter((i): i is FunctionCallItem => i?.type === "function_call");
+    const spoken = (response.output ?? []).find((i) => i.type === "message");
+    if (spoken) this.lastSpoken = typeof spoken.id === "string" ? { id: spoken.id, order: this.replyOrder } : null;
+    // A reply that failed after it was accepted may be the selection's fault too: twice, and it is not used any more.
+    if (this.selectedReplies.delete(response.id) && status === "failed") this.refusedSelections++;
     const again = this.backend.wantsAnotherReply?.({ responseId: response.id, status, hasAudio, toolCalls: calls.length > 0 }) ?? false;
     if (calls.length === 0) {
       if (again) {
@@ -857,9 +933,9 @@ export class VoiceSessionController {
       await this.flush();
       return;
     }
-    const responseId = response.id;
+    const responseId = response.id, order = this.replyOrder;
     this.toolQueue = this.toolQueue
-      .then(() => this.runCalls(responseId, status, calls))
+      .then(() => this.runCalls(responseId, status, calls, order))
       .catch(() => this.record({ kind: "controller_error", code: "INTERNAL_ERROR" }));
   }
 
@@ -870,16 +946,17 @@ export class VoiceSessionController {
     return this.guarded && turn.userTurnSeq >= 0 ? { ...turn, stale: this.supersededGuarded(responseId) } : turn;
   }
 
-  private async runCalls(responseId: string, status: ResponseRecord["status"], calls: FunctionCallItem[]) {
+  private async runCalls(responseId: string, status: ResponseRecord["status"], calls: FunctionCallItem[], order: number) {
     const response = { id: responseId };
     let anyApplied = false;
     if (this.guarded) await this.waitForDecisions(this.waitMs + 500);
     for (const call of calls) {
       const callId = call.call_id ?? "";
+      const answered = (output: KnownItem | null) => { if (this.backend.selectsContext) this.turnCalls.push({ call: call.id ? { id: call.id, order: order + 0.5 } : null, output }); };
       const completed = status === "completed" && (call.status === undefined || call.status === "completed");
       if (!completed) {
         // Fenced: the response was cancelled (e.g. user barged in). Not executed.
-        this.sendOutput(callId, { ok: false, tool: call.name, code: "RESPONSE_CANCELLED", message: ERROR_MESSAGES.RESPONSE_CANCELLED });
+        answered(this.sendOutput(callId, { ok: false, tool: call.name, code: "RESPONSE_CANCELLED", message: ERROR_MESSAGES.RESPONSE_CANCELLED }));
         this.record({ kind: "tool_skipped", responseId: response.id, toolCallId: callId, toolName: call.name, code: "RESPONSE_CANCELLED" });
         await this.backend.onCancelledCall({ name: call.name, arguments: call.arguments, callId, responseId: response.id, turn: this.tracker.turnContext(response.id) });
         continue;
@@ -890,7 +967,7 @@ export class VoiceSessionController {
         turn: this.turnContextFor(response.id), // computed after the wait: newer speech => stale
         turns: evidence.kind === "utterances" ? evidence.turns : [],
       });
-      this.sendOutput(callId, r.output);
+      answered(this.sendOutput(callId, r.output));
       this.record({ kind: "tool_executed", responseId: response.id, toolCallId: callId, ...r.entry });
       if (r.applied) anyApplied = true;
     }
@@ -954,12 +1031,15 @@ export class VoiceSessionController {
     });
   }
 
-  private sendOutput(callId: string, result: unknown) {
-    if (!callId) return;
-    this.deps.send({
+  /** Returns the item, if it can be referenced later. */
+  private sendOutput(callId: string, result: unknown): KnownItem | null {
+    if (!callId) return null;
+    const id = this.backend.selectsContext ? `out_${++this.eventCounter}` : null;
+    const ok = this.deps.send({
       type: "conversation.item.create",
-      item: { type: "function_call_output", call_id: callId, output: JSON.stringify(result) },
+      item: { ...(id ? { id } : {}), type: "function_call_output", call_id: callId, output: JSON.stringify(result) },
     });
+    return id && ok !== false ? { id, order: ++this.itemOrder } : null;
   }
 }
 

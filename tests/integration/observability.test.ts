@@ -10,6 +10,7 @@ import { createVoiceAccess } from "@/server/applications/voice-access";
 import { createApplicationAccess } from "@/server/applications/voice-runtime";
 import { observe, settle } from "../observability/helpers";
 import { openApplication, repositoryOn, testPool } from "./helpers";
+import { testContext } from "../voice/talk";
 
 /** TASK-OBS-001. Real session manager, conversation, repository and PostgreSQL; only the provider is simulated. SYNTHETIC data. */
 const pool = testPool();
@@ -34,7 +35,7 @@ function server(failCall = false) {
   const manager = new VoiceSessionManager({
     repo, execute: createExecutor({ repo }), api, telemetry,
     config: { model: "gpt-realtime-2.1", voice: "marin", transcriptionModel: "gpt-4o-transcribe", turnDetection: "server_vad", transcriptWaitMs: 500 },
-    applications: createApplicationAccess(() => ({ repository: observeRepository(repositoryOn(pool)), voice })),
+    applications: createApplicationAccess(() => ({ repository: observeRepository(repositoryOn(pool)), voice }), { context: testContext }),
   });
   return { manager, sockets };
 }

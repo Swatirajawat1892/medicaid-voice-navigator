@@ -38,6 +38,8 @@ export interface Summary {
   cacheShare: number | null;
   byCategory: Partial<Record<Category, { responses: number; usd: number }>>;
   confirmedFields: number;
+  /** The largest input of one reply. */
+  maxInputTokens: number;
 }
 
 interface Entry { estimate: Estimate; category: Category | null; status: string }
@@ -96,6 +98,7 @@ export class SessionLedger {
       assistantUsd: part(replies), transcriptionUsd: part(transcripts), cancelledUsd: part(replies.filter((e) => e.status === "cancelled")),
       responses: replies.length, cancelled: replies.filter((e) => e.status === "cancelled").length, failed: replies.filter((e) => ["failed", "incomplete"].includes(e.status)).length, transcriptions: transcripts.length,
       unpriced, reasons: [...new Set(all.flatMap((e) => e.estimate.reasons))], tokens, cacheShare: input ? cached / input : null, byCategory, confirmedFields: this.confirmed.size,
+      maxInputTokens: Math.max(0, ...replies.map((e) => e.estimate.tokens.input_text + e.estimate.tokens.input_text_cached + e.estimate.tokens.input_audio + e.estimate.tokens.input_audio_cached)),
     };
   }
 }
