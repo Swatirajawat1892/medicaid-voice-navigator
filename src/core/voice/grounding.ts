@@ -4,6 +4,7 @@ import { evaluateProposalSupport, normalizeWords, type UtteranceTurn } from "../
 import { resolveNameEvidence, sameName } from "../harness/name-evidence";
 import { valueTokenMinProb } from "../transcript/quality";
 import { readAddress } from "./address";
+import { type AnswerKind, kindOf, soundedLike, withoutHowOften } from "./plausible";
 import { hasPhrase, readAmounts, readDates, readDigits, readEmails, readFrequencies, readPayBasis, readPhoneDigits, readPlainYesNo, readPostpone, readsAsZero, readYesNo } from "./speech";
 
 /**
@@ -13,14 +14,14 @@ import { hasPhrase, readAmounts, readDates, readDigits, readEmails, readFrequenc
  * anything the two do not agree on. A grounded value is still only a proposal.
  */
 export type GroundingCode =
-  | "NO_REPLY" | "TRANSCRIPT_UNCERTAIN" | "NOT_WHAT_WAS_SAID" | "WRONG_PERSON" | "SPELLING_UNCERTAIN" | "ANSWER_YES_OR_NO" | "NOT_ASKED_YET" | "CHOICE_UNCLEAR" | "SEVERAL_READINGS"
+  | "NO_REPLY" | "TRANSCRIPT_UNCERTAIN" | "NOT_WHAT_WAS_SAID" | "WRONG_KIND" | "WRONG_PERSON" | "SPELLING_UNCERTAIN" | "ANSWER_YES_OR_NO" | "NOT_ASKED_YET" | "CHOICE_UNCLEAR" | "SEVERAL_READINGS"
   | "DATE_INCOMPLETE" | "DATE_IMPOSSIBLE" | "BASIS_MISSING" | "NET_PAY" | "FREQUENCY_AMBIGUOUS" | "PERSON_UNCLEAR" | "PART_MISSING" | "USER_POSTPONED" | "NEEDS_SCREEN" | "INVALID_VALUE";
 
 export type Grounding =
   /** `raw` goes to the form engine, which normalizes and validates it. */
   | { ok: true; raw: unknown }
   /** `ask`: what to ask the user. Fixed text, plus names or options already on the form. */
-  | { ok: false; code: GroundingCode; ask: string; /** An amount that was clear while something else was not. */ amount?: number };
+  | { ok: false; code: GroundingCode; ask: string; /** An amount that was clear while something else was not. */ amount?: number; /** Said to the user before the question is asked again. */ lead?: string };
 
 export interface GroundingInput {
   field: FieldView;
@@ -42,7 +43,7 @@ export interface GroundingInput {
 }
 
 const MIN_VALUE_TOKEN_PROB = 0.2;
-const no = (code: GroundingCode, ask: string, extra: { amount?: number } = {}): Grounding => ({ ok: false, code, ask, ...extra });
+const no = (code: GroundingCode, ask: string, extra: { amount?: number; lead?: string } = {}): Grounding => ({ ok: false, code, ask, ...extra });
 const yes = (raw: unknown): Grounding => ({ ok: true, raw });
 const text = (t: readonly UtteranceTurn[]) => t.map((x) => x.transcript ?? "").join(" ").trim();
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -65,6 +66,8 @@ function inPolicyForm(f: FieldView, value: unknown): unknown {
     return n.length === 1 ? String(n[0]) : value;
   }
   if (f.dataType === "date") {
+    // "2006-03" is already as exact as it can be; read as words it would become the year alone.
+    if (/^\d{4}-\d{2}(?:-\d{2})?$/.test(inner.trim())) return inner.trim();
     const d = readDates(inner);
     return d.length === 1 && d[0]!.iso !== null ? d[0]!.iso : value;
   }
@@ -74,6 +77,24 @@ function inPolicyForm(f: FieldView, value: unknown): unknown {
   }
   return value;
 }
+
+/** Kinds of answers that a question of this type can never mean. Addresses check their parts themselves; choices have their own words. */
+const NEVER: Partial<Record<FieldView["dataType"], readonly AnswerKind[]>> = {
+  person_name: ["amount", "frequency", "date", "phone", "email", "zip", "address", "duration", "verdict", "request"],
+  text: ["amount", "frequency", "date", "phone", "email", "zip", "verdict", "request"],
+  date: ["amount", "phone", "email", "zip", "address"],
+  integer: ["amount", "frequency", "date", "phone", "email", "zip", "address", "duration"],
+  money: ["frequency", "date", "phone", "email", "zip", "address", "duration"],
+};
+/** Some free-text questions ask for exactly these. */
+const ASKED: Partial<Record<AnswerKind, RegExp>> = { frequency: /\bhow often\b/i, date: /\b(?:when|date|until|expires?)\b/i, duration: /\bhow (?:long|old|many)\b/i, phone: /\b(?:phone|contact)\b/i, email: /\b(?:email|contact)\b/i };
+/** The whole reply is clearly another kind of answer than the one asked for. */
+export function wrongKind(f: FieldView, said: string): AnswerKind | null {
+  const never = NEVER[f.dataType], kind = never ? kindOf(said) : null;
+  return kind && never!.includes(kind) && !ASKED[kind]?.test(f.question) ? kind : null;
+}
+/** No question of the form counts more than this. A year or a ZIP code is no number of children. */
+const MAX_COUNT = 999;
 
 export function ground(given: GroundingInput): Grounding {
   const i = { ...given, value: inPolicyForm(given.field, given.value) };
@@ -87,6 +108,9 @@ export function ground(given: GroundingInput): Grounding {
   if (last.quality?.uncertain && !["person_name", "text"].includes(i.field.dataType) && doubtfulWords(last)) return no("TRANSCRIPT_UNCERTAIN", "Say you did not catch that clearly and ask again.");
   const postponed = readPostpone(latest);
   if ((postponed.later || (postponed.blank && i.field.dataType !== "multi_select")) && i.field.dataType !== "money") return no("USER_POSTPONED", "The user does not know or does not want to answer. Use defer_question.");
+
+  const kind = wrongKind(i.field, latest);
+  if (kind) { const lead = soundedLike(kind); return no("WRONG_KIND", "The user said something else than an answer to this question. Ask the question again.", lead ? { lead: `${lead}.` } : {}); }
 
   switch (i.field.dataType) {
     case "person_name": return groundName(i);
@@ -235,6 +259,7 @@ function groundInteger(i: GroundingInput, latest: string): Grounding {
   if (heard.length === 0 && w.some((x) => x === "twins")) heard.push(2);
   if (heard.length > 1) return no("SEVERAL_READINGS", "The user gave more than one number. Ask which one is right.");
   if (heard.length === 0) return no("NOT_WHAT_WAS_SAID", "Ask for the number again.");
+  if (heard[0]! > MAX_COUNT) return no("NOT_WHAT_WAS_SAID", "That number can't be right for this question. Ask for the number again.");
   return heard[0] === n ? yes(n) : no("NOT_WHAT_WAS_SAID", "Ask for the number again.");
 }
 
@@ -242,7 +267,7 @@ function groundMoney(i: GroundingInput, latest: string): Grounding {
   const v = (i.value !== null && typeof i.value === "object" && !Array.isArray(i.value) ? i.value : { amount: i.value }) as { amount?: unknown };
   const proposed = Number(String(v.amount ?? "").replace(/[$,\s]/g, ""));
   if (String(v.amount ?? "").trim() === "" || !Number.isFinite(proposed)) return no("INVALID_VALUE", "Ask for the amount again.");
-  const heard = readAmounts(latest);
+  const heard = readAmounts(withoutHowOften(latest));
   if (heard.length === 0 && readsAsZero(latest)) heard.push(0);
   // Not knowing an amount is never zero.
   if (heard.length === 0 && readPostpone(latest).later) return no("USER_POSTPONED", "The user does not know the amount. Use defer_question. Never record zero for an unknown amount.");
@@ -355,7 +380,8 @@ const windows = (turns: readonly UtteranceTurn[]) => turns.map((_, n) => text(tu
 function groundPhone(i: GroundingInput): Grounding {
   const want = String(i.value).replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
   const clean = (t: string) => readPhoneDigits(t).replace(/^1(?=\d{10}$)/, "");
-  const heard = windows(i.turns).map(clean).find((d) => d.length === 10);
+  // An amount or a date said in between has digits too, and none of them belongs to the number.
+  const heard = windows(i.turns.filter((t) => !["amount", "date", "address", "zip", "frequency", "duration"].includes(kindOf(t.transcript!) ?? ""))).map(clean).find((d) => d.length === 10);
   if (heard === undefined) return no("PART_MISSING", "The number needs ten digits. Ask for the whole number, digit by digit.");
   return heard === want ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask for the whole number again, digit by digit.");
 }

@@ -89,14 +89,15 @@ export function currentStep(ix: ViewIndex, o: StepOptions): Step {
     const f = ix.fields.get(o.editing);
     if (f?.pending && byVoice(f)) return { id: `answer:${f.key}`, kind: "answer", field: f };
   }
+  const focus = o.focusKey ? ix.fields.get(o.focusKey) : undefined;
+  const asked = focus && !["not_applicable", "undetermined"].includes(focus.state) && voiceSupport(focus) === "voice" && (focus.pending || focus.state !== "confirmed" || o.reopened === focus.key) ? focus : null;
+  // A confirmed answer the user asked to change. Nobody else leads away from a started group, and it goes on afterwards.
+  if (asked && asked.confirmed !== null && o.reopened === asked.key) return fieldStep(asked);
   // A started group comes first: its next question, or the read-back of all its answers. Nothing else, no
   // other person and no follow-up question is entered before it is confirmed.
   const open = openBatch(ix, plan, byVoice, o.alone ?? new Set());
   if (open) return open;
-  if (o.focusKey) {
-    const f = ix.fields.get(o.focusKey);
-    if (f && !["not_applicable", "undetermined"].includes(f.state) && voiceSupport(f) === "voice" && (f.pending || f.state !== "confirmed" || o.reopened === f.key)) return fieldStep(f);
-  }
+  if (asked) return fieldStep(asked);
   const possible = ix.view.steps.filter((s) => !("key" in s) || byVoice(ix.fields.get(s.key)!));
   const waits = (s: StepView) => "key" in s && s.kind === "confirm" && policyOf(plan, ix.fields.get(s.key)!.address.fieldId) === "confirm_on_review";
   // Answers for the review come after everything else, but they do come.

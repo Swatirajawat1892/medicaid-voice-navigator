@@ -142,5 +142,12 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] **Owner: compare OpenAI's usage page for 2026-12-17, 09:04-09:06 UTC, with the recorded $0.0938.**
 - [ ] Decide about the default after that.
 
+## TASK-REL-001 — Conversation recovery (P0) — implemented 2026-12-17, awaiting review and a live check
+- [x] A wish to change an answer survives a refused, malformed or missing tool call. The user is told and asked about that answer.
+- [x] Answers of another kind (amounts, dates, phone numbers and so on) are not taken as names, text, numbers, dates or parts of an address.
+- [x] "Yes, that's correct." never asks for a change.
+- [x] The failed call of 2026-12-17 replayed with eight kinds of malformed arguments, with full and with bounded context.
+- [ ] **Owner: review and merge.** Not shown: how a real model and real speech behave with it.
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

@@ -144,3 +144,9 @@
 | Input that OpenAI did not or only partly report is "unknown" and is counted, not estimated | A guess would look like a measurement. The length of the instructions is used only to doubt a number | Done (TASK-COST-002.1), reviewer to confirm |
 | Free tests and live check share their dialogues and checks | What is paid for has been proven for free first, and both mean the same by "passed" | Done (TASK-COST-002.1) |
 | A fallback in the live check is a failure | It works for the caller, but shows nothing about bounded context | Done (TASK-COST-002.1), as the owner required |
+| After a failed change the server asks for the new answer itself. It does not let the model try again, and does not record a value from the words alone | A second model call for each failure costs time and money; recording without the model's agreement would weaken grounding | Done (TASK-REL-001), reviewer to confirm |
+| Which answer a change is about is decided by the user's words. What the model named only chooses between equally good matches | A malformed call is no evidence | Done (TASK-REL-001) |
+| An answer is refused as another kind only if the whole reply is that kind | "Dollar General" and "900 Dollar Street" are real. What is let through is still read back | Done (TASK-REL-001), reviewer to confirm |
+| A change the user asks for may interrupt answers that are confirmed together | Otherwise the question asked after "that didn't go through" would be about something else. The group goes on afterwards | Done (TASK-REL-001), reviewer to confirm |
+| After three failed changes in a row the user is sent to the screen | No loops | Done (TASK-REL-001) |
+| How the arguments of a tool call failed is recorded: our own argument names and the kind of fault, never content | In the failed live call it could not be found out | Done (TASK-REL-001) |

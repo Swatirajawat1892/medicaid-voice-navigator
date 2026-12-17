@@ -15,7 +15,7 @@ const stats = (status: unknown) => {
 };
 
 export const HARNESS_EVENTS: ReadonlySet<string> = new Set([
-  "context_built", "grounding", "command", "confirmation", "read_back", "application_changed", "applicability_changed", "focus", "outcome_unclear", "sensitive_number_ignored", "question", "uncertain_speech_ignored", "revision", "structured", "group",
+  "context_built", "grounding", "command", "confirmation", "read_back", "application_changed", "applicability_changed", "focus", "outcome_unclear", "sensitive_number_ignored", "question", "uncertain_speech_ignored", "revision", "structured", "group", "change_request", "tool_arguments",
 ]);
 
 /**
@@ -121,6 +121,13 @@ export function harnessEvent(s: Scope, e: DiagnosticEvent): void {
       at?.moment("harness.event", { event: "input.ignored", reason: e.kind });
       signals.metric("voice_input_ignored", 1, { reason: e.kind }, at);
       return log(s, "warn", "input.ignored", { reason: e.kind });
+    case "change_request":
+      at?.moment("harness.event", { event: "change.requested", status, ...where });
+      signals.metric("change_request", 1, { status }, at);
+      return log(s, status === "reopened" ? "info" : "warn", "change.requested", { status, ...where });
+    case "tool_arguments":
+      at?.moment("harness.event", { event: "tool.arguments", toolName: code, parts: e.parts as string });
+      return log(s, "warn", "tool.arguments", { toolName: code, parts: e.parts as string });
     case "focus":
       return at?.moment("harness.event", { event: "question.requested", ...where });
     default:

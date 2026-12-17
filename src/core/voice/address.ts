@@ -1,5 +1,7 @@
 import { US_STATES } from "../form-engine/value-normalizer";
 import { normalizeWords } from "../harness/confirmation-evidence";
+import { wantsChange } from "./intent";
+import { type AnswerKind, kindOf, soundedLike, withoutAmounts } from "./plausible";
 import { readPhoneDigits, spokenNumber } from "./speech";
 import type { PartDef, Reading } from "./structured";
 
@@ -21,6 +23,20 @@ const isNumberWord = (w: string) => /^\d+$/.test(w) || NUMBERISH.has(w);
 const AROUND = new Set("um uh so well yes yeah no nope not okay ok sorry actually i mean meant its it is the thats that this a an at in on my our his her their live lives living and comma address home mailing street city town of state zip code called should be please wait was".split(" "));
 const STATES = Object.entries(US_STATES).sort((a, b) => b[1].length - a[1].length);
 const title = (s: string) => s.replace(/(^|[\s'-])(\p{Ll})/gu, (_, a: string, b: string) => a + b.toUpperCase());
+
+/** Small words inside a place name: "King of Prussia", "Truth or Consequences". */
+const INSIDE = new Set("of or the and in on a de la".split(" "));
+/** Kinds of answers that are no part of an address, whichever was asked for. */
+const NO_PART: ReadonlySet<AnswerKind> = new Set<AnswerKind>(["amount", "frequency", "date", "phone", "email", "duration", "verdict"]);
+export const NAMES_A_PART = /\b(?:address|street|road|city|town|state|zip|zipcode|county|apartment|apt|unit|suite|house)\b/i;
+/** "Change it to Dublin": the part that was asked for. */
+const CHANGE_IT_TO = /\b(?:change|correct|fix|update) (?:it|that|this) to\b/i;
+/** What the whole reply is instead of an address. "Change my pay" is a request; "change the ZIP code" is about a part. */
+export function otherThanAddress(said: string): AnswerKind | null {
+  const kind = kindOf(said);
+  if (kind && NO_PART.has(kind)) return kind;
+  return wantsChange(said) && !NAMES_A_PART.test(said) && !CHANGE_IT_TO.test(said) && !/\d{4}/.test(withoutAmounts(said)) && kind !== "address" ? "request" : null;
+}
 
 /** "four three oh oh four", "43 004", "forty-three thousand four" -> digits. */
 function digitsOf(words: readonly string[]): string {
@@ -85,9 +101,15 @@ function unitAt(words: readonly Word[], i: number): { value: string; next: numbe
  * is there: nothing is completed, guessed or looked up.
  */
 export function readAddress(said: string, asking: string | null): Reading {
+  const other = otherThanAddress(said);
+  if (other) {
+    const like = soundedLike(other), def = ADDRESS_PARTS.find((d) => d.key === asking);
+    return like && def ? { [def.key]: { problem: `${like}, not ${def.name}.` } } : {};
+  }
   const r: Reading = {};
+  const request = wantsChange(said);
   // "It's Dublin, not Columbus": what it is not is no part of the address.
-  const text = said.replace(/,?\s*\bnot\s+(?!(?:an?\s+|any\s+)?(?:apartment|apt|unit|suite)\b)[^,.;]*/gi, (m) => (m.startsWith(",") ? "" : " "));
+  const text = withoutAmounts(said).replace(/,?\s*\bnot\s+(?!(?:an?\s+|any\s+)?(?:apartment|apt|unit|suite)\b)[^,.;]*/gi, (m) => (m.startsWith(",") ? "" : " "));
   const words = unspell(split(text));
   const used = new Set<number>();
   const take = (a: number, b: number) => { for (let i = a; i < b; i++) used.add(i); };
@@ -159,7 +181,9 @@ export function readAddress(said: string, asking: string | null): Reading {
   }
 
   // State: a full name, or its two capital letters in front of a number or at the end.
-  const codeAt = words.findIndex((x, i) => !used.has(i) && /^[A-Z]{2}$/.test(x.raw) && Object.hasOwn(US_STATES, x.raw) && (asking === "state" || i === words.length - 1 || isNumberWord(w[i + 1]!) || used.has(i + 1)));
+  // "OK." alone agrees; "Tulsa, OK" and "OK 74103" are in Oklahoma.
+  const agrees = (i: number) => words[i]!.raw === "OK" && !isNumberWord(w[i + 1] ?? "") && w.every((x, k) => k >= i || AROUND.has(x));
+  const codeAt = words.findIndex((x, i) => !used.has(i) && !agrees(i) && /^[A-Z]{2}$/.test(x.raw) && Object.hasOwn(US_STATES, x.raw) && (asking === "state" || i === words.length - 1 || isNumberWord(w[i + 1]!) || used.has(i + 1)));
   let stateAt: { a: number; b: number } | null = codeAt >= 0 ? { a: codeAt, b: codeAt + 1 } : null;
   let state = codeAt >= 0 ? words[codeAt]!.raw : null;
   if (!state) for (const [code, name] of STATES) {
@@ -200,13 +224,20 @@ export function readAddress(said: string, asking: string | null): Reading {
   else if (stateAt && (r.line1 || asking === "city" || asking === null)) range = w.map((_, i) => i).filter((i) => i > (r.line1 ? lastBefore(used, stateAt!.a) : -1) && i < stateAt!.a);
   else if (asking === "city") range = w.map((_, i) => i);
   else if (r.line1 && !stateAt) range = w.map((_, i) => i).filter((i) => i > line);
+  if (request && cityWord < 0) {
+    // "Change the city to Dublin": what comes after "to". "Change my pay at Sample Bakery" names no city.
+    const to = w.lastIndexOf("to");
+    if (w.includes("city") || w.includes("town") || (asking === "city" && CHANGE_IT_TO.test(said))) range = w.map((_, i) => i).filter((i) => i > to && i < (stateAt?.a ?? w.length));
+    else if (!r.line1 && !stateAt) range = [];
+  }
   const city = range.filter((i) => !used.has(i) && !AROUND.has(w[i]!) && !isNumberWord(w[i]!));
   if (city.length > 0 && city.length <= 4 && city.every((i, n) => n === 0 || i === city[n - 1]! + 1 || w.slice(city[n - 1]! + 1, i).every((x) => AROUND.has(x)))) {
     // "not Cleveland, Columbus": the last piece counts.
     const pieces: number[][] = [[]];
     for (const i of city) { pieces.at(-1)!.push(i); if (words[i]!.stop) pieces.push([]); }
     const last = pieces.filter((p) => p.length).at(-1)!;
-    r.city = { value: title(last.map((i) => words[i]!.raw).join(" ")) };
+    const name = words.slice(last[0]!, last.at(-1)! + 1).map((x, n) => ({ ...x, keep: last.includes(last[0]! + n), small: INSIDE.has(x.w) })).filter((x) => x.keep || x.small);
+    r.city = { value: name.map((x) => (x.small ? x.raw.toLowerCase() : title(x.raw))).join(" ") };
   }
 
   // Short answers to one question.

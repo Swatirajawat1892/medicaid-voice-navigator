@@ -25,7 +25,7 @@ const CODES = new Set<string>([
   ...words("ACCESS_ENDED AGENT_CONTEXT_REQUIRED ALREADY_CONFIRMED ALREADY_LISTED AMBIGUOUS_DATE AMBIGUOUS_FREQUENCY AMBIGUOUS_REQUEST ANSWER_YES_OR_NO APPLICABILITY_UNDETERMINED APPLICATION_UNREACHABLE ARCHIVED BASIS_MISSING BASIS_UNSPECIFIED CALL_ID_REUSED CANDIDATE_MISMATCH CHOICE_UNCLEAR COMMAND_ID_REUSED CONFIRMATION_EVIDENCE_UNCERTAIN CONFIRMATION_NOT_AFFIRMATIVE CONFIRMATION_NOT_PRESENTED CONFIRMATION_PROMPT_INTERRUPTED CONFIRMATION_REQUIRES_USER_REPLY"),
   ...words("DATE_IMPOSSIBLE DATE_INCOMPLETE DATE_IN_FUTURE DATE_IN_PAST DUPLICATE_TAG EXCLUSIVE_OPTION EXTERNAL_PARTY_REQUIRED FIELD_NOT_APPLICABLE FIELD_NOT_WRITABLE FREQUENCY_AMBIGUOUS GROSS_REQUIRED HAS_CONFIRMED_VALUE IDEMPOTENCY_CONFLICT INTERNAL INTERNAL_ERROR INVALID_ARGUMENTS INVALID_DATE INVALID_FORMAT INVALID_OPTION INVALID_REFERENCE INVALID_REQUEST INVALID_STATE INVALID_TAG INVALID_VALUE LIST_NOT_AVAILABLE MANUAL_ONLY MISSING_REQUIRED_TAG NEEDS_SCREEN NET_PAY NO_DAY NO_ITEM_ID NO_PENDING_VALUE NO_QUESTION NO_REPLY NO_YEAR"),
   ...words("NOT_A_CONFIRMED_ANSWER NOT_APPLICABLE NOT_ASKED_YET NOT_COLLECTABLE NOT_FOUND NOTHING_TO_REVIEW NOT_PERMITTED NOT_SAVED NOT_THE_PENDING_VALUE NOT_UNDER_REVIEW NOT_WHAT_WAS_SAID OUT_OF_RANGE PARENT_NOT_ALLOWED PARENT_REQUIRED PART_MISSING PERSON_1_FIRST PERSON_UNCLEAR PROPOSAL_EVIDENCE_UNCERTAIN PROPOSAL_NOT_CURRENT PROPOSAL_NOT_SUPPORTED PROPOSAL_SPELLING_UNCERTAIN REFERENCE_OUT_OF_SCOPE REQUEST_ID_REUSED RESPONSE_CANCELLED SCOPE_DENIED SESSION_ENDED SEVERAL_READINGS SHORT_YEAR SPELLING_UNCERTAIN"),
-  ...words("STALE_REVISION STALE_TURN STALE_VERSION TAG_IN_USE TOO_FEW_RECORDS TOO_LARGE TOOL_CALL_ID_REQUIRED TOO_LONG TRANSCRIPT_UNCERTAIN UNCLEAR UNCOVERED_OPTIONS UNKNOWN_FIELD UNKNOWN_GROUP UNKNOWN_OPTION UNKNOWN_RECORD UNKNOWN_TOOL UNKNOWN_VALUE UNSUPPORTED_SCHEMA_VERSION USER_POSTPONED USER_SPEAKING WRONG_ADDRESS WRONG_PARENT WRONG_PERSON WRONG_SCOPE SEND_FAILED SUPERSEDED"),
+  ...words("STALE_REVISION STALE_TURN STALE_VERSION TAG_IN_USE TOO_FEW_RECORDS TOO_LARGE TOOL_CALL_ID_REQUIRED TOO_LONG TRANSCRIPT_UNCERTAIN UNCLEAR UNCOVERED_OPTIONS UNKNOWN_FIELD UNKNOWN_GROUP UNKNOWN_OPTION UNKNOWN_RECORD UNKNOWN_TOOL UNKNOWN_VALUE UNSUPPORTED_SCHEMA_VERSION USER_POSTPONED USER_SPEAKING WRONG_ADDRESS WRONG_KIND WRONG_PARENT WRONG_PERSON WRONG_SCOPE SEND_FAILED SUPERSEDED"),
   // Server, provider and session
   ...words("DATABASE_BUSY DATABASE_NOT_READY DATABASE_UNAVAILABLE UPSTREAM_CALL_FAILED UPSTREAM_NO_CALL_ID client_end replaced expired never_connected access_ended server_shutdown application_changed repeat_requested user_speech application turn_detected client_cancelled max_output_tokens content_filter invalid_request_error server_error response_cancel_not_active conversation_already_has_active_response item_truncate_invalid_item_id rate_limit_exceeded session_expired"),
   // Commands and repository operations
@@ -38,14 +38,19 @@ const CODES = new Set<string>([
   ...WHOLE_REASONS, ...words("selected whole"),
   // TASK-003D.2: notices, revisions, parts, groups, interruptions
   ...words("none quiet obsolete started reopened left_for_screen confirmed_on_screen not_confirmed not_understood planned asked_again confirmation_asked confirmation_asked_again partial speech_detected push_to_talk sustained_speech closing_words sound_held possible_speech pressed released on off active inactive requested corrected unclear missing not_asked"),
+  // TASK-REL-001: changes the user asked for
+  "called_off",
 ]);
 /** Names of the parts of structured answers; "which": asked which part is wrong. Never their content. */
 const PARTS = new Set<string>([...ADDRESS_PARTS.map((p) => p.key), "which"]);
 const PART_STATES = new Set(["ok", "missing", "not_said", "none"]);
+/** How the arguments of a tool call did not fit: names from our own tool definitions, never what the model wrote. */
+const ARGUMENTS = new Set<string>([...Object.values(APPLICATION_TOOLS).flatMap((t) => Object.keys(t.input.shape)), "all", "other"]);
+const FAULTS = new Set(["missing", "wrong_format", "not_allowed", "unreadable"]);
 
 /** Event names used for logs and for spans without a duration. */
 const EVENTS = new Set<string>([
-  ...words("input.accepted input.rejected input.clarification input.ignored grounding.accepted grounding.rejected tool.executed tool.refused tool.failed tool.duplicate candidate.proposed readback.delivered readback.interrupted readback.omitted confirmation.accepted confirmation.rejected revision.stale command.applied command.refused command.duplicate command.failed command.outcome_unclear command.reconciled application.changed application.branch question.omitted question.undelivered question.interrupted question.requested question.recovery response.withheld response.dropped response.cancelled response.failed assistant.interrupted assistant.stopped transcript.timeout provider.error session.started session.ended session.failed session.connection runtime.error telemetry.suppressed telemetry.error group.confirmed group.partial group.refused structured.started structured.collecting structured.complete structured.reopened structured.deferred structured.left_for_screen revision.changed application.notice question.planned question.left_for_screen question.confirmed_on_screen speech_filter.state speech_filter.possible speech_filter.held speech_filter.passed talk_button.pressed talk_button.released talk_button.mode harness.other mastra.framework"),
+  ...words("input.accepted input.rejected input.clarification input.ignored grounding.accepted grounding.rejected tool.executed tool.refused tool.failed tool.duplicate candidate.proposed readback.delivered readback.interrupted readback.omitted confirmation.accepted confirmation.rejected revision.stale command.applied command.refused command.duplicate command.failed command.outcome_unclear command.reconciled application.changed application.branch question.omitted question.undelivered question.interrupted question.requested question.recovery response.withheld response.dropped response.cancelled response.failed assistant.interrupted assistant.stopped transcript.timeout provider.error session.started session.ended session.failed session.connection runtime.error telemetry.suppressed telemetry.error change.requested tool.arguments group.confirmed group.partial group.refused structured.started structured.collecting structured.complete structured.reopened structured.deferred structured.left_for_screen revision.changed application.notice question.planned question.left_for_screen question.confirmed_on_screen speech_filter.state speech_filter.possible speech_filter.held speech_filter.passed talk_button.pressed talk_button.released talk_button.mode harness.other mastra.framework"),
 ]);
 
 export interface FormNames {
@@ -75,7 +80,7 @@ export const knownSection = (v: string) => form.sections.has(v);
 /** "zip" or "line1 city": every name must be a known part. */
 export const knownParts = (v: string) => v.split(" ").every((p) => PARTS.has(p));
 /** "line1:ok unit:not_said ..." */
-export const knownCompletion = (v: string) => v.split(" ").every((x) => { const [p, state, ...more] = x.split(":"); return more.length === 0 && PARTS.has(p!) && PART_STATES.has(state ?? ""); });
+export const knownCompletion = (v: string) => v.split(" ").every((x) => { const [p, state, ...more] = x.split(":"); return more.length === 0 && ((PARTS.has(p!) && PART_STATES.has(state ?? "")) || (ARGUMENTS.has(p!) && FAULTS.has(state ?? ""))); });
 export const knownGroup = (v: string) => form.groups.has(v);
 /** "clarify_limit:low_confidence" and "low_confidence,empty" keep their listed parts; everything else is "unlisted". */
 export function knownCode(v: string): string {
