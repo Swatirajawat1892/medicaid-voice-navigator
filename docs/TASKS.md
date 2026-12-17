@@ -142,10 +142,12 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] **Owner: compare OpenAI's usage page for 2026-12-17, 09:04-09:06 UTC, with the recorded $0.0938.**
 - [ ] Decide about the default after that.
 
-## TASK-COST-003 — Model and reasoning effort benchmark (P0) — ready 2026-12-17, no live run
+## TASK-COST-003 — Model and reasoning effort benchmark (P0) — one live call 2026-12-17, failed
 - [x] Settings with capability check, effective configuration, configurations and comparisons. docs/MODEL_BENCHMARKING.md.
 - [x] Nine scenarios, one caller and judge for free and live runs, measures, acceptance, report, budget by model.
-- [ ] **Owner: approve step 1: `mini-minimal`, `correction`, one call, at most about $0.24.**
+- [x] Step 1 live: `mini-minimal`, `correction`. **Failed**: 1 of 2 answers, nothing wrong saved, $0.0263 recorded. docs/MODEL_BENCHMARKING.md.
+- [ ] **Owner: decide about the two faults of the application it showed** (both concern today's model as well): a correction is lost after a refused tool call, and an amount of money is accepted as a city.
+- [ ] Caller: repeat the request when the assistant asks something else, so that recovery is tested. Then step 1 again, with a new approval.
 - [ ] The following steps, each with its own approval.
 
 ## Open issue — A yes with the word "correct" outside a confirmation (found in TASK-COST-003, not fixed)

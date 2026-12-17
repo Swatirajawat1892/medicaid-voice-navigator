@@ -1207,7 +1207,7 @@ The new parts of the live script have been rehearsed, not used in a call.
 
 Free tests: 1,308 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds, rehearsal of the five scenarios. Live tests: none. Not shown: the new ending in a real call.
 
-## 2026-12-17 — TASK-COST-003 Model and effort benchmark — ready on `feature/model-benchmark`, no live run
+## 2026-12-17 — TASK-COST-003 Model and effort benchmark — on `feature/model-benchmark`, one live call
 
 **Paid API use: $0.** No results: no live call was made.
 
@@ -1225,3 +1225,13 @@ Defaults are unchanged: without the setting the same requests are sent as before
 Found by the tests: after a misheard "No." the first version of the caller would have confirmed the wrong answer itself.
 
 **Checks:** 1,360 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint, both builds, rehearsal of all ten scenarios with `--config=mini-minimal`. Live tests: none. Still needed live: everything about Mini and effort, and the speaking part of the script.
+
+**Live call, 2026-12-17, approved by the owner for exactly this one:** `mini-minimal`, bounded context, `correction`. It failed: 1 of 2 answers, nothing wrong saved, recorded $0.0263. Findings in [MODEL_BENCHMARKING.md](MODEL_BENCHMARKING.md).
+
+**Before it, for free:**
+- A benchmark record is a failed one from the start of the call and passes only with all evidence: usage compared, references accepted, checks passed, runner finished.
+- The configuration is checked before the caller speaks. The check prepared earlier could never have worked: OpenAI sends the session's configuration to the browser only, not to our server.
+- `npm run benchmark:rehearse`: whole calls with a stand-in for OpenAI, and nine faults that must be noticed. All are.
+- The known issue with "Yes, that's correct." outside a confirmation is reproduced in a test and not fixed.
+
+Checks before the call: 1,375 unit tests and one expected failure, 106 PostgreSQL tests, in both context modes; both walkthroughs, typecheck, lint, both builds.

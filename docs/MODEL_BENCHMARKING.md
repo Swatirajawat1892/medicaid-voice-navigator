@@ -2,15 +2,48 @@
 
 Which is the cheapest realtime configuration that is still accurate and safe? Target: $0.50-0.75 for 30 minutes. For the owner and the reviewers.
 
-**Status, 2026-12-17: ready, not run. There are no live results.** The application's defaults are unchanged.
+**Status, 2026-12-17: one live call, failed.** `mini-minimal` did not complete `correction`. Nothing wrong was saved. One call decides nothing about Mini in general. The application's defaults are unchanged.
 
 ## What is known, and how
 
 | Kind | What there is | What it says |
 |---|---|---|
-| **Live results** | None for any configuration below. One earlier call with today's model and bounded context, $0.0938 recorded, incomplete ([CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md)) | Nothing about Mini or about effort |
+| **Live results** | One call with `mini-minimal`, see below. One earlier call with today's model and bounded context, $0.0938 recorded, incomplete ([CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md)) | Mini accepts `minimal` and bounded context; it failed a correction |
 | **Mocked results** | All nine scenarios pass: 21 of 21 answers right, no wrong save | Server, dialogues and measures work if the model does everything right. **Nothing about a real model** |
 | **Arithmetic** | The costs below | Where to look. Another model will not need the same tokens |
+
+## Live result 1: `mini-minimal`, `correction` (2026-12-17, 12:12 UTC)
+
+| | |
+|---|---|
+| Result | **Failed.** 1 of 2 expected answers saved; scenario not completed after 2 repetitions |
+| Wrong, duplicate or unconfirmed saves | 0 |
+| Saved revisions | 170 job added (Maria); 171 employer "Green Garden" proposed; 172 confirmed. Nothing after that |
+| Tool calls | 2 of 4: `add_record` and `propose_answer` done; `correct_answer` refused (INVALID_ARGUMENTS); `propose_answer` refused (PART_MISSING) |
+| Wrong proposals | 0 complete ones. But two wrong address parts were accepted into an unfinished address, see below |
+| Confirmations | 1 asked, 1 saved |
+| Configuration | Confirmed by OpenAI before the caller spoke: `gpt-realtime-2.1-mini`, `minimal` |
+| Bounded context | 4 of 4 references accepted, no fallback, no provider error |
+| End of the call | Confirmed by OpenAI (the call was already over when we hung up); $0.24 reserved, settled at $0.17 by length |
+| First sound of a reply | Median 1,453 ms, p90 2,281 ms, 8 replies. With a tool call 1.8-2.6 s, without 1.0-1.1 s |
+| Tokens | Text in 5,888 and 2,880 cached, audio in 0, text out 546, audio out 908 |
+| Recorded cost | **$0.0263**, of which $0.0031 transcription. 102 seconds |
+| Projected to 30 minutes | $0.46. **From one short, failed call**; not a result |
+
+**Usage.** All 13 replies were reported and agree with our records. But OpenAI reported no audio input for the four replies that were sent the caller's voice. At 10 tokens a second about 220 tokens or $0.002 may be missing. The status "complete" only means that nothing reported was unusable.
+
+**What happened**
+1. "I need to change my pay at Sample Bakery. It's 900 dollars before taxes." Mini called the right tool, but with arguments that did not fit its definition. What was wrong with them is unknown: arguments are not recorded.
+2. The harness refused. The assistant then simply repeated the open question, the address of Green Garden. The wish to change the pay was lost, and the caller was not told.
+3. The caller went on with the script: "No, that's not right." and "900 dollars before taxes.", three times. The server took these for parts of the address: one for the street, "900 dollars before taxes." for the city.
+4. The right pay never waited for a yes, so the caller said none, and the run ended.
+
+Replayed for free with a mocked provider, one refused `correct_answer` leads to exactly this course, with any model.
+
+**So three things came together**
+- **Mini:** one badly formed tool call. This is what OpenAI warns about. How often it happens is unknown after one call.
+- **Our application:** it loses a correction after a refused tool call, and accepts an amount of money as a city. Nobody confirmed the address, so nothing was saved. Both also concern the model used today.
+- **Our caller:** it did not notice that the assistant was asking something else, and never repeated the request to change the pay. A person probably would have. So the call does not show whether Mini would have recovered.
 
 ## Arithmetic projections
 
@@ -116,7 +149,7 @@ Each line is a separate run and needs its own approval of scenario and amount. N
 
 | Step | Run | Reserved | Go on if |
 |---|---|---|---|
-| 1 | `mini-minimal`, `correction`, once | $0.24 | Mini accepts `minimal` and bounded context, and the call passes |
+| 1 | **Done, failed:** `mini-minimal`, `correction`, once | $0.24 | Mini accepts `minimal` and bounded context: yes. The call passes: no |
 | 2 | `mini-minimal`, the other eight, once | $2.16 | All pass |
 | 3 | `mini-minimal`, all nine, twice more | $4.80 | All pass: the first configuration with 3 calls each |
 | 4 | Only if it fails: `mini-low`, starting again with the scenario that failed | from $0.19 | |
@@ -146,7 +179,7 @@ Reserved: $0.30 a minute for `gpt-realtime-2.1` as before, and **$0.10 for Mini*
 - `OPENAI_REALTIME_REASONING`: `minimal`, `low`, `medium`, `high`, `xhigh`. Not set: nothing is sent, as today; OpenAI's default is `low`. Refused for models that are not known to take it. If set, it is sent with the session and with every reply.
 - Model and effort are read from the events `session.created` and `session.updated` in the **browser's** channel. OpenAI sent neither to our server's connection in the 17 recorded calls that were checked, so `effectiveModel` and `effectiveEffort` in the traces usually stay empty. "Not reported" is not agreement.
 - OpenAI says that the small model is weaker in "instruction following and function calling". This application depends on both.
-- **Not stated by OpenAI:** which efforts each model accepts, whether a reply's effort overrides the session's, how reasoning tokens are reported.
+- **Not stated by OpenAI:** which efforts each model accepts, whether a reply's effort overrides the session's. Seen in the live call: Mini reports `minimal`, and reasoning tokens (0-56 a reply) are part of the text output.
 
 Sources: [gpt-realtime-2.1](https://developers.openai.com/api/docs/models/gpt-realtime-2.1), [gpt-realtime-2.1-mini](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini), [client events](https://developers.openai.com/api/reference/resources/realtime/client-events), [costs](https://developers.openai.com/api/docs/guides/realtime-costs).
 
