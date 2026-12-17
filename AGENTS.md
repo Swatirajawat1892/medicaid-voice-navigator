@@ -23,7 +23,8 @@
 | `npm run test:paid -- <name> --paid --max-usd=N` | One live test | **Paid, needs approval** |
 
 **Free tests**
-- They work without any provider key. Keys are emptied, and connections are possible to this computer only. An attempt to reach anything else fails the run. Do not weaken or bypass this guard (`scripts/testing/no-paid-providers.mjs`); use a mock.
+- They work without any provider key. Keys are emptied, and connections are possible to this computer only. An attempt to reach anything else fails the run. Do not weaken or bypass this guard (`scripts/testing/provider-guard.mjs`); use a mock.
+- Importing `scripts/testing/no-paid-providers.mjs` switches the guard on. Nothing that a live test uses may import it, or an approved run loses its key and network. The helpers in `provider-guard.mjs` are safe to import.
 - New tests belong to one of the free commands. Typecheck, lint, builds and completion checks never use a provider.
 - **Never claim that a mocked test shows how the provider behaves.**
 

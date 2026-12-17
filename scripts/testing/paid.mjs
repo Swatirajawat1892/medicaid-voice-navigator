@@ -1,10 +1,12 @@
 // The way to the live tests. `plan` shows scenarios and estimated costs and cannot start anything.
 // `run` starts exactly one script, and only with --paid --max-usd=N, after the owner approved that run (AGENTS.md).
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseEnv } from "node:util";
 import { runGuarded } from "./free.mjs";
+import { guardedEnv } from "./provider-guard.mjs";
 
 export const PAID_SCRIPTS = {
   "voice-application": "scripts/smoke/application-voice-eval.mjs",
@@ -24,24 +26,32 @@ export function problem(name, args) {
   return null;
 }
 
+/** For the plan, behind the guard: the script shows its costs and stops with 2. Anything else is a failure. */
+export const planStep = (file, args = []) => [process.execPath, "-e", `process.exit(require("node:child_process").spawnSync(process.execPath, ${JSON.stringify(["--import", "tsx", file, ...args])}, { stdio: "inherit" }).status === 2 ? 0 : 1)`];
+
 function plan(name, args) {
   if (args.includes("--paid")) { console.error("The plan starts nothing. Leave out --paid."); return 2; }
   const chosen = name ? { [name]: PAID_SCRIPTS[name] } : PAID_SCRIPTS;
   if (Object.values(chosen).some((f) => !f)) { console.error(problem(name, args)); return 2; }
   for (const [n, file] of Object.entries(chosen)) {
     console.log(`\n== ${n}: npm run test:paid -- ${n} [options of the script]`);
-    // Behind the guard, without a key. Each script shows its costs and stops with 2.
-    const ok = runGuarded([[process.execPath, "-e", `process.exit(require("node:child_process").spawnSync(process.execPath, ${JSON.stringify(["--import", "tsx", file, ...args])}, { stdio: "inherit" }).status === 2 ? 0 : 1)`]]);
+    const ok = runGuarded([planStep(file, args)]);
     if (!ok) { console.error(`${file} did not stop as it must.`); return 1; }
   }
   console.log("\nNothing was started. Estimated API spend: $0. Every run needs the owner's approval of that run and its amount.");
   return 0;
 }
-function run(name, args) {
+/** Values of the shell first, then .env. An empty value in the shell does not hide the one in .env. */
+export const liveEnv = (shell, dotenv) => ({ ...dotenv, ...Object.fromEntries(Object.entries(shell).filter(([k, v]) => v !== "" || !(k in dotenv))) });
+/** Starts one approved live test and returns its exit code. Nothing is read or started before the request is complete. */
+export function run(name, args, { env = process.env, dotenv = () => (existsSync(".env") ? parseEnv(readFileSync(".env", "utf8")) : {}), spawn = spawnSync } = {}) {
+  const stop = (why) => { console.error(`${why}\nNothing was started. Costs: npm run test:paid:plan`); return 2; };
   const wrong = problem(name, args);
-  if (wrong) { console.error(`${wrong}\nNothing was started. Costs: npm run test:paid:plan`); return 2; }
-  if (existsSync(".env")) process.loadEnvFile(".env");
-  return spawnSync(process.execPath, ["--import", "tsx", PAID_SCRIPTS[name], ...args], { stdio: "inherit" }).status ?? 1;
+  if (wrong) return stop(wrong);
+  if (guardedEnv(env)) return stop("Live tests can't be started from inside the free tests.");
+  const live = liveEnv(env, dotenv());
+  if (!live.OPENAI_API_KEY) return stop("OPENAI_API_KEY is not set.");
+  return spawn(process.execPath, ["--import", "tsx", PAID_SCRIPTS[name], ...args], { stdio: "inherit", env: live }).status ?? 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const [what, ...rest] = process.argv.slice(2), name = rest[0]?.startsWith("--") ? undefined : rest.shift();

@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { emptyKeys } from "./no-paid-providers.mjs";
+import { emptyKeys } from "./provider-guard.mjs";
 
 const GUARD = new URL("./no-paid-providers.mjs", import.meta.url).href;
 const node = (...args) => [process.execPath, ...args];
