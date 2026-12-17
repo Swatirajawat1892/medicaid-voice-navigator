@@ -11,10 +11,10 @@ export function keepOnly(o: Access, wanted: (key: string) => boolean): Promise<v
 export interface HistoryEvent { type: string; fieldId: string | null; recordId: string | null; revision: number }
 export interface Judge { readonly ids: ReadonlyMap<string, string>; step(step: Pick<Step, "say" | "adds" | "confirmed">, after: ApplicationView, events: readonly HistoryEvent[]): string[] }
 export function createJudge(scenario: Scenario, before: ApplicationView): Judge;
-type Event = { kind: string; status?: string | undefined; reason?: string | undefined; code?: string | undefined; items?: string | undefined };
+type Event = { kind: string; status?: string | undefined; reason?: string | undefined; code?: string | undefined; items?: string | undefined; model?: string | undefined; effort?: string | undefined };
 export function mustStop(e: Event): string | null;
 export function acceptedKinds(timeline: readonly Event[]): Set<string>;
-export function notShown(scenario: Scenario, timeline: readonly Event[]): string[];
+export function notShown(scenario: Scenario, timeline: readonly Event[], context?: "full" | "bounded"): string[];
 export function usageNumbers(u: unknown, depth?: number): Record<string, unknown> | null;
 export interface Reconciliation {
   matched: number; differences: { id: string; field: string; provider: unknown; recorded: unknown }[]; notSent: string[];

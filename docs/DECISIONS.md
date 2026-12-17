@@ -144,3 +144,5 @@
 | Input that OpenAI did not or only partly report is "unknown" and is counted, not estimated | A guess would look like a measurement. The length of the instructions is used only to doubt a number | Done (TASK-COST-002.1), reviewer to confirm |
 | Free tests and live check share their dialogues and checks | What is paid for has been proven for free first, and both mean the same by "passed" | Done (TASK-COST-002.1) |
 | A fallback in the live check is a failure | It works for the caller, but shows nothing about bounded context | Done (TASK-COST-002.1), as the owner required |
+| A configured effort is sent with the session and with every reply | The documentation gives a reply its own default and does not say which comes first | Done (TASK-COST-003), to be checked live |
+| A model or effort the provider does not report is "not verified", and the result does not count | Otherwise a result could be put down to a configuration that was never used | Done (TASK-COST-003) |

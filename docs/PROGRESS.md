@@ -1196,3 +1196,11 @@ Defaults, model, instructions, confirmations and saving are unchanged.
 | People and jobs were recognized by name | By record ID |
 
 The new parts of the live script have been rehearsed, not used in a call.
+
+## 2026-12-17 — TASK-COST-003 Model and effort benchmark — prepared on `feature/model-benchmark`, waiting for the rest of the task
+
+**Paid API use: $0.** No results: no live call was made.
+
+**Added:** `OPENAI_REALTIME_REASONING` with a check of the model; model and effort as the provider reports them, next to what was asked for; six configurations and the comparisons between them, one variable each; `--config` in the live check. Details: [MODEL_BENCHMARK.md](MODEL_BENCHMARK.md).
+
+Defaults are unchanged: without the setting the same requests are sent as before.

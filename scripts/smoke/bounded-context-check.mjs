@@ -5,6 +5,7 @@
 // Usage: npm run test:paid:plan -- bounded-context                       costs of all scenarios, starts nothing
 //        npm run test:paid:plan -- bounded-context --rehearse [--only=x] FREE: everything except the call, without a key
 //        npm run test:paid -- bounded-context --only=references --paid --max-usd=N     after the owner approved exactly this
+//        --config=mini-minimal: one configuration of the model benchmark instead (scripts/testing/benchmark.mjs). Repeatable only by hand.
 // Ends the call at once after a provider error, a failed reply, a fallback to the whole conversation, a wrong save or the time limit. Repeats nothing.
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -15,6 +16,7 @@ import { chromium } from "playwright-core";
 import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { openPaidRun } from "../../src/cost/budget.ts";
 import { createPool } from "../../src/server/db/pool.ts";
+import { CONFIGS, notVerified, settingsFor } from "../testing/benchmark.mjs";
 import { createCall, outcome } from "../testing/live-call.mjs";
 import { createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, usageNumbers } from "../testing/live-scenarios.mjs";
 import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
@@ -23,8 +25,11 @@ const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--$
 /** All of them in a plan. A live run has to name what was approved. */
 const ONLY = arg("only", process.argv.includes("--paid") ? "references" : Object.keys(SCENARIOS).join()).split(",");
 if (ONLY.some((n) => !Object.hasOwn(SCENARIOS, n))) { console.error(`Unknown scenario. Known: ${Object.keys(SCENARIOS).join(", ")}`); process.exit(1); }
+/** Without a name: the application's model as it is, with bounded context. */
+const CONFIG = arg("config", ""), config = CONFIG ? CONFIGS[CONFIG] : { ...CONFIGS.today, context: "bounded" };
+if (!config) { console.error(`Unknown configuration. Known: ${Object.keys(CONFIGS).join(", ")}`); process.exit(1); }
 const REHEARSE = process.argv.includes("--rehearse") && !process.argv.includes("--paid");
-const paid = REHEARSE ? null : openPaidRun({ script: "bounded-context-check", scenarios: ONLY.map((id) => ({ id, title: SCENARIOS[id].title, calls: 1, minutes: SCENARIOS[id].minutes })) });
+const paid = REHEARSE ? null : openPaidRun({ script: "bounded-context-check", scenarios: ONLY.map((id) => ({ id, title: `${CONFIG ? `[${CONFIG}: ${config.model}, effort ${config.effort ?? "default"}, ${config.context} context, ${config.input}] ` : ""}${SCENARIOS[id].title}`, calls: 1, minutes: SCENARIOS[id].minutes })) });
 
 const MASTRA = process.env.MASTRA_BASE_URL ?? "http://localhost:4111", CHROME = process.env.CHROME ?? (process.platform === "win32" ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "/usr/bin/google-chrome");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -49,7 +54,7 @@ for (const text of new Set(ONLY.flatMap((n) => SCENARIOS[n].steps.map((s) => s.s
 // ---------- servers of its own ----------
 if (await fetch(`${MASTRA}/api/tools`).then(() => true, () => false)) throw new Error(`Another voice server uses ${MASTRA}. Stop it, or use a worktree with its own ports.`);
 const web = await startTestServer(3056), log = [];
-const server = spawn(process.execPath, [path.join("node_modules", "mastra", "dist", "index.js"), "dev"], { env: { ...process.env, VOICE_CONTEXT: "bounded", ...(REHEARSE ? { MASTRA_OFFLINE: "true", MASTRA_AUTO_REFRESH_PROVIDERS: "false" } : {}), APP_ORIGINS: web.url, DATABASE_URL: loadTestDatabaseTarget().url, MASTRA_TELEMETRY_DISABLED: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+const server = spawn(process.execPath, [path.join("node_modules", "mastra", "dist", "index.js"), "dev"], { env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "OPENAI_REALTIME_REASONING")), ...settingsFor(config), ...(REHEARSE ? { MASTRA_OFFLINE: "true", MASTRA_AUTO_REFRESH_PROVIDERS: "false" } : {}), APP_ORIGINS: web.url, DATABASE_URL: loadTestDatabaseTarget().url, MASTRA_TELEMETRY_DISABLED: "1" }, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
 for (const s of [server.stdout, server.stderr]) s.on("data", (d) => log.push(String(d)));
 const stopServer = () => { try { if (process.platform === "win32") server.kill(); else process.kill(-server.pid, "SIGTERM"); } catch { /* already gone */ } };
 process.on("exit", stopServer);
@@ -162,8 +167,10 @@ async function run(name) {
   }
   if (!from) return null;
   check(name, "the call was ended properly", over, over ? "" : "the page did not confirm it; the browser was closed");
-  const missing = notShown(scenario, timeline());
-  check(name, "bounded context worked, without a fallback", missing.length === 0, missing.join("; "));
+  const missing = notShown(scenario, timeline(), config.context), unsure = notVerified(config, timeline());
+  check(name, config.context === "full" ? "no provider error" : "bounded context worked, without a fallback", missing.length === 0, missing.join("; "));
+  if (CONFIG) check(name, "the provider used this model and effort", unsure.length === 0, unsure.join("; "));
+  else if (unsure.length) console.log(`   not verified: ${unsure.join("; ")}`);
   return { session, seconds, usage, timeline: timeline() };
 }
 
@@ -203,8 +210,8 @@ await web.stop();
 stopServer();
 const end = outcome({ rehearse: REHEARSE, wanted: ONLY.length, done, results, crashed });
 if (!REHEARSE) {
-  const file = `.smoke/bounded-context-${arg("label", "run")}.json`;
-  await writeFile(file, JSON.stringify({ at: new Date().toISOString(), scenarios: ONLY, results, calls }, null, 1));
+  const file = `.smoke/bounded-context-${arg("label", CONFIG || "run")}.json`;
+  await writeFile(file, JSON.stringify({ at: new Date().toISOString(), config: { name: CONFIG || null, ...config }, scenarios: ONLY, results, calls }, null, 1));
   console.log(`Report: ${file}`);
 }
 console.log(end.text);

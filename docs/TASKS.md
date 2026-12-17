@@ -142,5 +142,10 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] **Owner: compare OpenAI's usage page for 2026-12-17, 09:04-09:06 UTC, with the recorded $0.0938.**
 - [ ] Decide about the default after that.
 
+## TASK-COST-003 — Model and reasoning effort benchmark (P0) — prepared 2026-12-17
+- [x] Settings with capability check, effective configuration, configurations and comparisons. docs/MODEL_BENCHMARK.md.
+- [ ] **Owner: the rest of the task from section 4 on.**
+- [ ] Live runs, each with its own approval.
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

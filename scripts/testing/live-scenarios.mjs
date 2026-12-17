@@ -167,6 +167,7 @@ export function mustStop(e) {
   if (e.kind === "provider_error") return `provider error ${e.code}`;
   if (e.kind === "context_selected" && e.status === "whole") return `whole conversation: ${e.reason}`;
   if (e.kind === "response_done" && e.status === "failed") return "a reply failed";
+  if (e.kind === "provider_session" && (e.status === "different" || e.code === "different")) return `the provider uses another configuration: ${e.model}, ${e.effort}`;
   return null;
 }
 /** Kinds of items the provider accepted: named in a request whose reply was completed. A fallback proves nothing. */
@@ -182,9 +183,9 @@ export function acceptedKinds(timeline) {
   return kinds;
 }
 /** Whether a finished call shows that bounded context works. Lists what is missing. */
-export function notShown(scenario, timeline) {
+export function notShown(scenario, timeline, context = "bounded") {
   const kinds = acceptedKinds(timeline);
-  return [...timeline.map(mustStop).filter(Boolean), ...scenario.needs.filter((k) => !kinds.has(k)).map((k) => `no accepted reference to ${k}`)];
+  return [...timeline.map(mustStop).filter(Boolean), ...(context === "full" ? [] : scenario.needs).filter((k) => !kinds.has(k)).map((k) => `no accepted reference to ${k}`)];
 }
 /** Only the numbers of a provider's usage object, with their names: no texts, also not under unknown names. */
 export function usageNumbers(u, depth = 0) {
