@@ -106,12 +106,12 @@ Not measured in this mode. In the recorded call, tool replies with less than 4,0
 
 ## Proposed live check (not run, needs approval)
 
-Maximum amounts use the assumed $0.30 a minute. They are estimates, not a billing limit.
+Free tests are not enough here: they cannot show what OpenAI accepts, nor how well the real model understands. Each step needs its own approval ("Testing" in AGENTS.md). Maximum amounts use the assumed $0.30 a minute. They are estimates, not a billing limit.
 
 | Step | What | Minutes | Maximum |
 |---|---|---|---|
 | 1 | One short call: does OpenAI accept references to audio and tool items? | 2 | $0.60 |
-| 2 | `eval:voice-application --only=B`: a second job, a correction | 5 | $1.50 |
+| 2 | `test:paid -- voice-application --only=B`: a second job, a correction | 5 | $1.50 |
 | 3 | `--only=G`: addresses and ZIP codes | 4 | $1.20 |
 | 4 | Slowly spelled names, "change Lucia's birthday", "same as before". **This scenario has to be written first** | 3 | $0.90 |
 | | **All** | **14** | **$4.20** |

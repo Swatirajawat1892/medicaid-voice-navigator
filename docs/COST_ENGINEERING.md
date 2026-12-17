@@ -179,13 +179,13 @@ Step 1 exists as an experimental setting, tested without live calls: [CONTEXT_OP
 
 ## Testing without cost
 
-Default, all free: unit tests, PostgreSQL tests, mocked and replayed Realtime events, context and harness tests, browser walkthroughs, type check, lint, builds. `npm test` and `npm run test:integration` remove the API key first. These are **not** live provider tests and must not be called that.
+Commands and rules: "Testing" in [AGENTS.md](../AGENTS.md). Free tests have no provider key and can only connect to this computer. They are **not** live provider tests and must not be called that.
 
-Eight scripts reach OpenAI. Each prints its scenarios and estimated maximum and stops, unless it gets both flags:
+Eight scripts reach OpenAI. Each prints its scenarios and estimated maximum and stops, unless it gets both flags. In CI they refuse to run unless a person started the workflow.
 
 ```bash
-npm run eval:voice-application -- --only=G                        # shows the cost, starts nothing
-npm run eval:voice-application -- --only=G --paid --max-usd=1.20  # after approval
+npm run test:paid:plan                                                # shows all costs, starts nothing
+npm run test:paid -- voice-application --only=G --paid --max-usd=1.20  # after approval
 ```
 
 | Limit | Default | Setting |

@@ -1144,3 +1144,16 @@ It stays one command per answer. When an atomic command becomes necessary: DECIS
 - OpenAI's documentation does not say whether audio and tool items can be referenced. If not, calls fall back to the whole conversation after two refusals, and nothing is saved in cost.
 - Tokens and dollars are estimates. Speed was not measured.
 - The first-name test and the Studio text agent always use everything.
+
+## 2026-12-17 — Repository-wide testing policy — implemented on `feature/free-test-policy`, awaiting review
+
+**Paid API use: $0.** Live tests were skipped.
+
+**Added:** `test:unit`, `test:e2e`, `test:all`, `test:paid:plan` and `test:paid`; the older commands still work. All free commands run behind a guard: provider keys are empty, only this computer can be reached, and a refused attempt fails the run. Live scripts refuse to run in CI unless a person started the workflow. Rules in `AGENTS.md`, `CLAUDE.md` and `README.md`.
+
+**A gap found while testing:** the first version of the guard let Node's `https` through. A few requests without key or data reached the front page of api.anthropic.com. Fixed. fetch, http, https, tls, http2, WebSocket, plain sockets and the OpenAI library are now each tested, with addresses that do not exist.
+
+**Limits**
+- The guard covers Node and the pages opened in the browser walkthroughs. A program in another language started by a test would not be covered.
+- `npm run dev:mastra` is not a test: a person who starts a voice call there uses the real key and pays.
+- The browser tests contain no voice call with a mocked provider. Mocked calls are tested below the browser.

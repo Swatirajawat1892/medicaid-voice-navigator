@@ -5,7 +5,7 @@
 // Options: [--shots=dir] [chromePath]
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { startTestServer } from "./_test-server.mjs";
+import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
 
 const arg = (k) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
 const server = await startTestServer(3056);
@@ -19,7 +19,7 @@ const SIZES = [
 ];
 if (SHOTS) mkdirSync(SHOTS, { recursive: true });
 
-const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+const browser = localOnly(await chromium.launch({ executablePath: CHROME, headless: true, args: LOCAL_ONLY }));
 let failed = 0;
 for (const size of SIZES) {
   const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, hasTouch: !!size.touch, deviceScaleFactor: 1 });

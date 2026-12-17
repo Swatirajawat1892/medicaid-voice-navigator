@@ -8,13 +8,38 @@
 - Log metadata only (trace IDs, timings, tool names, status, state version). Synthetic context values may be visible in developer-only inspector; disable raw payload capture for any real data. No raw audio retention. Studio bound locally, not public.
 - Unit and integration tests use Vitest. Report observed metrics with method and sample count, not aspirational results. Review audio events separately from Mastra agent-run traces.
 
-## Cost of testing (TASK-COST-001)
+## Testing (mandatory, for every agent, task, branch and worktree)
 
-- Default to free checks: unit tests, PostgreSQL tests, mocked Realtime events, replayed synthetic events, harness and context tests, browser walkthroughs without provider calls, type check, lint, builds. Call them what they are: **a mocked test is never a live provider test**.
-- Never run paid tests automatically, and never a full live suite after a code change. First show the scenarios and the estimated maximum (run the script without flags: it prints both and starts nothing), then **wait for the owner's approval of that run and amount**. An earlier approval does not cover a new run.
-- Only then add `--paid --max-usd=N`, with N no higher than approved. Run the smallest scenario that answers the question, and reuse recorded speech.
-- When a limit is reached, stop and report. Do not raise limits, and do not repeat a paid failure without new approval.
-- A new script that can reach a provider must call `openPaidRun` (`src/cost/budget.ts`) before anything else. A test checks this.
-- Local limits are estimates. Never present them as a billing cap. Report estimated spend, also when it is $0, and keep caller speech, assistant, transcription, evaluation and human sessions apart.
-- Use separate provider projects or keys for development, evaluation and production.
-- Cost is designed and reviewed like context, harness, observability and evaluation: measure it before and after a change (`npm run cost:report`), and never report an unknown amount as zero. Cost never justifies weaker confirmation, grounding or safety. See `docs/COST_ENGINEERING.md`.
+**The default paid budget is $0.** Free tests are the default. Live tests are an exception that the owner approves each time.
+
+| Command | What | Cost |
+|---|---|---|
+| `npm test`, `npm run test:unit` | Unit, form engine, context, harness, mocked Realtime, replay, observability, cost and safety tests | Free |
+| `npm run test:integration` | PostgreSQL | Free |
+| `npm run test:e2e` | Browser walkthroughs, no provider | Free |
+| `npm run test:all` | All of the above | Free |
+| `npm run test:bounded` | Unit and PostgreSQL tests again with `VOICE_CONTEXT=bounded` | Free |
+| `npm run test:paid:plan` | Shows live scenarios and estimated costs, starts nothing | Free |
+| `npm run test:paid -- <name> --paid --max-usd=N` | One live test | **Paid, needs approval** |
+
+**Free tests**
+- They work without any provider key. Keys are emptied, and connections are possible to this computer only. An attempt to reach anything else fails the run. Do not weaken or bypass this guard (`scripts/testing/no-paid-providers.mjs`); use a mock.
+- New tests belong to one of the free commands. Typecheck, lint, builds and completion checks never use a provider.
+- **Never claim that a mocked test shows how the provider behaves.**
+
+**Live tests**
+- Before each run, tell the owner: why free tests are not enough, which scenarios, and the estimated maximum. Set limits for calls, minutes, repetitions and dollars. Then **wait for explicit approval**.
+- Approval covers that one run and amount. A key in `.env`, an earlier approval, a finished implementation, or a request to "test everything" is **not** approval.
+- N is never higher than approved. Choose the smallest scenario that answers the question, and reuse recorded speech.
+- At a limit, stop and report. Do not raise it, and do not repeat a paid failure without new approval.
+- A new script that can reach a provider calls `openPaidRun` (`src/cost/budget.ts`) before anything else, and is listed in `scripts/testing/paid.mjs`.
+- Local limits are estimates, never a billing cap. Use separate provider projects or keys for development, evaluation and production.
+
+**CI:** checks on pushes and pull requests are free. A workflow with live tests or a provider key may have `workflow_dispatch` as its only trigger, and needs the same approval.
+
+**Report after every task:** free tests passed and failed; live tests run or skipped; estimated API spend, also when it is $0; behaviour that still needs a live check. Skipped live tests are never a failure of the free suite.
+
+## Cost (TASK-COST-001)
+
+- Cost is designed and reviewed like context, harness, observability and evaluation: measure it before and after a change (`npm run cost:report`), and never report an unknown amount as zero. Keep caller speech, assistant, transcription, evaluation and human sessions apart.
+- Cost never justifies weaker confirmation, grounding or safety. See `docs/COST_ENGINEERING.md`.

@@ -227,6 +227,11 @@ export function openPaidRun(o: { script: string; scenarios: readonly PaidScenari
     say((e as Error).message);
     return exit(2);
   }
+  const env = o.env ?? process.env;
+  if (env.CI && env.GITHUB_EVENT_NAME !== "workflow_dispatch") {
+    say(`PAID TEST: ${o.script} never runs automatically. In CI it needs a workflow that a person started by hand.`);
+    return exit(2);
+  }
   if (!argv.includes("--paid") || limits.maxUsd <= 0) {
     say(proposal(o.script, o.scenarios, limits));
     return exit(2);

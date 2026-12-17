@@ -33,7 +33,7 @@ Open http://localhost:3000/application. Run `npm run db:migrate` again after pul
 | `npm run db:seed` | Saves the invented example family and an empty application, in a session of their own |
 | `npm run db:test:up` / `db:test:down` | Starts / stops the separate test database on `localhost:5434` |
 | `npm run test:integration` | PostgreSQL tests. Needs `db:test:up` |
-| `npm run test:walkthrough` | Browser walkthroughs on the test database. Needs `npm run build:web`, `db:test:up` and Chrome |
+| `npm run test:e2e` | Builds the web app and runs the browser walkthroughs on the test database. Needs `db:test:up` and Chrome. `test:walkthrough`: without the build |
 
 For an example family in your own browser, use **Start with the example family** on the page. `db:seed` creates a separate session and prints how to open it.
 

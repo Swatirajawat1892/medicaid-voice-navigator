@@ -160,5 +160,5 @@ describe("isolation", () => {
     expect(paidLedgerFile("/a")).not.toBe(paidLedgerFile("/b"));
     expect(paidLedgerFile()).toBe(path.join(process.cwd(), "data", "local", "paid-tests", "ledger.jsonl"));
   });
-  it("runs without a key, so no test can cost money", () => expect(process.env.OPENAI_API_KEY).toBeUndefined());
+  it("runs without a key, so no test can cost money", () => expect(process.env.OPENAI_API_KEY).toBe(""));
 });

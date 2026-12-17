@@ -138,3 +138,6 @@
 | Bounded context is an experimental setting, off by default. The whole conversation stays at the provider | Rollback is one setting, and a fallback is possible at any moment | Done (TASK-COST-002), **owner to approve live check and default** |
 | Items are chosen by what the current question needs, with a recorded fallback to everything when the server cannot tell | The last N messages would lose spellings, address parts and tool results, or carry words that no longer matter | Done (TASK-COST-002), reviewer to confirm |
 | Earlier turns are sent as references to the audio, not as our transcripts | The model hears the same as before, and no transcript is put into the instructions | Done (TASK-COST-002), to be checked live |
+| Free tests may connect to this computer only, instead of a list of forbidden providers | A list would miss the next provider. A refused attempt fails the run even if the code caught the error | Done (testing policy, 2026-12-17) |
+| One live test per command, named, with both flags | One approval is for one run | Done (testing policy, 2026-12-17) |
+| No CI workflow was added; a test checks every workflow that is added later | There was none, and the owner did not ask for one | Done, **owner to decide** |

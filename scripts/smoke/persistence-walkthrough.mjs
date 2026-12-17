@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { startTestServer } from "./_test-server.mjs";
+import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
 
 const SHOTS = process.argv.find((a) => a.startsWith("--shots="))?.slice(8);
 const CHROME = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? (process.platform === "win32" ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "/usr/bin/google-chrome");
@@ -19,7 +19,7 @@ const check = (ok, what) => { if (!ok) throw new Error(what); };
 const step = (what) => console.log(`PASS ${what}`);
 
 const server = await startTestServer(3056);
-const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+const browser = localOnly(await chromium.launch({ executablePath: CHROME, headless: true, args: LOCAL_ONLY }));
 const context = await browser.newContext({ viewport: { width: 1180, height: 820 } });
 const page = await context.newPage();
 const errors = [];
