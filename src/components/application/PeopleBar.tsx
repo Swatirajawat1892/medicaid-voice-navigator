@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { GroupView } from "@/core/application/view";
+import { Avatar } from "./Avatar";
 import { messages } from "./messages";
 import type { Application } from "./use-application";
 
@@ -18,8 +19,9 @@ export function PeopleBar({ app, selected, allowEveryone, onSelect, group }: { a
       {allowEveryone && <button type="button" aria-pressed={selected === null} onClick={() => onSelect(null)}><strong>Everyone</strong></button>}
       {app.view.people.map((p) => (
         <button key={p.recordId} type="button" aria-pressed={selected === p.recordId} onClick={() => onSelect(p.recordId)}>
-          <strong>{p.label}</strong>
-          <span>{[p.name !== null && `Person ${p.number}`, p.relationship, p.open > 0 && `${p.open} open`].filter(Boolean).join(", ")}</span>
+          <Avatar person={p} />
+          <span className="who"><strong>{p.label}</strong>
+          <span>{[p.name !== null && `Person ${p.number}`, p.relationship, p.open > 0 && `${p.open} open`].filter(Boolean).join(", ")}</span></span>
         </button>
       ))}
       {group && <button type="button" className="add" disabled={app.busy} onClick={add}>{group.missingTag ? "Add Person 1" : "Add a person"}</button>}

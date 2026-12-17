@@ -60,6 +60,9 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
   /** Hold-to-talk: the microphone is open only while the button is held. For noisy places. */
   const [holdToTalk, setHoldToTalk] = useState(false);
   const [talking, setTalking] = useState(false);
+  /** Paused by the person: the microphone is closed and the assistant stays quiet until they go on. */
+  const [paused, setPaused] = useState(false);
+  const pausedNow = useRef(false);
   const release = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pressedAt = useRef<number | null>(null);
   /** Gate decisions of the whole call; the snapshot has only the latest. */
@@ -90,6 +93,12 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     Object.assign(a, s);
     a.gate?.setSpeaking(a.streaming || a.audible);
     if (!a.streaming && !a.audible) setVolume(1);
+  }, []);
+  /** Stops what the assistant is saying. The server does it; nothing in the application changes. */
+  const interrupt = useCallback(async () => {
+    const { sessionId, token } = active.current;
+    if (!sessionId || !token) return;
+    await fetch(`${API}/sessions/${sessionId}/interrupt`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
   }, []);
   const sendMetric = useCallback((kind: string, valueMs: number) => {
     const { sessionId, token } = active.current;
@@ -133,6 +142,8 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
       case "output_audio_buffer.started":
         setModelAudioStreaming(true);
         tellGate({ streaming: true });
+        // A reply that was already on its way when the person paused.
+        if (pausedNow.current) void interrupt();
         break;
       case "output_audio_buffer.stopped":
         tellGate({ streaming: false });
@@ -148,7 +159,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
         break;
       }
     }
-  }, [tellGate]);
+  }, [tellGate, interrupt]);
 
   const cleanup = useCallback(() => {
     const a = active.current;
@@ -168,7 +179,10 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     if (audioRef.current) {
       audioRef.current.srcObject = null;
       audioRef.current.volume = 1;
+      audioRef.current.muted = false;
     }
+    pausedNow.current = false;
+    setPaused(false);
     Object.assign(a, { pc: null, dc: null, mic: null, monitor: null, gate: null, streaming: false, audible: false, poll: null, tick: null });
     dispatchCaption({ type: "audible", audible: false });
     setUserSpeaking(false);
@@ -316,6 +330,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
         if (stale()) return;
         if (pc.connectionState === "connected") {
           setPhase("connected");
+          setError((e) => (e === "WEBRTC_DISCONNECTED" ? null : e));
           void reportClientAudio(mic, requested);
           if (holdToTalk) sendMetric("hold_to_talk_on", 0);
         }
@@ -441,9 +456,8 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     }
     micOn(true);
     active.current.gate?.setForced(true);
-    const { sessionId, token } = active.current;
-    if (sessionId && token) void fetch(`${API}/sessions/${sessionId}/interrupt`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
-  }, [sendMetric]);
+    void interrupt();
+  }, [sendMetric, interrupt]);
 
   const toggleMute = useCallback(() => {
     const tracks = active.current.mic?.getAudioTracks() ?? [];
@@ -451,6 +465,23 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     tracks.forEach((t) => (t.enabled = !next));
     setMuted(next);
   }, [muted]);
+
+  /** Closes the microphone and stops the assistant. The connection stays open, so going on is immediate. */
+  const pause = useCallback(() => {
+    pausedNow.current = true;
+    setPaused(true);
+    micOn(false);
+    if (audioRef.current) audioRef.current.muted = true;
+    void interrupt();
+  }, [interrupt]);
+  /** Opens the microphone again, unless it was muted or is opened by holding a button, and hears the question again. */
+  const resume = useCallback(() => {
+    pausedNow.current = false;
+    setPaused(false);
+    if (audioRef.current) audioRef.current.muted = false;
+    micOn(!muted && !holdToTalk);
+    void repeatQuestion();
+  }, [muted, holdToTalk, repeatQuestion]);
 
   // Cleanup on unmount and page hide: release mic, close peer, end the call.
   useEffect(() => {
@@ -489,6 +520,10 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     toggleMute,
     applicationChanged,
     repeatQuestion,
+    interrupt,
+    paused,
+    pause,
+    resume,
     holdToTalk,
     toggleHoldToTalk,
     talking,

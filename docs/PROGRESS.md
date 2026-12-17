@@ -1159,3 +1159,33 @@ It stays one command per answer. When an atomic command becomes necessary: DECIS
 - The browser tests contain no voice call with a mocked provider. Mocked calls are tested below the browser.
 
 **Review finding, TASK-INT-002 (still $0):** importing the helpers of the guard also switched it on. `test:paid` would have started an approved live test with an empty key. The main live script, `application-voice-eval.mjs`, would also have lost its key and its network by itself, through `_test-server.mjs`. Nothing was spent or exposed: live tests would only have failed. Now only `no-paid-providers.mjs` switches the guard on; the helpers are in `provider-guard.mjs`. `test:paid` also refuses to start without a key or from inside the free tests. Tested with invented keys and a mocked subprocess. **No approved live run has been made with this command yet.**
+
+## 2026-12-17 — TASK-003E Voice experience and UI redesign — implemented on `feature/ui-experience`, awaiting review
+
+**Paid API use: $0.** Live tests were skipped. The worktree has no API key.
+
+**Added:** `/application` as conversation and form side by side, with full-screen voice and one view at a time on small screens; a sphere driven by the events of the voice session; a form that follows the current question; household, review, welcome and recovery screens; a dark form; a simulated demo at `/application/demo` that runs the real conversation rules. How it works, how to run it, accessibility and limits: [UI.md](UI.md). Screenshots: [images/ui](images/ui).
+
+**Not changed:** voice server, Mastra, harness, prompts, context, confirmation rules, form engine, database, cost and observability code (`src/core`, `src/integrations`, `src/server`, `src/mastra`, `src/observability`, `src/cost`, `db`, `forms` have no changes).
+
+**Changed in the voice hook (browser):** `interrupt`, `pause` and `resume`, built from existing endpoints. The "connection unstable" message disappears when the connection is back.
+
+**Results**
+
+| Check | Result |
+|---|---|
+| Unit tests | 1,274 passed, 42 of them new; also with bounded context |
+| PostgreSQL tests | 106 passed in both modes |
+| Type check, lint, web and Mastra builds | no errors |
+| Application and persistence walkthroughs | passed |
+| New UI walkthrough: demo and mocked provider at 1440x900, 1180x820, 820x1180 and 390x844; reduced motion | passed |
+| axe, WCAG 2.2 A and AA rules, on those screens | no findings left; three kinds were found and fixed |
+| Requests sent by the demo | none |
+
+**Existing tests that were changed, to be reviewed**
+- The UI tests and walkthroughs open a section by its title, because the separate list of sections is gone. One voice test presses "Answer" first. Their assertions are the same.
+- The test of paid scripts has one named exception for the mocked walkthrough, with its own check.
+- The test of Compose files expects five checkouts instead of four.
+- One observability test got 20 seconds instead of 5. It also ran out of time before this task on a busy computer; alone it takes 1.3 seconds.
+
+**Still needs a live check:** one call with a real microphone in the new page: start, interruption, pause and resume, sound in every view, noisy place.

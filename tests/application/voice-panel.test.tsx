@@ -14,7 +14,7 @@ vi.mock("@/components/voice/use-voice-session", () => ({
 }));
 const conversation = (o: object) => ({ revision: 0, kind: "answer", key: "parties.respondent_role", listId: null, prompt: "Who are you?", personId: null, readBack: null, saving: "ok", started: true, ...o });
 const session = (o: { phase?: string; conversation?: object | null; status?: string; endReason?: string | null; error?: string | null }) => ({
-  bindAudio: () => undefined, phase: o.phase ?? "connected", error: o.error ?? null, muted: false, userSpeaking: false, playbackAudible: false, captions: { captions: [] }, start: vi.fn(), stop: vi.fn(() => Promise.resolve()), toggleMute: vi.fn(), applicationChanged: vi.fn(() => Promise.resolve()), repeatQuestion: vi.fn(() => Promise.resolve()), holdToTalk: false, toggleHoldToTalk: vi.fn(), talking: false, talk: vi.fn(), turns: {},
+  bindAudio: () => undefined, phase: o.phase ?? "connected", error: o.error ?? null, muted: false, userSpeaking: false, playbackAudible: false, captions: { captions: [] }, start: vi.fn(), stop: vi.fn(() => Promise.resolve()), toggleMute: vi.fn(), modelAudioStreaming: false, paused: false, pause: vi.fn(), resume: vi.fn(), interrupt: vi.fn(() => Promise.resolve()), applicationChanged: vi.fn(() => Promise.resolve()), repeatQuestion: vi.fn(() => Promise.resolve()), holdToTalk: false, toggleHoldToTalk: vi.fn(), talking: false, talk: vi.fn(), turns: {},
   snapshot: o.conversation === null ? null : { session: { status: o.status ?? "connected", endReason: o.endReason ?? null }, inputTurns: [], conversation: conversation(o.conversation ?? {}) },
 });
 let store: ApplicationStore;
@@ -45,6 +45,7 @@ describe("voice panel", () => {
     voice.current = session({});
     await show();
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(screen.getByRole("button", { name: /^Answer: Are you the contact person/ }));
     fireEvent.click(screen.getByLabelText("Someone helping"));
     fireEvent.click(screen.getByRole("button", { name: "Confirm: Someone helping" }));
     await waitFor(() => expect(screen.getByText("Saved version 2")).toBeTruthy());

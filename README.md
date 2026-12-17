@@ -17,6 +17,10 @@ The manual application is at http://localhost:3000/application and needs the dat
 
 Both bind to localhost only. Open http://localhost:3000, press **Start conversation** and allow the microphone. Mastra Studio (http://localhost:4111) shows the `medicaid-assistant` agent and the `propose_answers` / `confirm_answers` tools.
 
+### Simulated demo
+
+http://localhost:3000/application/demo plays an example conversation and fills in the real form. No key, database, microphone or cost. It is not a real AI conversation. See [docs/UI.md](docs/UI.md).
+
 ## Tests
 
 All of these are **free** and work without an OpenAI key. They can only connect to this computer; a test that tries to reach a provider fails.

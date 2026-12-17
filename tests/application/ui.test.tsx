@@ -31,7 +31,12 @@ const pick = (...labels: string[]) => { for (const l of labels) fireEvent.click(
 const choose = async (q: RegExp, ...labels: string[]) => { expect(asked()).toMatch(q); pick(...labels); await click(/^Confirm/); };
 const type = async (q: RegExp, value: string) => { expect(asked()).toMatch(q); fireEvent.change(main().getByRole("textbox"), { target: { value } }); await click("Check my answer"); await click("Yes, confirm"); };
 const tab = (name: string) => click(name, within(screen.getByRole("group", { name: "View" })));
-const section = (name: RegExp) => click(name, within(screen.getByRole("navigation")));
+/** The title of a section; pressing it opens the section. */
+const title = (name: RegExp | string) => main().queryAllByRole("button", { name }).find((b) => b.hasAttribute("aria-expanded"));
+const section = async (name: RegExp) => {
+  if (!title(name)) await tab("All sections");
+  if (title(name)!.getAttribute("aria-expanded") === "false") { fireEvent.click(title(name)!); await settle(); }
+};
 const row = (q: string | RegExp) => main().getAllByText(q)[0]!.closest("li")!;
 /** Section-mode choice. */
 const set = async (q: string | RegExp, action: RegExp, label: string) => {
@@ -190,7 +195,8 @@ describe("conditional questions", () => {
   it("an appendix becomes needed, names what it covers, collects nothing and preselects nobody", async () => {
     const { scenario: s, ids } = syntheticHousehold();
     const store = await open(s.state);
-    const nav = () => within(screen.getByRole("navigation")).getByRole("button", { name: /^Appendix E/ });
+    const nav = () => title(/^Appendix E/)!;
+    await tab("All sections");
     expect(nav().textContent).toMatch(/Not needed/);
     await section(/^Step 2/);
     await click(/^Lucia/, within(main().getByRole("group", { name: "Household members" })));
@@ -326,7 +332,7 @@ describe("review, progress and unsupported work", () => {
     const seen = new Set<string>();
     const view = await store.load();
     for (const sec of view.sections.filter((x) => x.implementation === "implemented")) {
-      await click(new RegExp(`^${sec.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`), within(screen.getByRole("navigation")));
+      await section(new RegExp(`^${sec.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
       const people = sec.groups.some((g) => g.isPeople) ? view.people.map((p) => p.number - 1) : [null];
       for (const p of people) {
         if (p !== null) { fireEvent.click(within(main().getByRole("group", { name: "Household members" })).getAllByRole("button")[p]!); await settle(); }

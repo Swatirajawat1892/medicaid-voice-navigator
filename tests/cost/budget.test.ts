@@ -91,6 +91,7 @@ describe("several scripts at once", () => {
   });
 });
 
+const MOCKED = path.join("scripts", "smoke", "ui-walkthrough.mjs");
 describe("approval", () => {
   const open = (argv: string[], env = {}) => {
     const said: string[] = [];
@@ -118,7 +119,10 @@ describe("approval", () => {
   });
   it("is asked for in every script that can reach the provider, before it can", () => {
     const scripts = readdirSync("scripts", { recursive: true, encoding: "utf8" }).filter((f) => /\.(mjs|ts)$/.test(f)).map((f) => path.join("scripts", f));
-    const paid = scripts.filter((f) => /from "openai"|api\.openai\.com|Start (voice|conversation)" \}\)/.test(readFileSync(f, "utf8")));
+    const able = scripts.filter((f) => /from "openai"|api\.openai\.com|Start (voice|conversation)" \}\)/.test(readFileSync(f, "utf8")));
+    // The only one that starts voice for free. The test below checks that nothing it does can leave the browser.
+    expect(able).toContain(MOCKED);
+    const paid = able.filter((f) => f !== MOCKED);
     expect(paid.length).toBe(8);
     for (const f of paid) {
       const s = readFileSync(f, "utf8"), gate = s.indexOf("openPaidRun({");
@@ -127,6 +131,16 @@ describe("approval", () => {
       // This one makes no calls, only speech.
       expect(s, f).toContain(f.endsWith("generate-clips.mjs") ? "paid.tts(" : "paid.begin(");
     }
+  });
+  it("is not needed by the walkthrough with a mocked provider, because it answers every voice request itself", () => {
+    const s = readFileSync(MOCKED, "utf8"), start = s.indexOf('name: "Start voice" })');
+    for (const needed of ["page.addInitScript(mockProvider)", 'page.route("**/voice-api/**"', "window.RTCPeerConnection = class", "navigator.mediaDevices.getUserMedia = async"]) {
+      expect(s.indexOf(needed), needed).toBeGreaterThan(0);
+      expect(s.indexOf(needed), needed).toBeLessThan(start);
+    }
+    expect(s).toContain("localOnly(await chromium.launch(");
+    expect(s).not.toMatch(/route\.(continue|fallback|fetch)|unroute|from "openai"|api\.openai\.com|_API_KEY|openPaidRun/);
+    expect(readFileSync("scripts/testing/free.mjs", "utf8")).toContain('"ui-walkthrough"'); // so it runs behind the guard
   });
   it("makes every one of them stop and only show its cost when run without the flags", async () => {
     const env = { PATH: process.env.PATH ?? "", NODE_ENV: "test" as const }; // no key
@@ -151,12 +165,12 @@ describe("approval", () => {
 describe("isolation", () => {
   it("gives each checkout its own project, ports, volume and estimates", () => {
     const files = readdirSync(".").filter((f) => /^compose.*\.yaml$/.test(f)).map((f) => readFileSync(f, "utf8"));
-    expect(files).toHaveLength(4);
+    expect(files).toHaveLength(5);
     const ports = files.flatMap((s) => [...s.matchAll(/127\.0\.0\.1:(\d+):5432/g)].map((m) => m[1]));
-    expect(ports).toHaveLength(8);
-    expect(new Set(ports).size).toBe(8);
+    expect(ports).toHaveLength(10);
+    expect(new Set(ports).size).toBe(10);
     const names = files.map((s) => /^name: (.+)$/m.exec(s)?.[1]);
-    expect(new Set(names).size).toBe(4);
+    expect(new Set(names).size).toBe(5);
     expect(paidLedgerFile("/a")).not.toBe(paidLedgerFile("/b"));
     expect(paidLedgerFile()).toBe(path.join(process.cwd(), "data", "local", "paid-tests", "ledger.jsonl"));
   });
