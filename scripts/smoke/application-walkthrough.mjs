@@ -5,10 +5,10 @@
 // Options: [--shots=dir] [chromePath]
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
+import { LOCAL_ONLY, localOnly, startTestServer, WALKTHROUGH_PORT } from "./_test-server.mjs";
 
 const arg = (k) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split("=").slice(1).join("=");
-const server = await startTestServer(3056);
+const server = await startTestServer(WALKTHROUGH_PORT);
 const URL_ = server.url;
 const SHOTS = arg("shots");
 const CHROME = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? (process.platform === "win32" ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "/usr/bin/google-chrome");
@@ -53,7 +53,12 @@ for (const size of SIZES) {
     check(small.length === 0, `${name}: controls under 44px: ${small.join(" | ")}`);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${size.name}-${name}.png`, fullPage: true });
   };
-  const nav = (name) => page.getByRole("navigation").getByRole("button", { name }).click();
+  /** Opens a section by its title. */
+  const nav = async (name) => {
+    const title = main.locator(".section h2").getByRole("button", { name });
+    if ((await title.count()) === 0) await page.getByRole("group", { name: "View" }).getByRole("button", { name: "All sections" }).click();
+    if ((await title.getAttribute("aria-expanded")) === "false") await title.click();
+  };
   const tab = (name) => page.getByRole("group", { name: "View" }).getByRole("button", { name }).click();
 
   try {
@@ -98,7 +103,7 @@ for (const size of SIZES) {
     await main.getByRole("button", { name: /^Change: Does Lucia have a medical condition/ }).click();
     await main.getByLabel("Yes", { exact: true }).check();
     await main.getByRole("button", { name: "Confirm: Yes" }).click();
-    await page.getByRole("navigation").getByRole("button", { name: /^Appendix E.*Needed/ }).waitFor();
+    await main.getByRole("button", { name: /^Appendix E.*Needed/ }).waitFor();
     await nav(/^Appendix E/);
     check((await main.getByRole("checkbox", { checked: true }).count()) === 0, "nobody may be preselected for Appendix E");
     await shot("4-appendix-e");

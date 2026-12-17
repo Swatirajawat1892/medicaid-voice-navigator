@@ -30,7 +30,7 @@ export function GuidedScreen({ app, onReview }: { app: Application; onReview: ()
 
   return (
     <section className="panel" aria-label="Current question">
-      {section && current?.address.recordId !== null && <p className="where">{section.title}</p>}
+      {section && <p className="where">{current && current.address.recordId === null ? <span /> : <span>{section.title}</span>}{section.required > 0 && <span>{section.confirmed} of {section.required} confirmed</span>}</p>}
       {current ? (
         <QuestionCard key={`${current.key}:${back !== null}`} app={app} field={current} onDone={done(current.key)} {...(back !== null ? { onCancel: () => setBack(null) } : {})} autoFocus={said !== "" || back !== null} />
       ) : step && "groupId" in step ? (

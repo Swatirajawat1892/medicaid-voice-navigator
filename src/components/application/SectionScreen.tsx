@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useContext, useState } from "react";
 import type { FieldView, GroupView, SectionView } from "@/core/application/view";
-import { FieldRow } from "./FieldRow";
+import { FieldRow, FormContext } from "./FieldRow";
 import { messages } from "./messages";
 import { PeopleBar } from "./PeopleBar";
 import { AddRecord, FinishList, personText, RemoveRecord } from "./RecordActions";
@@ -10,16 +10,15 @@ import type { Application } from "./use-application";
 
 const HIDDEN = ["undetermined", "not_applicable"];
 
-/** Every question of one section, for checking and editing in any order. */
-export function SectionScreen({ app, section, person, onPerson, focusKey }: { app: Application; section: SectionView; person: string | null; onPerson: (id: string | null) => void; focusKey: string | null }) {
+/** Every question of one section, for checking and editing in any order. Its title is the button that opened it. */
+export function SectionBody({ app, section, person, onPerson, focusKey }: { app: Application; section: SectionView; person: string | null; onPerson: (id: string | null) => void; focusKey: string | null }) {
   const supported = section.implementation === "implemented";
   const peopleGroup = section.groups.find((g) => g.isPeople);
   const byPerson = supported && section.groups.some((g) => g.needsPerson && g.applicability === "applicable");
   // Person forms always show one person; elsewhere "everyone" is possible.
   const chosen = person !== null && app.people.has(person) ? person : peopleGroup ? (app.view.people[0]?.recordId ?? null) : null;
   return (
-    <section className="panel" aria-labelledby="section-title">
-      <h2 id="section-title">{section.title}</h2>
+    <>
       {section.applicability === "undetermined" && <p className="notice">We don&apos;t know yet whether this part is needed. It depends on other answers.</p>}
       {section.applicability === "not_applicable" && <p className="hint">This part isn&apos;t needed, based on your confirmed answers.</p>}
       {section.applicability === "applicable" && !supported && <Unsupported section={section} />}
@@ -37,7 +36,7 @@ export function SectionScreen({ app, section, person, onPerson, focusKey }: { ap
           )}
         </>
       )}
-    </section>
+    </>
   );
 }
 
@@ -110,11 +109,11 @@ function RecordGroup({ app, group, person, focusKey }: { app: Application; group
 }
 
 /** People are added from the bar above, so only "that's everyone" is needed here. */
-function FinishPeople({ app, group }: { app: Application; group: GroupView }) {
+export function FinishPeople({ app, group }: { app: Application; group: GroupView }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <>
-      <p className="hint">If so, use “Add a person” above.</p>
+      <p className="hint">If so, use “Add a person”.</p>
       <div className="actions"><button type="button" disabled={app.busy} onClick={async () => { const r = await app.run({ type: "set_collection", groupId: group.groupId, status: "complete" }); setError(r.ok ? null : messages[r.code]); }}>No, that&apos;s everyone</button></div>
       {error && <p className="problem" role="alert">{error}</p>}
     </>
@@ -149,6 +148,8 @@ function PickPeople({ app, group }: { app: Application; group: GroupView }) {
 /** Confirms several answers with one press, but only with every value in view. */
 function BatchConfirm({ app, section }: { app: Application; section: SectionView }) {
   const [error, setError] = useState<string | null>(null);
+  // Not next to the same read-back in the conversation. Each row can still be checked on its own.
+  const { asking } = useContext(FormContext);
   const all = [...section.fields, ...section.groups.flatMap((g) => g.records.flatMap((r) => r.fields))];
   const pending = all.filter((f) => f.state === "pending");
   const again = all.filter((f) => f.state === "needs_review" && !f.reviewReasons.includes("INVALID_REFERENCE"));
@@ -175,6 +176,7 @@ function BatchConfirm({ app, section }: { app: Application; section: SectionView
         <div className="actions"><button type="button" className="primary" disabled={app.busy} onClick={() => runAll(items, kind)}>{button}</button></div>
       </div>
     );
+  if (asking.length > 1) return null;
   return (
     <>
       {list(`${pending.length} answers waiting for you to confirm`, pending, "confirm", `These are all right. Confirm all ${pending.length}`)}

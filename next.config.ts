@@ -12,6 +12,10 @@ const nextConfig: NextConfig = {
   experimental: {
     agentUpgrade: false,
   },
+  // The simulated demo runs the voice server's turn logic in the page (docs/UI.md). Browser bundles only.
+  turbopack: {
+    resolveAlias: { "node:crypto": { browser: "./src/demo/browser-crypto.ts" } },
+  },
   // Same-origin proxy to the persistent Mastra backend's voice routes only.
   // Mastra's /api (tools, agents) is deliberately not proxied.
   async rewrites() {

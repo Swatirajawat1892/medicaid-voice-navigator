@@ -18,6 +18,7 @@ import OpenAI from "openai";
 import { chromium } from "playwright-core";
 import { openPaidRun } from "../../src/cost/budget.ts";
 import { callEnded } from "../testing/live-call.mjs";
+import { voicePage } from "../testing/voice-page.mjs";
 import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { startTestServer } from "./_test-server.mjs";
 
@@ -137,6 +138,7 @@ await context.addInitScript(() => {
   navigator.mediaDevices.getUserMedia = async () => { await ctx.resume(); return dest.stream; };
 });
 const page = await context.newPage();
+const voice = voicePage(page);
 const pageErrors = [];
 page.on("pageerror", (e) => pageErrors.push(e.message));
 const grantsSeen = [];
@@ -189,7 +191,7 @@ async function keepOnly(wanted) {
 // ---------- the caller ----------
 const conversation = () => snap?.conversation ?? null;
 const waitFor = async (fn, ms, what) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(80); } if (what) throw new Error(`timed out: ${what}`); return false; };
-const speaking = async () => (await page.locator(".voice-state strong").innerText().catch(() => "")) === "Assistant is speaking";
+const speaking = voice.audible;
 /** The assistant has answered the newest turn and its audio has finished. */
 async function settled(after = 0, ms = 40_000) {
   await waitFor(async () => {
@@ -210,7 +212,7 @@ async function say(text, { wait = true } = {}) {
   if (wait) {
     await waitFor(() => timeline().some((e) => e.seq > mark && e.kind === "turn_decided"), 20_000, `turn for "${text}"`);
     await settled(mark);
-    heard.push({ said: text, heard: await page.locator(".voice-transcript li.user").last().innerText().catch(() => "") });
+    heard.push({ said: text, heard: await voice.lastSaid("user") });
   }
   return mark;
 }
@@ -218,7 +220,7 @@ async function startVoice() {
   const [, calls, minutes] = SCENARIOS[scenarioNow] ?? ["", 1, 5];
   paidCall = paid.begin(minutes / calls); // Throws if a limit is reached: then no further call starts.
   snap = null;
-  await page.getByRole("button", { name: "Start voice" }).click();
+  await voice.start();
   await waitFor(() => snap?.session?.sidebandStatus === "open", 25_000, "the voice connection");
   await settled();
 }
@@ -230,8 +232,8 @@ async function settleCall() {
 }
 async function endVoice() {
   harvest();
-  await page.getByRole("button", { name: "End voice" }).click();
-  await page.getByRole("button", { name: "Start voice" }).waitFor({ timeout: 10_000 });
+  await voice.end();
+  await voice.canStart({ timeout: 10_000 });
   await settleCall();
 }
 async function openApplication(start) {
@@ -286,7 +288,7 @@ const expected = {
 };
 
 /** What the assistant said last, as the page shows it. */
-const lastSaid = async () => (await page.locator(".voice-transcript li:not(.user)").last().innerText().catch(() => "")).replace(/^Assistant[^:]*:\s*/, "");
+const lastSaid = () => voice.lastSaid("assistant");
 /** Filler the owner heard instead of a question (TASK-003D.1). */
 const FILLER = /next question whenever|let me think about the next|don.t have the next question|read whatever is on/i;
 const deliveries = () => { harvest(); const t = [...seenSessions.values()].flatMap((x) => [...x.timeline.values()]); const n = (f) => t.filter(f).length; return { questionsLeftOut: n((e) => e.kind === "question" && e.status === "not_said"), readBacksLeftOut: n((e) => e.kind === "read_back" && e.status === "not_said"), repeatedAutomatically: n((e) => e.kind === "reply_incomplete"), neverDelivered: n((e) => e.kind === "question" && e.status === "undelivered") }; };
@@ -298,12 +300,12 @@ async function scenario(name, work) {
     await work();
   } catch (e) {
     check(name, "completed", false, e.message);
-    if (VERBOSE) { await page.getByRole("button", { name: "Show all" }).click({ timeout: 1000 }).catch(() => undefined); console.log((await page.locator(".voice-transcript li").allInnerTexts()).slice(-30).join("\n")); }
+    if (VERBOSE) console.log((await voice.said()).slice(-30).join("\n"));
     if (VERBOSE) console.log(timeline().slice(-25).map((x) => JSON.stringify(x)).join("\n"));
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/voice-failure-${name}.png`, fullPage: true });
   }
   harvest();
-  await page.getByRole("button", { name: "End voice" }).click({ timeout: 1500 }).catch(() => undefined);
+  await voice.end({ timeout: 1500 }).catch(() => undefined);
   if (paidCall) await settleCall();
 }
 
@@ -460,14 +462,14 @@ await scenario("F", async () => {
 await scenario("H", async () => {
   await openApplication("empty");
   await startVoice();
-  await page.getByRole("button", { name: /Noisy place/ }).click();
-  const hold = page.getByRole("button", { name: /Hold to talk|Speak now/ });
+  await voice.holdToTalk();
+  const hold = voice.talkButton();
   // Not pressed: nothing reaches the assistant.
   let mark = lastSeq();
   await page.evaluate((b) => window.__say(b), await clip("I'm helping someone."));
   await sleep(5000);
   check("H hold to talk", "without the button nothing is heard", !timeline().some((e) => e.seq > mark && e.kind === "user_speech_started") && (await saved()).revision === 0);
-  await page.getByRole("button", { name: "Repeat the question" }).click();
+  await voice.repeatQuestion();
   await waitFor(speaking, 10_000);
   await sleep(1000);
   mark = lastSeq();
@@ -562,7 +564,7 @@ await scenario("N", async () => {
     await ready();
     const before = (await saved()).revision;
     // Say the long address question, and make the sound one second into it.
-    await page.getByRole("button", { name: "Repeat the question" }).click();
+    await voice.repeatQuestion();
     if (!(await waitFor(speaking, 10_000))) return;
     await sleep(1000);
     const at = lastSeq();
@@ -699,7 +701,7 @@ await scenario("C", async () => {
   await say("No.", { wait: false });
   await waitFor(() => conversation()?.kind === "confirm" && conversation().key === edited, 20_000, "a pending answer");
   await waitFor(async () => speaking(), 10_000, "the read-back to start");
-  await page.getByRole("button", { name: "Answer this on screen" }).click();
+  await voice.answerOnScreen();
   const card = page.getByRole("main").locator("li.row", { has: page.getByRole("heading", { level: 4 }) });
   await card.getByRole("button", { name: "Change it" }).click();
   await card.getByLabel("Yes", { exact: true }).check();
@@ -721,10 +723,10 @@ await scenario("C", async () => {
   second.on("response", async (r) => { if (r.url().endsWith("/state") && r.ok()) ended = await r.json().catch(() => ended); });
   await second.goto(page.url());
   const paidSecond = paid.begin(0.5);
-  await second.getByRole("button", { name: "Start voice" }).click();
-  await page.getByText("Voice was started somewhere else").waitFor({ timeout: 25_000 });
+  await voicePage(second).start();
+  await voice.replaced({ timeout: 25_000 });
   check("replacement", "starting voice in another tab ends it here", true);
-  await second.getByRole("button", { name: "End voice" }).click();
+  await voicePage(second).end();
   await waitFor(() => callEnded(ended), 8000);
   paid.settle(paidSecond, callEnded(ended));
   await second.close();

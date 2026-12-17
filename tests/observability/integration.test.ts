@@ -255,5 +255,5 @@ describe("the same call in every state of observability", () => {
     expect(o.safe).toBeInstanceOf(SafeExporter);
     expect(o.safe.stats.dropped).toBeGreaterThan(50);
     expect(o.collector.events).toEqual([]);
-  });
+  }, 20_000); // four whole calls: 1.3 s alone, more than 5 s on a busy computer
 });
