@@ -155,5 +155,12 @@ While a question is open, "Yes, that's correct." can force the tool `correct_ans
 - [x] Reproduced for free: `tests/voice/affirmative-outside-confirmation.test.ts`. Its test "WANTED" starts to pass when the issue is fixed.
 - [ ] **Owner: decide whether to fix it.** It changes how corrections are recognized, so it needs its own task.
 
+## TASK-REL-001 — Conversation recovery (P0) — implemented 2026-12-17, awaiting review and a live check
+- [x] A wish to change an answer survives a refused, malformed or missing tool call. The user is told and asked about that answer.
+- [x] Answers of another kind (amounts, dates, phone numbers and so on) are not taken as names, text, numbers, dates or parts of an address.
+- [x] "Yes, that's correct." never asks for a change.
+- [x] The failed call of 2026-12-17 replayed with eight kinds of malformed arguments, with full and with bounded context.
+- [ ] **Owner: review and merge.** Not shown: how a real model and real speech behave with it.
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

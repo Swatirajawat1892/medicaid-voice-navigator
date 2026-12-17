@@ -104,18 +104,24 @@ const EVERYDAY: Partial<Record<FieldView["dataType"], string>> = { money: "pay a
 /** "my pay at Sample Bakery": the other answers of the same entry help to find it. */
 const neighbours = (ix: ViewIndex, f: FieldView) => [...ix.groups.values()].filter((g) => !g.isPeople).flatMap((g) => g.records).find((r) => r.recordId === f.address.recordId)?.fields.filter((x) => x.confirmed && x.dataType === "text").map((x) => x.confirmed).join(" ") ?? "";
 
-const STOP = new Set("a an and are at be change correct do does fix for have i in is it its me my no not of on or please that the this to want was what with wrong you your".split(" "));
-/** Confirmed answers the user may be talking about, best match first. `atLeast`: words they must share. */
-export function correctable(ix: ViewIndex, said: string, atLeast = 0): FieldView[] {
+const STOP = new Set("a an and are at be change correct do does fix for have i in is it its me my no not of on or please that the this to want was what with wrong you your yes yeah yep no nope right".split(" "));
+/**
+ * Confirmed answers the user may be talking about, best match first. `topic`: words about the question itself, not about whose or
+ * which entry it is. A saved "Yes" or "No" is not found by a yes or no.
+ */
+export function matching(ix: ViewIndex, said: string): { field: FieldView; hits: number; topic: number }[] {
   const words = new Set(normalizeWords(said).filter((w) => !STOP.has(w)));
+  const count = (text: string, but: ReadonlySet<string> = new Set()) => normalizeWords(text).filter((w) => words.has(w) && !but.has(w)).length;
   return [...ix.fields.values()]
     .filter((f) => f.confirmed !== null)
-    .map((f) => ({ f, hits: normalizeWords(`${f.question} ${EVERYDAY[f.dataType] ?? ""} ${f.confirmed} ${ix.personOf(f)?.label ?? ""} ${neighbours(ix, f)}`).filter((w) => words.has(w)).length }))
-    .filter((x) => x.hits >= atLeast)
-    .sort((a, b) => b.hits - a.hits)
-    .slice(0, 8)
-    .map((x) => x.f);
+    .map((f) => {
+      const who = ix.personOf(f)?.label ?? "", about = `${f.question} ${EVERYDAY[f.dataType] ?? ""}`;
+      return { field: f, hits: count(`${about} ${f.confirmed} ${who} ${neighbours(ix, f)}`), topic: count(about, new Set(normalizeWords(who))) };
+    })
+    .sort((a, b) => b.hits - a.hits);
 }
+/** `atLeast`: words they must share. */
+export const correctable = (ix: ViewIndex, said: string, atLeast = 0): FieldView[] => matching(ix, said).filter((x) => x.hits >= atLeast).slice(0, 8).map((x) => x.field);
 
 export function buildContext(i: ContextInput): VoiceContext {
   const { ix, step } = i;

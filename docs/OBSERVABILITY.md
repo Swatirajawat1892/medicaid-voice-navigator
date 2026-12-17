@@ -172,6 +172,7 @@ harness.event *                    everything else, with its name in `event`
 | Input | `voice_input` by decision and reason, `voice_input_ignored`, `voice_interruption` by cause, `voice_suspected_false_interruption`, `voice_sound_filter`, `voice_sound_filter_ms`, `voice_talk_button`, `voice_talk_button_ms` |
 | Confirmation | `confirmation` by code, reason, earlier retries and single or group, `confirmation_group`, `readback`, `confirmation_on_screen` |
 | Addresses | `structured_answer`, `structured_part`, `structured_retry` |
+| Changes the user asked for that no tool call took up | `change_request` |
 | Harness | `grounding`, `tool_call`, `tool_ms`, `context_build_ms`, `context_characters`, `context_facts`, `context_tools` |
 | Form | `form_question` (planned, asked, asked again, confirmed, deferred, left for or confirmed on the screen, ...), `form_record_added`, `form_branch`, `form_revision`, `form_change_notice`, `form_changed_elsewhere` |
 | Database | `app_command` (conflicts are `STALE_REVISION`), `app_operation_ms`, `app_reconciliation`, `db_transaction_ms`, `db_connection_wait_ms` |

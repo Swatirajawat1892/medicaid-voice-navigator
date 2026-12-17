@@ -150,3 +150,9 @@
 | A wrong proposal that nobody confirmed is reported, and is no failure. This also applies to the live check of bounded context, which failed on it before | The owner's criteria. Read-back and harness are there to catch it | Done (TASK-COST-003) |
 | The synthetic caller looks at what is pending before it says yes | A fixed script would confirm wrong answers, and the model would be blamed for a save the script made | Done (TASK-COST-003), reviewer to confirm |
 | One failed call rejects a configuration; at least 3 calls for each scenario before it passes | Wrong saves in a Medicaid application are not averaged away | Done (TASK-COST-003), **owner to confirm** |
+| After a failed change the server asks for the new answer itself. It does not let the model try again, and does not record a value from the words alone | A second model call for each failure costs time and money; recording without the model's agreement would weaken grounding | Done (TASK-REL-001), reviewer to confirm |
+| Which answer a change is about is decided by the user's words. What the model named only chooses between equally good matches | A malformed call is no evidence | Done (TASK-REL-001) |
+| An answer is refused as another kind only if the whole reply is that kind | "Dollar General" and "900 Dollar Street" are real. What is let through is still read back | Done (TASK-REL-001), reviewer to confirm |
+| A change the user asks for may interrupt answers that are confirmed together | Otherwise the question asked after "that didn't go through" would be about something else. The group goes on afterwards | Done (TASK-REL-001), reviewer to confirm |
+| After three failed changes in a row the user is sent to the screen | No loops | Done (TASK-REL-001) |
+| How the arguments of a tool call failed is recorded: our own argument names and the kind of fault, never content | In the failed live call it could not be found out | Done (TASK-REL-001) |

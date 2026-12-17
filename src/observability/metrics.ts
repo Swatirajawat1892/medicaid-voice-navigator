@@ -39,6 +39,7 @@ export const METRICS = {
   // Answers in parts (addresses)
   structured_answer: { unit: "count", about: "Started, complete, reopened for a correction, deferred, declined, left_for_screen.", labels: ["status"] },
   structured_part: { unit: "count", about: "Parts that were requested, accepted, corrected or unclear.", labels: ["part", "status"] },
+  change_request: { unit: "count", about: "A change the user asked for was not taken up by a tool call: reopened, unclear, called off or left for the screen.", labels: ["status"] },
   structured_retry: { unit: "count", about: "The same part had to be asked again.", labels: ["part"] },
   // Form
   form_question: { unit: "count", about: "Questions: planned, asked (fully played), asked_again, confirmation_asked, confirmation_asked_again, left_for_screen, confirmed_on_screen, confirmed, deferred, declined, not_applicable, not_said, undelivered, interrupted, asked_for.", labels: ["status"] },
