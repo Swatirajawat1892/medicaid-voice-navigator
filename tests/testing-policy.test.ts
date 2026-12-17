@@ -1,10 +1,13 @@
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { openPaidRun } from "@/cost/budget";
+import { runGuarded } from "../scripts/testing/free.mjs";
+import { liveEnv, PAID_SCRIPTS, planStep, run as runPaid } from "../scripts/testing/paid.mjs";
+import { guardActive } from "../scripts/testing/provider-guard.mjs";
 
 /** The repository's testing policy (AGENTS.md, Testing). Blocked connections are tried in processes of their own, with addresses that exist nowhere: if the guard has a gap, nobody is contacted. */
 const GUARD = new URL("../scripts/testing/no-paid-providers.mjs", import.meta.url).href;
@@ -52,7 +55,7 @@ describe("free tests cannot reach a provider", () => {
   });
   it("is active in this very process, however Vitest was started", async () => {
     for (const f of ["vitest.config.ts", "vitest.integration.config.ts"]) expect(readFileSync(f, "utf8"), f).toContain('setupFiles: ["tests/no-paid-api.ts"]');
-    expect((globalThis as Record<symbol, unknown>)[Symbol.for("medicaid-voice-navigator.no-paid-providers")]).toBe(true);
+    expect(guardActive()).toBe(true);
   });
 });
 
@@ -82,6 +85,69 @@ describe("commands", () => {
     expect(r.stdout.match(/Nothing was started\.$/gm)).toHaveLength(8);
     expect(r.stdout).toContain("Estimated API spend: $0");
   }, 60_000);
+});
+
+/** TASK-INT-002. Keys are invented, and the live test is a mocked subprocess: nothing is started. */
+describe("an approved live test keeps its key and its network", () => {
+  const OK = ["--only=G", "--paid", "--max-usd=1.20"];
+  const mocked = (status = 0) => {
+    const calls: { command: string; args: readonly string[]; env: Record<string, string | undefined> }[] = [];
+    return { calls, spawn: ((command: string, args: readonly string[], o: { env: Record<string, string | undefined> }) => { calls.push({ command, args, env: o.env }); return { status }; }) as never };
+  };
+  const dotenv = () => ({ OPENAI_API_KEY: "sk-invented-file", VOICE_CONFIRMATION: "grouped", PAID_TESTS_MAX_CALLS: "3" });
+
+  it("gets exactly the named script, the options as given, and the settings of .env", () => {
+    const m = mocked(7);
+    expect(runPaid("voice-application", OK, { env: { PATH: "/bin" }, dotenv, spawn: m.spawn })).toBe(7);
+    expect(m.calls).toEqual([{ command: process.execPath, args: ["--import", "tsx", "scripts/smoke/application-voice-eval.mjs", ...OK], env: { PATH: "/bin", ...dotenv() } }]);
+    expect(m.calls[0]!.env.NODE_OPTIONS ?? "").not.toContain("no-paid-providers");
+  });
+  it("the shell wins over .env, but an empty value there hides nothing", () => {
+    expect(liveEnv({ OPENAI_API_KEY: "sk-invented-shell" }, dotenv()).OPENAI_API_KEY).toBe("sk-invented-shell");
+    expect(liveEnv({ OPENAI_API_KEY: "", OTHER: "" }, dotenv())).toMatchObject({ OPENAI_API_KEY: "sk-invented-file", OTHER: "" });
+  });
+  it("is not started without approval flags, without a key, or from inside the free tests; .env is not even read without the flags", () => {
+    const m = mocked();
+    let read = 0;
+    const file = () => { read++; return dotenv(); };
+    for (const args of [[], ["--paid"], ["--max-usd=1"], ["--paid", "--max-usd=0"], ["--paid", "--max-usd=x"]]) expect(runPaid("voice-application", args, { env: { OPENAI_API_KEY: "sk-invented" }, dotenv: file, spawn: m.spawn })).toBe(2);
+    expect(runPaid("everything", OK, { env: { OPENAI_API_KEY: "sk-invented" }, dotenv: file, spawn: m.spawn })).toBe(2);
+    expect(read).toBe(0);
+    expect(runPaid("voice-application", OK, { env: {}, dotenv: () => ({}), spawn: m.spawn })).toBe(2);
+    for (const env of [{ PAID_GUARD_LOG: "/x" }, { NODE_OPTIONS: "--import=file:///x/no-paid-providers.mjs" }]) expect(runPaid("voice-application", OK, { env, dotenv, spawn: m.spawn })).toBe(2);
+    expect(m.calls).toEqual([]);
+  });
+  it.each(["scripts/testing/provider-guard.mjs", "scripts/testing/free.mjs", "scripts/testing/paid.mjs", "scripts/smoke/_test-server.mjs", "src/cost/budget.ts"])("importing %s changes neither keys nor connections", (file) => {
+    const url = JSON.stringify(new URL(`../${file}`, import.meta.url).href);
+    const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `import net from "node:net"; const before = net.Socket.prototype.connect; await import(${url}); console.log(process.env.OPENAI_API_KEY, before === net.Socket.prototype.connect);`], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", NODE_ENV: "test", OPENAI_API_KEY: "sk-invented" } });
+    expect(r.stdout.trim()).toBe("sk-invented true");
+  });
+  it.each(Object.entries(PAID_SCRIPTS))("%s does not load the guard through anything it imports", (_, file) => {
+    const seen = new Set<string>();
+    const visit = (f: string) => {
+      const real = [f, `${f}.ts`, `${f}.mjs`, `${f}/index.ts`].find((x) => existsSync(x) && /\.\w+$/.test(x));
+      if (!real || seen.has(real)) return;
+      seen.add(real);
+      for (const m of readFileSync(real, "utf8").matchAll(/(?:from|import)\s*\(?\s*["'](\.[^"']+)["']/g)) visit(path.join(path.dirname(real), m[1]!));
+    };
+    visit(file);
+    expect(seen).toContain("src/cost/budget.ts"); // the search really follows imports
+    expect([...seen].filter((f) => f.endsWith("no-paid-providers.mjs"))).toEqual([]);
+  });
+});
+
+describe("the plan stays behind the guard", () => {
+  const script = (code: string) => { const f = path.join(mkdtempSync(path.join(tmpdir(), "plan-")), "script.mjs"); writeFileSync(f, code); return f; };
+  const env = { PATH: process.env.PATH ?? "", NODE_ENV: "test" as const, OPENAI_API_KEY: "sk-invented" };
+  it("a script that stops as it must is fine, and it gets no key", () => {
+    expect(runGuarded([planStep(script(`process.exit(process.env.OPENAI_API_KEY === "" ? 2 : 1)`))], env)).toBe(true);
+  });
+  it("a script that contacts a provider fails the plan, even if it then stops as it must", () => {
+    expect(runGuarded([planStep(script(`await fetch("https://provider.invalid").catch(() => undefined); process.exit(2)`))], env)).toBe(false);
+  });
+  it("a script that goes on instead of stopping fails the plan", () => {
+    expect(runGuarded([planStep(script(`process.exit(0)`))], env)).toBe(false);
+  });
 });
 
 describe("CI", () => {

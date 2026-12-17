@@ -1134,3 +1134,5 @@ It stays one command per answer. When an atomic command becomes necessary: DECIS
 - The guard covers Node and the pages opened in the browser walkthroughs. A program in another language started by a test would not be covered.
 - `npm run dev:mastra` is not a test: a person who starts a voice call there uses the real key and pays.
 - The browser tests contain no voice call with a mocked provider. Mocked calls are tested below the browser.
+
+**Review finding, TASK-INT-002 (still $0):** importing the helpers of the guard also switched it on. `test:paid` would have started an approved live test with an empty key. The main live script, `application-voice-eval.mjs`, would also have lost its key and its network by itself, through `_test-server.mjs`. Nothing was spent or exposed: live tests would only have failed. Now only `no-paid-providers.mjs` switches the guard on; the helpers are in `provider-guard.mjs`. `test:paid` also refuses to start without a key or from inside the free tests. Tested with invented keys and a mocked subprocess. **No approved live run has been made with this command yet.**

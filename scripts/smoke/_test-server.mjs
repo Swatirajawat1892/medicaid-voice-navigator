@@ -5,7 +5,7 @@ import path from "node:path";
 import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { migrate } from "../../src/server/db/migrate.ts";
 import { createPool } from "../../src/server/db/pool.ts";
-import { isLocal, refused } from "../testing/no-paid-providers.mjs";
+import { isLocal, refused } from "../testing/provider-guard.mjs";
 
 /** For Chrome: no other computer can be found. */
 export const LOCAL_ONLY = ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1"];
