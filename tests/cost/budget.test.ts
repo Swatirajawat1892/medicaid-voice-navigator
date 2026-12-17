@@ -119,7 +119,7 @@ describe("approval", () => {
   it("is asked for in every script that can reach the provider, before it can", () => {
     const scripts = readdirSync("scripts", { recursive: true, encoding: "utf8" }).filter((f) => /\.(mjs|ts)$/.test(f)).map((f) => path.join("scripts", f));
     const paid = scripts.filter((f) => /from "openai"|api\.openai\.com|Start (voice|conversation)" \}\)/.test(readFileSync(f, "utf8")));
-    expect(paid.length).toBe(8);
+    expect(paid.length).toBe(9);
     for (const f of paid) {
       const s = readFileSync(f, "utf8"), gate = s.indexOf("openPaidRun({");
       expect(gate, f).toBeGreaterThan(0);
@@ -132,7 +132,7 @@ describe("approval", () => {
     const env = { PATH: process.env.PATH ?? "", NODE_ENV: "test" as const }; // no key
     const results = await Promise.all(readdirSync("scripts", { recursive: true, encoding: "utf8" }).map((f) => path.join("scripts", f)).filter((f) => f.endsWith(".mjs") && readFileSync(f, "utf8").includes("openPaidRun("))
       .map((f) => new Promise<{ f: string; exit: unknown; out: string }>((done) => execFile(process.execPath, ["--import", "tsx", f], { env, timeout: 30_000 }, (e, out) => done({ f, exit: e?.code, out })))));
-    expect(results).toHaveLength(8);
+    expect(results).toHaveLength(9);
     for (const r of results) {
       expect(r.exit, r.f).toBe(2);
       expect(r.out, r.f).toContain("Nothing was started");

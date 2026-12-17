@@ -75,7 +75,7 @@ Noise: 3 turns were discarded without any reply. The browser filter held back 12
 |---|---|
 | What OpenAI billed | There is no access to the account's usage page from here. **The "$5" itself comes from our own earlier estimate of this call ($5.14), not from a bill.** Please compare with the usage page for 17 December, 05:40-06:10 UTC |
 | Other use of the same key at the time | This computer's telemetry has no other voice session in its window, and the other checkout last wrote telemetry on 16 December. Other computers and programs are not visible |
-| Exact cost of 6 replies | OpenAI reported 0 input tokens for them: 5 cancelled and 1 silent. What they cost is missing from the total |
+| Exact cost of 8 replies | OpenAI reported no input for 6 of them, and for 2 fewer tokens than their instructions need. Their input is missing from the total. See "Recorded, estimated, unknown" |
 | Whether a cancelled reply is billed in full | The cost guide does not say |
 | Split of instructions, tools and conversation inside the input | The provider reports only sums. Estimate below |
 
@@ -92,6 +92,36 @@ Noise: 3 turns were discarded without any reply. The browser filter held back 12
 | Does the model do work that rules could do? | Partly no: a clear yes is handled without it, and about half of the proposed answers (61 proposals, 31 tool calls on questions) needed no tool call. But it speaks sentences the server has already written: 160 replies, $1.44 | Measured |
 | Do tool calls cause extra replies? | 45 replies follow a tool call. They carry the next question or read-back and are needed while the tool reply itself is silent | Measured |
 | Are read-backs too long? | 71 replies, about 1.3 cents each. The output rate is the highest, but the total is moderate | Measured |
+
+## Recorded, estimated, unknown
+
+OpenAI often does not report the input of **silent replies**: tool calls, and replies cancelled before they spoke. Checked on 17 December 2026 with all recorded replies:
+
+| Recording | Spoken replies | Silent: 0 reported | Silent: too few reported | Silent: plausible |
+|---|---|---|---|---|
+| 16 December, test calls, full context | 363, all plausible | 33 | 27 | 32 |
+| 17 December, owner's call, full context | 172, all plausible | 6 | 2 | 34 |
+| 17 December, live check, bounded context | 6, all plausible | 2 | 0 | 1 |
+
+"Too few" means less than the reply's own instructions need, for example 244 of about 484.
+
+**Is it our parser?** No sign of it.
+- It copies `response.usage.input_tokens` as it is. A missing number would be recorded as a missing usage, not as 0. So OpenAI sent a 0.
+- Values between 0 and the expected number also occur, and only in silent replies.
+- It happened before bounded context existed. It is **not** caused by it.
+- One gap: `total_tokens` was not looked at. It is now, and a contradiction is marked. Whether the total of these replies was larger cannot be found out afterwards, because events are not stored. The next live check compares OpenAI's numbers directly.
+
+**Whether OpenAI bills this input is unknown.** Only the usage page can show it.
+
+| Word | Meaning |
+|---|---|
+| Recorded | Reported tokens times list prices |
+| Estimated | Anything that rests on an assumption. Always marked, and never added to recorded amounts |
+| Unknown | Input that was not or only partly reported. Counted in replies, never in dollars, never as zero |
+
+In the traces such a reply has `inputReported: none` or `part` and the cost status `partial`. The session has `inputUnknown`, the number of such replies, and the report says so above the amounts. They are left out of context size and cache figures. The expected number of tokens is only used to doubt a count, never to replace it.
+
+**Comparing modes:** bounded replies are often silent tool calls, so more of their input can be unknown. Their recorded cost then looks lower than it is. Compare `inputUnknown` before comparing dollars.
 
 ## Prices
 

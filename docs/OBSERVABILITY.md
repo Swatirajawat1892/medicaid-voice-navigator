@@ -218,7 +218,7 @@ Everything is **rebuilt from an allowlist** before it reaches an exporter or the
 |---|---|
 | The application's own metrics in Studio | No page for them in this version. Use `npm run obs:report` |
 | Cost of voice calls in Studio's cost column | Mastra's estimate returns nothing for `gpt-realtime-2.1`, so it shows "Not priced". Our own estimate is in the metadata of `realtime.response` and `voice.session`, and in `npm run cost:report` ([COST_ENGINEERING.md](COST_ENGINEERING.md)) |
-| Complete input tokens of silent replies | OpenAI reports 0 input tokens for replies without audio. Marked `usageIncomplete` |
+| Complete input tokens of silent replies | OpenAI often reports 0 or too few input tokens for replies without audio. Marked `inputReported`. [COST_ENGINEERING.md](COST_ENGINEERING.md), "Recorded, estimated, unknown" |
 | What the web app does | Next.js is another process, and only one can use the DuckDB file. A change on screen appears in the call as `application.changed`, without its own transaction |
 | Who pressed Confirm on the page, and when | Happens in the web app. The call sees it at its next look at the application, as `question.confirmed_on_screen` |
 | Text agent: confirmations in groups | The Studio agent confirms one by one; groups are a voice setting |

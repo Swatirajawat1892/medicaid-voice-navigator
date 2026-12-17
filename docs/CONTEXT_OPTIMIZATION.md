@@ -6,7 +6,7 @@
 |---|---|
 | Turn on | `VOICE_CONTEXT=bounded` in `.env`, then restart `dev:mastra` |
 | Turn off (rollback) | Remove the line, or `VOICE_CONTEXT=full`. Nothing is stored that has to be changed back |
-| Tested | With a mocked provider only. **No live call has been made in this mode** |
+| Tested | With a mocked provider, and in **one live call of 81 seconds** (below). Savings in a long real call are not proven |
 | Not changed | Models, transcription, confirmations, read-backs, interruption, grounding, database |
 
 ## Why
@@ -35,7 +35,7 @@ The model is also told that it sees only a part, and to ask again instead of gue
 
 `response.create` with `input` as a list of `item_reference`. The SDK describes it: "Using this field creates a new context for this Response instead of using the default conversation", and it "can include references to items that previously appeared in the session using their id". The items stay in the provider's conversation, so a fallback is always possible.
 
-**Not stated in OpenAI's documentation:** whether audio and tool items can be referenced, how a missing item is reported, and whether the cache works for such input. Only a live call can show this.
+OpenAI's documentation does not say whether audio and tool items can be referenced. **The live call shows that they can.** Still unknown: how a missing item is reported, and whether the cache works for such input.
 
 ## When everything is sent after all
 
@@ -104,24 +104,56 @@ How the estimate works, and its limits:
 
 Not measured in this mode. In the recorded call, tool replies with less than 4,000 input tokens took 1.06 s (median, n=13), larger ones 2.09 s (n=29). Less context may be faster, but the larger ones also came later in the call, so this is only a hint.
 
-## Proposed live check (not run, needs approval)
+## Live check, step 1 (2026-12-17)
 
-Free tests are not enough here: they cannot show what OpenAI accepts, nor how well the real model understands. Each step needs its own approval ("Testing" in AGENTS.md). Maximum amounts use the assumed $0.30 a minute. They are estimates, not a billing limit.
+One call with real OpenAI Realtime and transcription, synthetic speech and a synthetic application. Approved for this run only.
 
-| Step | What | Minutes | Maximum |
+| | |
+|---|---|
+| Length, retries | 81 s, none |
+| Replies | 9, all completed. 4 with selected items, 5 with one given sentence |
+| **Selections accepted** | **4 of 4** |
+| Fallbacks, provider errors | 0, 0 |
+| Saved answers | 7 of 7 checks: two people added and kept apart; "Wait a moment" confirmed nothing; "Yes" confirmed exactly the two names read back |
+| Recorded cost | $0.0938: replies $0.0917, transcription $0.0020. **Incomplete:** the input of 2 replies is unknown |
+
+| Reply | Items referenced | Input reported by OpenAI |
+|---|---|---|
+| Add the first person | User audio | **0: unknown** |
+| Add the second person | User audio, tool call, tool result | 965 text, 51 audio |
+| Record the last name | User audio | **0: unknown** |
+| Answer "I have a question" | Assistant's words, user audio | 918 text, 46 audio |
+
+Where input was reported, the audio matches the one sentence just spoken (about 10 tokens a second). Older audio was not sent again.
+
+**What this does not show**
+- **Savings.** The call is too short, and the input of two of the four bounded replies is unknown.
+- **The cache.** OpenAI reported no cached tokens in any reply. Calculations with cached tokens were not checked live, and savings may be smaller than the number of tokens suggests.
+- **Speed.** First audible answer: median 1.6 s in 5 turns. Too few to compare.
+- **The fallback.** It was not needed.
+- Corrections, addresses, spelling and references between people.
+
+## Repeating it
+
+The dialogues are in `scripts/testing/live-scenarios.mjs`. The free tests run exactly these dialogues in both modes with a mocked provider and the same checks. All pass.
+
+```bash
+npm run test:paid:plan -- bounded-context               # costs; starts nothing
+npm run test:paid:plan -- bounded-context --rehearse    # free: servers, application and browser, everything but the call
+npm run test:paid -- bounded-context --only=references --paid --max-usd=N   # after approval of exactly this run
+```
+
+| Scenario | Checks | Minutes | Maximum |
 |---|---|---|---|
-| 1 | One short call: does OpenAI accept references to audio and tool items? | 2 | $0.60 |
-| 2 | `test:paid -- voice-application --only=B`: a second job, a correction | 5 | $1.50 |
-| 3 | `--only=G`: addresses and ZIP codes | 4 | $1.20 |
-| 4 | Slowly spelled names, "change Lucia's birthday", "same as before". **This scenario has to be written first** | 3 | $0.90 |
-| | **All** | **14** | **$4.20** |
+| `references` | Audio, tool call with result and assistant's words are accepted | 1.9 | $0.57 |
+| `correction` | An old answer is corrected after another job was added | 2.4 | $0.72 |
+| `address` | Missing digit in the ZIP code, then a corrected one | 2.0 | $0.60 |
+| `spelling` | Denied name, then spelled in two turns | 2.0 | $0.60 |
+| `people` | "Change Lucia's birthday", "the same as Daniel's" | 2.2 | $0.66 |
 
-At the $0.17 a minute of the recorded call this would be about $2.40.
+Maximum amounts use the assumed $0.30 a minute and are not a billing limit. Step 1 was recorded at about $0.07 a minute, without the unknown part. **Only `references` has been run live**, with an earlier version of this script. The other four would be at most about $2.58 and need approval.
 
-- **Stop after step 1** if a selection is refused. Then references do not work as needed, and the other steps would only test the fallback.
-- **Stop** at any wrong or unconfirmed value that is saved.
-- Success: all checks pass, no `provider_rejected`, no more repeated questions than in full mode, largest input without a fallback below 2,500 tokens.
-- Then one call by the owner with a microphone, and `npm run cost:report` to compare both modes.
+A run ends at once after a provider error, a failed reply, a fallback, a wrong save or the time limit, and repeats nothing. A fallback that works is reported as a failure. After a call it compares OpenAI's own usage numbers, as the browser received them, with the recorded ones.
 
 ## Next to another checkout
 
@@ -135,3 +167,4 @@ Web 3003 (`npm run context:dev:web`), Mastra 4114, PostgreSQL 5439 and 5440 (`np
 | `src/core/voice/conversation.ts` | Decides what a reply needs (`select`, `stateFor`) |
 | `src/integrations/realtime/voice-session-controller.ts` | Turns it into items, fallback (`resolve`, `sendWhole`) |
 | `tests/context/` | Simulated provider, tests, comparison |
+| `scripts/testing/live-scenarios.mjs` | Dialogues and checks, shared by free tests and live check |

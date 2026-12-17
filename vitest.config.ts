@@ -12,6 +12,8 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    // Some tests play whole calls or start processes, and all files run at the same time.
+    testTimeout: 20_000,
     setupFiles: ["tests/no-paid-api.ts"],
     include: ["tests/**/*.test.{ts,tsx}"],
     // These need PostgreSQL: npm run test:integration.

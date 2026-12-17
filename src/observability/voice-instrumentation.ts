@@ -1,5 +1,5 @@
 import { categoryOf, SessionLedger, type Traffic } from "../cost/ledger";
-import { DEFAULT_PRICES, type Estimate, LANES, type PriceCatalog } from "../cost/pricing";
+import { DEFAULT_PRICES, type Estimate, inputUnknown, LANES, type PriceCatalog } from "../cost/pricing";
 import { EntityType, SpanType, type UsageStats } from "@mastra/core/observability";
 import { HARNESS_EVENTS, harnessEvent, isRegisteredEvent, log } from "./harness-instrumentation";
 import { LogLimiter } from "./logging";
@@ -39,7 +39,7 @@ interface Response {
   playback: { op: Operation; since: number } | null;
   hasAudio: boolean;
   /** The question or read-back this reply was made for, and which one. */
-  step: { kind: string; key: string } | null;
+  step: { kind: string; key: string; /** Length of its instructions. */ characters?: number | undefined } | null;
   omitted: boolean;
   /** Started by the provider and not reported as done. */
   unfinished: boolean;
@@ -292,7 +292,7 @@ export class VoiceRecorder implements VoiceTelemetry {
   private on(e: DiagnosticEvent): void {
     this.progress(e);
     if (HARNESS_EVENTS.has(e.kind) || isRegisteredEvent(e.kind)) {
-      if (e.kind === "context_built") this.planned = typeof e.code === "string" ? { kind: e.code, key: `${e.code}/${String(e.recordId ?? "")}/${String(e.fieldId ?? "")}` } : null;
+      if (e.kind === "context_built") this.planned = typeof e.code === "string" ? { kind: e.code, key: `${e.code}/${String(e.recordId ?? "")}/${String(e.fieldId ?? "")}`, characters: Number(/\bchars:(\d+)/.exec(String(e.status ?? ""))?.[1] ?? NaN) || undefined } : null;
       if (e.status === "not_said" && this.lastDone) this.lastDone.omitted = true;
       // Inside an operation its scope is the parent; otherwise the turn being talked about. How a reply
       // was heard belongs to the turn of that reply, even if the user is already saying something new.
@@ -398,7 +398,7 @@ export class VoiceRecorder implements VoiceTelemetry {
       }
       case "context_selected": {
         const r = this.requested, reason = str("reason"), count = typeof e.count === "number" ? e.count : undefined;
-        if (r) r.selection = { selection: str("status"), wholeReason: reason, selectedItems: count };
+        if (r) r.selection = { selection: str("status"), wholeReason: reason, selectedItems: count, selectedKinds: str("items") };
         if (reason) this.whole.set(reason, (this.whole.get(reason) ?? 0) + 1);
         signals.metric("context_selection", 1, { status: str("status"), reason }, r?.op ?? this.session);
         if (count !== undefined) signals.metric("context_items", count, {}, r?.op ?? this.session);
@@ -556,7 +556,7 @@ export class VoiceRecorder implements VoiceTelemetry {
   /** Prices one reply and returns what its span says about it. */
   private priced(r: Response, id: string, usage: TokenUsage | null, status: string, calledTool: boolean): Data {
     const category = categoryOf({ trigger: r.trigger, step: r.step?.kind ?? null, calledTool });
-    const c = this.ledger.response({ id, usage, status, category });
+    const c = this.ledger.response({ id, usage, status, category, instructionCharacters: r.step?.characters });
     if (!c) return {};
     const { traffic } = this, pricedModel = this.info.model;
     if (c.usd !== null) this.signals.metric("cost_response_usd", c.usd, { pricedModel, category, status, traffic }, r.op);
@@ -564,12 +564,13 @@ export class VoiceRecorder implements VoiceTelemetry {
     for (const kind of LANES) if (c.tokens[kind] > 0) this.signals.metric("cost_tokens", c.tokens[kind], { kind, pricedModel, traffic }, r.op);
     const t = c.tokens, cached = t.input_text_cached + t.input_audio_cached, input = cached + t.input_text + t.input_audio;
     const hit = input ? Math.round((cached / input) * 1000) / 10 : undefined;
-    if (hit !== undefined) {
+    // A count that is known to be too small says nothing about context size or cache.
+    if (hit !== undefined && !inputUnknown(c)) {
       this.signals.metric("context_input_tokens", input, { category }, r.op);
       this.signals.metric("cache_hit_percent", hit, { category }, r.op);
     }
     return {
-      category, costStatus: c.status, costMicroUsd: micro(c.usd), ...rangeOf(c), pricesVersion: this.ledger.version, cacheHitPercent: hit,
+      category, costStatus: c.status, ...(inputUnknown(c) ? { inputReported: usage === null || usage.inputTokens === 0 ? "none" : "part" } : {}), costMicroUsd: micro(c.usd), ...rangeOf(c), pricesVersion: this.ledger.version, cacheHitPercent: hit,
       ...(usage ? { inputTextTokens: t.input_text, inputTextCachedTokens: t.input_text_cached, inputAudioTokens: t.input_audio, inputAudioCachedTokens: t.input_audio_cached, outputTextTokens: t.output_text, outputAudioTokens: t.output_audio } : {}),
     };
   }
@@ -584,7 +585,7 @@ export class VoiceRecorder implements VoiceTelemetry {
     return {
       costMicroUsd: micro(s.usd), costStatus: s.status, ...rangeOf(s), pricesVersion: this.ledger.version, traffic, durationMs: ms, reachedEnd: this.reachedEnd,
       assistantMicroUsd: micro(s.assistantUsd), transcriptionMicroUsd: micro(s.transcriptionUsd), cancelledMicroUsd: micro(s.cancelledUsd), cancelled: s.cancelled, failed: s.failed, unpriced: s.unpriced, transcriptions: s.transcriptions,
-      confirmedFields: s.confirmedFields, confirmations: this.confirmations, recoveries: this.recoveries, maxInputTokens: s.maxInputTokens,
+      confirmedFields: s.confirmedFields, confirmations: this.confirmations, recoveries: this.recoveries, maxInputTokens: s.maxInputTokens, inputUnknown: s.inputUnknown,
       ...(this.info.contextMode === "bounded" ? { wholeReplies: [...this.whole.values()].reduce((a, b) => a + b, 0), ...(this.whole.size ? { wholeReasons: [...this.whole].map(([k, n]) => `${k}:${n}`).join(" ") } : {}) } : {}), cacheHitPercent: s.cacheShare === null ? undefined : Math.round(s.cacheShare * 1000) / 10,
       inputTextTokens: t.input_text, inputTextCachedTokens: t.input_text_cached, inputAudioTokens: t.input_audio, inputAudioCachedTokens: t.input_audio_cached, outputTextTokens: t.output_text, outputAudioTokens: t.output_audio,
     };

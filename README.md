@@ -48,6 +48,7 @@ npm run test:paid -- voice-application --only=G --paid --max-usd=N   # only afte
 
 | Name | What |
 |---|---|
+| `bounded-context` | Short calls that check the experimental bounded context. `--only=references` (default), `correction`, `address`, `spelling`, `people`. `test:paid:plan -- bounded-context --rehearse` runs everything but the call |
 | `voice-application` | Calls about a saved application. `--only=A,B,...` |
 | `voice-telemetry`, `voice-first-name`, `name-cases` | Shorter calls. The first two need both dev servers. `voice-first-name` has `--scenario=main`, `negative`, `greeting-bargein`, `silence`, `noise`, `intro` |
 | `caller-clips` | Speech for the synthetic caller |

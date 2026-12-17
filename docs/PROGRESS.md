@@ -1159,3 +1159,27 @@ It stays one command per answer. When an atomic command becomes necessary: DECIS
 - The browser tests contain no voice call with a mocked provider. Mocked calls are tested below the browser.
 
 **Review finding, TASK-INT-002 (still $0):** importing the helpers of the guard also switched it on. `test:paid` would have started an approved live test with an empty key. The main live script, `application-voice-eval.mjs`, would also have lost its key and its network by itself, through `_test-server.mjs`. Nothing was spent or exposed: live tests would only have failed. Now only `no-paid-providers.mjs` switches the guard on; the helpers are in `provider-guard.mjs`. `test:paid` also refuses to start without a key or from inside the free tests. Tested with invented keys and a mocked subprocess. **No approved live run has been made with this command yet.**
+
+## 2026-12-17 — TASK-COST-002.1 Live findings, unknown usage, repeatable check — implemented on `feature/bounded-context-compatibility`, awaiting review
+
+**Paid API use in this task: $0.** The live call described here was approved and made before it (recorded: $0.0938, incomplete).
+
+**Live check, step 1:** OpenAI accepted all four bounded replies; no fallback, no wrong save. Details and limits: [CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md).
+
+**Missing token counts:** OpenAI reports no or too little input for many silent replies, in full context too. The first report after the live call said this happened in 1 of 42 earlier tool replies, which made it look special to bounded context. With the recordings of 16 December it is 60 of 92 silent replies. Details: [COST_ENGINEERING.md](COST_ENGINEERING.md).
+
+**Changed**
+- Such input is "unknown" in traces and reports. Replies with too few reported tokens were called complete before. `total_tokens` is checked.
+- A selection records the kinds of its items, so a test can show what was accepted.
+- New live test `bounded-context` with five scenarios and a free rehearsal. `test:paid:plan` uses the ports of the checkout.
+
+Defaults, model, instructions, confirmations and saving are unchanged.
+
+**Limits**
+- The new script has only been rehearsed. It has not made a call.
+- Mocked dialogues show that the server does the right thing when the model does. They do not test the model.
+- The mocked caller and the plausibility limit were fitted to `gpt-realtime-2.1`.
+
+**Tests that failed by chance, fixed:** a privacy test looked for the invented house number "4711" and sometimes found it inside a random trace ID (80 repeated calls: every match was inside an ID, none was a leak). It now leaves out whole IDs only. Unit tests may take 20 s instead of 5 s, because two long ones ran out of time when all files ran at once.
+
+**Free tests:** 1,265 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, type check, lint and both builds pass.

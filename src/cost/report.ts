@@ -26,6 +26,8 @@ export interface SessionCost {
   cacheHitPercent: number | null;
   contextMode?: "full" | "bounded";
   maxInputTokens?: number | null;
+  /** Replies whose input the provider did not or only partly report. */
+  inputUnknown?: number | null;
   /** Bounded context: replies that got the whole conversation, and why. */
   wholeReplies?: number | null;
   wholeReasons?: string | null;
@@ -51,7 +53,7 @@ export function sessionFrom(span: { startedAt: string; endedAt?: string | null; 
     range: usd("costLowMicroUsd") !== null && usd("costHighMicroUsd") !== null ? [usd("costLowMicroUsd")!, usd("costHighMicroUsd")!] : null,
     usd: status ? usd("costMicroUsd") : null, transcriptionUsd: usd("transcriptionMicroUsd"), cancelledUsd: usd("cancelledMicroUsd"),
     responses: num("responses"), cancelled: num("cancelled"), recoveries: num("recoveries"), confirmations: num("confirmations"), confirmedFields: num("confirmedFields"),
-    reachedEnd: m.reachedEnd === true, applicationRef: word("applicationRef"), cacheHitPercent: num("cacheHitPercent"), contextMode: word("contextMode") === "bounded" ? "bounded" : "full", maxInputTokens: num("maxInputTokens"), wholeReplies: num("wholeReplies"), wholeReasons: word("wholeReasons"), pricesVersion: word("pricesVersion"),
+    reachedEnd: m.reachedEnd === true, applicationRef: word("applicationRef"), cacheHitPercent: num("cacheHitPercent"), contextMode: word("contextMode") === "bounded" ? "bounded" : "full", maxInputTokens: num("maxInputTokens"), inputUnknown: num("inputUnknown"), wholeReplies: num("wholeReplies"), wholeReasons: word("wholeReasons"), pricesVersion: word("pricesVersion"),
     tokens: status ? (Object.fromEntries(LANES.map((l) => [l, num(LANE_KEYS[l]) ?? 0])) as Record<LaneName, number>) : null,
   };
 }
@@ -69,6 +71,8 @@ export interface Group {
   priced: number;
   /** Of these, incomplete: something in them has no price, and nobody can say how much that is. */
   partial: number;
+  /** Replies in them whose input was not or only partly reported. */
+  inputUnknown: number;
   /** Of these, resting on an assumed split of the cached tokens. */
   uncertain: number;
   /** Lowest and highest total. Null if a session is incomplete. */
@@ -102,7 +106,7 @@ export function groupOf(all: readonly SessionCost[]): Group {
   const lane = (...ls: LaneName[]) => xs.reduce((n, s) => n + ls.reduce((m, l) => m + (s.tokens?.[l] ?? 0), 0), 0);
   const input = lane("input_text", "input_text_cached", "input_audio", "input_audio_cached");
   return {
-    sessions: all.length, priced: xs.length, partial: xs.filter((s) => s.status === "partial").length, uncertain: xs.filter((s) => s.status === "uncertain").length,
+    sessions: all.length, priced: xs.length, partial: xs.filter((s) => s.status === "partial").length, uncertain: xs.filter((s) => s.status === "uncertain").length, inputUnknown: total(xs, (s) => s.inputUnknown ?? null),
     range: xs.length && xs.every((s) => s.status === "complete" || s.range) ? [xs.reduce((n, s) => n + (s.range?.[0] ?? s.usd!), 0), xs.reduce((n, s) => n + (s.range?.[1] ?? s.usd!), 0)] : null, unpriced: all.length - xs.length,
     totalUsd: usd, averageUsd: usd === null ? null : usd / xs.length, p50Usd: percentile(amounts, 0.5), p90Usd: percentile(amounts, 0.9),
     perMinuteUsd: minutes > 0 ? total(timed, (s) => s.usd) / minutes : null, perConfirmedFieldUsd: usd !== null && fields > 0 ? usd / fields : null,
@@ -152,6 +156,7 @@ export function costReport(sessions: readonly SessionCost[], o: ReportOptions): 
     lines.push(`${{ human: "PEOPLE", synthetic: "AUTOMATED TESTS (synthetic caller)", unlabelled: "NOT LABELLED (ended before the page reported, or recorded earlier)" }[t]}: ${g.sessions} session${g.sessions === 1 ? "" : "s"}`);
     if (g.unpriced) lines.push(`  without any amount: ${g.unpriced} (in no figure below)`);
     if (g.partial) lines.push(`  incomplete: ${g.partial} of ${g.priced} (some usage was missing or has no price; the amounts show only what is known)`);
+    if (g.inputUnknown) lines.push(`  UNKNOWN cost: the input of ${g.inputUnknown} of ${g.responses} replies was not or only partly reported. It is missing in every amount below. It is not zero, and not guessed`);
     if (g.uncertain) lines.push(`  uncertain: ${g.uncertain} of ${g.priced} (cached tokens were not split into text and audio)${g.range ? `; total between ${money(g.range[0])} and ${money(g.range[1])}` : ""}`);
     if (g.priced) {
       lines.push(
@@ -167,7 +172,7 @@ export function costReport(sessions: readonly SessionCost[], o: ReportOptions): 
         if (xs.length === 0 || (mode === "full" && xs.length === g.priced)) continue;
         const x = groupOf(xs), all = completedApplications(xs), reasons = new Map<string, number>();
         for (const s of xs) for (const [, k, n] of (s.wholeReasons ?? "").matchAll(/(\w+):(\d+)/g)) reasons.set(k!, (reasons.get(k!) ?? 0) + Number(n));
-        lines.push(`  context ${mode}: ${x.priced} sessions, average ${money(x.averageUsd)}, per confirmed question ${money(x.perConfirmedFieldUsd)}, per completed application ${all.priced ? money(all.averageUsd) : "-"}, largest input ${Math.max(0, ...xs.map((s) => s.maxInputTokens ?? 0)) || "unknown"} tokens${mode === "bounded" ? `; whole conversation in ${total(xs, (s) => s.wholeReplies ?? null)} of ${x.responses} replies${reasons.size ? ` (${[...reasons].map(([k, n]) => `${k} ${n}`).join(", ")})` : ""}` : ""}`);
+        lines.push(`  context ${mode}: ${x.priced} sessions, average ${money(x.averageUsd)}, per confirmed question ${money(x.perConfirmedFieldUsd)}, per completed application ${all.priced ? money(all.averageUsd) : "-"}, ${x.inputUnknown ? `input unknown in ${x.inputUnknown} replies, ` : ""}largest reported input ${Math.max(0, ...xs.map((s) => s.maxInputTokens ?? 0)) || "unknown"} tokens${mode === "bounded" ? `; whole conversation in ${total(xs, (s) => s.wholeReplies ?? null)} of ${x.responses} replies${reasons.size ? ` (${[...reasons].map(([k, n]) => `${k} ${n}`).join(", ")})` : ""}` : ""}`);
       }
       const models = [...new Set(mine.filter((s) => s.usd !== null).map((s) => s.model))];
       for (const m of models) { const x = groupOf(mine.filter((s) => s.model === m)); lines.push(`  model ${m}: ${money(x.totalUsd)} in ${x.priced}, average ${money(x.averageUsd)}`); }

@@ -82,7 +82,7 @@ export interface InputTurnDiagnostics {
 type ServerEvent = { type: string; [k: string]: unknown };
 type FunctionCallItem = { type: "function_call"; id?: string; name: string; arguments: string; call_id?: string; status?: string };
 /** An item of the provider's conversation. `order`: where it stands in it. */
-interface KnownItem { id: string; order: number }
+interface KnownItem { id: string; order: number; kind: "user_audio" | "user_text" | "assistant" | "tool_call" | "tool_result" }
 interface Candidate {
   seq: number;
   order: number;
@@ -258,8 +258,8 @@ export class VoiceSessionController {
     for (const seq of s.turns) {
       const c = [...this.candidates.values()].find((x) => x.seq === seq);
       if (!c) return { whole: "turn_unavailable" };
-      if (c.itemState === "in_context") items.push({ id: c.itemId, order: c.order });
-      else if (c.itemState === "replaced_by_text" && c.textItemId) items.push({ id: c.textItemId, order: c.order });
+      if (c.itemState === "in_context") items.push({ id: c.itemId, order: c.order, kind: "user_audio" });
+      else if (c.itemState === "replaced_by_text" && c.textItemId) items.push({ id: c.textItemId, order: c.order, kind: "user_text" });
       // Otherwise it was removed on purpose. The whole conversation must not bring it back either.
     }
     if (s.toolResults) {
@@ -272,7 +272,7 @@ export class VoiceSessionController {
     return { items: items.sort((a, b) => a.order - b.order) };
   }
   private recordSelection(r: { items: KnownItem[] } | { whole: WholeReason }) {
-    this.record({ kind: "context_selected", ...("whole" in r ? { status: "whole", reason: r.whole } : { status: "selected", count: r.items.length }) });
+    this.record({ kind: "context_selected", ...("whole" in r ? { status: "whole", reason: r.whole } : { status: "selected", count: r.items.length, ...(r.items.length ? { items: r.items.map((i) => i.kind).join("+") } : {}) }) });
   }
   /** The provider did not accept the selection: the same reply once more, with the whole conversation. */
   private sendWhole(p: { kind: ResponseKind; candidate: Candidate | null; whole?: Record<string, unknown> | undefined }) {
@@ -921,7 +921,7 @@ export class VoiceSessionController {
 
     const calls = (response.output ?? []).filter((i): i is FunctionCallItem => i?.type === "function_call");
     const spoken = (response.output ?? []).find((i) => i.type === "message");
-    if (spoken) this.lastSpoken = typeof spoken.id === "string" ? { id: spoken.id, order: this.replyOrder } : null;
+    if (spoken) this.lastSpoken = typeof spoken.id === "string" ? { id: spoken.id, order: this.replyOrder, kind: "assistant" } : null;
     // A reply that failed after it was accepted may be the selection's fault too: twice, and it is not used any more.
     if (this.selectedReplies.delete(response.id) && status === "failed") this.refusedSelections++;
     const again = this.backend.wantsAnotherReply?.({ responseId: response.id, status, hasAudio, toolCalls: calls.length > 0 }) ?? false;
@@ -952,7 +952,7 @@ export class VoiceSessionController {
     if (this.guarded) await this.waitForDecisions(this.waitMs + 500);
     for (const call of calls) {
       const callId = call.call_id ?? "";
-      const answered = (output: KnownItem | null) => { if (this.backend.selectsContext) this.turnCalls.push({ call: call.id ? { id: call.id, order: order + 0.5 } : null, output }); };
+      const answered = (output: KnownItem | null) => { if (this.backend.selectsContext) this.turnCalls.push({ call: call.id ? { id: call.id, order: order + 0.5, kind: "tool_call" } : null, output }); };
       const completed = status === "completed" && (call.status === undefined || call.status === "completed");
       if (!completed) {
         // Fenced: the response was cancelled (e.g. user barged in). Not executed.
@@ -1039,7 +1039,7 @@ export class VoiceSessionController {
       type: "conversation.item.create",
       item: { ...(id ? { id } : {}), type: "function_call_output", call_id: callId, output: JSON.stringify(result) },
     });
-    return id && ok !== false ? { id, order: ++this.itemOrder } : null;
+    return id && ok !== false ? { id, order: ++this.itemOrder, kind: "tool_result" } : null;
   }
 }
 

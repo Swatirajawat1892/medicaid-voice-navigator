@@ -117,7 +117,8 @@ describe("an address in parts", () => {
     expect(c.values("structured_part", { part: "zip", status: "corrected" })).toEqual([1]);
     expect(c.values("structured_answer", { status: "complete" })).toEqual([1, 1]);
     expect(c.logs.map((l) => l.message)).toEqual(expect.arrayContaining(["structured.started", "structured.collecting", "structured.complete"]));
-    for (const secret of ["4711", "Invented", "Columbus", "43004", "43005", "4 3 0 0"]) expect(c.everything).not.toContain(secret);
+    for (const secret of ["4711", "Invented", "Columbus", "43004", "43005", "4 3 0 0"]) expect(c.everythingButIds).not.toContain(secret);
+    expect(c.everythingButIds.length).toBeGreaterThan(c.everything.length / 3); // only IDs are gone
   });
   it("deferred, or a part that fails too often", async () => {
     const t = await at(HOME);
