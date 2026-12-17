@@ -5,6 +5,20 @@ import path from "node:path";
 import { loadTestDatabaseTarget } from "../../src/config/database.ts";
 import { migrate } from "../../src/server/db/migrate.ts";
 import { createPool } from "../../src/server/db/pool.ts";
+import { isLocal, refused } from "../testing/provider-guard.mjs";
+
+/** For Chrome: no other computer can be found. */
+export const LOCAL_ONLY = ["--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1"];
+/** Every request of a page to another computer is reported, so the run fails (scripts/testing). */
+export function localOnly(browser) {
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (o) => {
+    const context = await newContext(o);
+    context.on("request", (r) => { const { protocol, hostname } = new URL(r.url()); if (/^(http|ws)s?:$/.test(protocol) && !isLocal(hostname)) refused(hostname); });
+    return context;
+  };
+  return browser;
+}
 
 export async function startTestServer(port) {
   if (!existsSync(".next/BUILD_ID")) throw new Error("No production build. Run: npm run build:web");
