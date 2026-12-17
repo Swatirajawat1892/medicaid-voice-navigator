@@ -148,6 +148,7 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Live form, household, review, welcome, recovery screens; split and dark look.
 - [x] Simulated demo without cost, with the real conversation rules.
 - [x] Browser tests at four sizes, with axe and a mocked provider.
+- [x] Review of PR #6: live scripts, discovery of paid scripts, microphone while paused, voice bar, single corrections. docs/PROGRESS.md.
 - [ ] **Owner: one call with a real microphone in the new page (costs money, needs approval).**
 - [ ] Real iPad, screen reader, 400% zoom.
 

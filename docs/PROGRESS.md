@@ -1204,6 +1204,12 @@ It stays one command per answer. When an atomic command becomes necessary: DECIS
 
 Also: larger sphere, the person asked about is shown larger and marked in the list of people. **Muting now also drops speech the gate had not passed on yet.**
 
+**Free tests after the review:** 1,381 unit and 106 PostgreSQL tests, the same with bounded context, all three browser walkthroughs, typecheck, lint, both builds. Rehearsal of `bounded-context` with five scenarios.
+
+**Together with the benchmark branch (`5cac3f3`), tried in a temporary worktree and not committed:** unit tests, its rehearsal of whole calls with a stand-in for OpenAI (five scenarios, nine faults), and all walkthroughs pass on this page. Two conflicts to resolve in that branch after this one is merged:
+- `docs/TASKS.md`: keep both parts.
+- `tests/cost/budget.test.ts`: keep the discovery from main and add its exception: `.filter((f) => f !== MOCKED && f !== route)`, with its three lines about `fake-route.mjs`.
+
 ## 2026-12-17 — TASK-COST-002.1 Live findings, unknown usage, repeatable check — implemented on `feature/bounded-context-compatibility`, awaiting review
 
 **Paid API use in this task: $0.** The live call described here was approved and made before it (recorded: $0.0938, incomplete).
