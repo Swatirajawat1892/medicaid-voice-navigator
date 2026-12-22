@@ -1,0 +1,991 @@
+{
+ "generated": "scripts/testing/thirty-generate.ts",
+ "turns": 107,
+ "steps": [
+  {
+   "say": "The contact person.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "contact_person"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "parties.respondent_role=The contact person"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "parties.contact_is_person_1=Yes"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "parties.wants_authorized_representative=No"
+   ]
+  },
+  {
+   "say": "Maria.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "Maria"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Example.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "Example"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "applicant.first_name=Maria",
+    "applicant.last_name=Example"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "What does that mean?"
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "applicant.is_homeless=No"
+   ]
+  },
+  {
+   "say": "100 Sample Street, Columbus, Ohio 43004.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": {
+       "line1": "100 Sample Street",
+       "city": "Columbus",
+       "state": "OH",
+       "zip": "43004"
+      }
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "applicant.home_address=100 Sample Street, Columbus, OH 43004"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "applicant.mailing_address_differs=No"
+   ]
+  },
+  {
+   "say": "614 555 0142.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "6145550142"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "applicant.phone=(614) 555-0142"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "applicant.wants_email=Yes"
+   ]
+  },
+  {
+   "say": "maria at example dot org.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "maria@example.org"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "applicant.email=maria@example.org"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Medicaid for Adults, Children, or Families.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": [
+       "families"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "application.health_programs=Medicaid for Adults, Children, or Families"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes.",
+   "answer": true,
+   "adds": {
+    "maria": {
+     "group": "household_member"
+    }
+   }
+  },
+  {
+   "say": "Sorry, can you repeat that?"
+  },
+  {
+   "say": "Maria.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "Maria"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Example.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "Example"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.first_name=Maria",
+    "maria/person.last_name=Example"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "March 14th, 1988.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "1988-03-14"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.date_of_birth=03/14/1988"
+   ]
+  },
+  {
+   "say": "Female.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "female"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.sex=Female"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.plans_to_file_taxes=Yes"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.files_jointly=Yes"
+   ]
+  },
+  {
+   "say": "Daniel Example.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "Daniel Example"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "No, that's not right."
+  },
+  {
+   "say": "Daniel Example.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "Daniel Example"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.joint_spouse_name=Daniel Example"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.claims_dependents=Yes"
+   ]
+  },
+  {
+   "say": "Lucia Example.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "Lucia Example"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.dependent_names=Lucia Example"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.claimed_as_dependent=No"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Hold on, what was the question?"
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.is_married=Yes"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.wants_health_coverage=Yes"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.wants_past_bill_help=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.daily_activity_limitation=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.requests_in_home_or_nursing_care=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.is_pregnant=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.recently_pregnant=No"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.is_us_citizen_or_national=Yes"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.is_naturalized_citizen=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.main_caregiver_of_child=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.in_school=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.foster_care_at_18=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.is_incarcerated=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.served_in_military=No"
+   ]
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.benefits_in_other_state=No"
+   ]
+  },
+  {
+   "say": "Skip that for now, please.",
+   "model": [
+    [
+     "defer_question",
+     {
+      "as": "later"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "White.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": [
+       "white"
+      ]
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.race=White"
+   ]
+  },
+  {
+   "say": "Yes, my husband Daniel.",
+   "model": [
+    [
+     "add_record",
+     {
+      "list": "household_member",
+      "name": "Daniel",
+      "relationship": "husband"
+     }
+    ]
+   ],
+   "adds": {
+    "daniel": {
+     "group": "household_member",
+     "field": "person.first_name",
+     "value": "Daniel"
+    }
+   }
+  },
+  {
+   "say": "No.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "no"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Example.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "Example"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "daniel/person.first_name=Daniel",
+    "daniel/person.last_name=Example"
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "daniel/person.relationship_to_person_1=husband"
+   ]
+  },
+  {
+   "say": "I need to change my date of birth. It's March 15th, 1988.",
+   "correct": {
+    "pattern": "- (\\S+\\/person\\.date_of_birth): [^\\n]*\\[the user",
+    "value": "1988-03-15"
+   }
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.date_of_birth=03/15/1988"
+   ]
+  },
+  {
+   "say": "July 2nd, 1986.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "1986-07-02"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "daniel/person.date_of_birth=07/02/1986"
+   ]
+  },
+  {
+   "say": "Male.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "male"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "daniel/person.sex=Male"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "daniel/person.lives_with_person_1=Yes"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "daniel/person.plans_to_file_taxes=Yes"
+   ]
+  },
+  {
+   "say": "Yes.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "yes"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "daniel/person.files_jointly=Yes"
+   ]
+  },
+  {
+   "say": "Maria Example.",
+   "model": [
+    [
+     "propose_answer",
+     {
+      "value": "Maria Example"
+     }
+    ]
+   ]
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "daniel/person.joint_spouse_name=Maria Example"
+   ]
+  }
+ ],
+ "pending": [
+  "parties.respondent_role=The contact person",
+  "parties.contact_is_person_1=Yes",
+  "parties.wants_authorized_representative=No",
+  "applicant.first_name=Maria",
+  "applicant.last_name=Example",
+  "applicant.is_homeless=No",
+  "applicant.home_address=100 Sample Street, Columbus, OH 43004",
+  "applicant.mailing_address_differs=No",
+  "applicant.phone=(614) 555-0142",
+  "applicant.wants_email=Yes",
+  "applicant.email=maria@example.org",
+  "application.health_programs=Medicaid for Adults, Children, or Families",
+  "maria/person.first_name=Maria",
+  "maria/person.last_name=Example",
+  "maria/person.date_of_birth=03/14/1988",
+  "maria/person.sex=Female",
+  "maria/person.plans_to_file_taxes=Yes",
+  "maria/person.files_jointly=Yes",
+  "maria/person.joint_spouse_name=Daniel Example",
+  "maria/person.claims_dependents=Yes",
+  "maria/person.dependent_names=Lucia Example",
+  "maria/person.claimed_as_dependent=No",
+  "maria/person.is_married=Yes",
+  "maria/person.wants_health_coverage=Yes",
+  "maria/person.wants_past_bill_help=No",
+  "maria/person.daily_activity_limitation=No",
+  "maria/person.requests_in_home_or_nursing_care=No",
+  "maria/person.is_pregnant=No",
+  "maria/person.recently_pregnant=No",
+  "maria/person.is_us_citizen_or_national=Yes",
+  "maria/person.is_naturalized_citizen=No",
+  "maria/person.main_caregiver_of_child=No",
+  "maria/person.in_school=No",
+  "maria/person.foster_care_at_18=No",
+  "maria/person.is_incarcerated=No",
+  "maria/person.served_in_military=No",
+  "maria/person.benefits_in_other_state=No",
+  "maria/person.race=White",
+  "daniel/person.first_name=Daniel",
+  "daniel/person.relationship_to_person_1=husband",
+  "daniel/person.last_name=Example",
+  "maria/person.date_of_birth=03/15/1988",
+  "daniel/person.date_of_birth=07/02/1986",
+  "daniel/person.sex=Male",
+  "daniel/person.lives_with_person_1=Yes",
+  "daniel/person.plans_to_file_taxes=Yes",
+  "daniel/person.files_jointly=Yes",
+  "daniel/person.joint_spouse_name=Maria Example"
+ ]
+}

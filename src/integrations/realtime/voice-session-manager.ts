@@ -246,7 +246,7 @@ export class VoiceSessionManager {
       reconnectAttempts: 0,
       clientMetrics: [],
       clientAudio: null,
-      telemetry: this.opts.telemetry?.voiceSession({ sessionId, savedApplication: saved !== null, model: this.opts.config.model, transcriptionModel: this.opts.config.transcriptionModel, ...(saved ? { applicationRef: applicationRef(saved.applicationId), interruptionMode: this.opts.config.interruption ?? "controlled", confirmationMode: this.opts.confirmationMode, contextMode: this.opts.contextMode } : {}) }) ?? null,
+      telemetry: this.opts.telemetry?.voiceSession({ sessionId, savedApplication: saved !== null, model: this.opts.config.model, reasoningEffort: this.opts.config.reasoningEffort ?? "default", transcriptionModel: this.opts.config.transcriptionModel, ...(saved ? { applicationRef: applicationRef(saved.applicationId), interruptionMode: this.opts.config.interruption ?? "controlled", confirmationMode: this.opts.confirmationMode, contextMode: this.opts.contextMode } : {}) }) ?? null,
       controller: undefined as unknown as VoiceSessionController,
     };
     const { telemetry } = session;
@@ -255,6 +255,7 @@ export class VoiceSessionManager {
       ...(saved
         ? { backend: observed(new ApplicationBackend({ conversation: saved.conversation, onAccessEnded: () => void this.end(session, "access_ended"), record: (code) => session.controller.record({ kind: "application_error", code }) })) }
         : { scope, repo: this.opts.repo, execute: this.opts.execute }),
+      requested: { model: this.opts.config.model, reasoningEffort: this.opts.config.reasoningEffort },
       clock: () => this.now() - createdAt,
       send: (event) => this.send(session, event),
       ...(telemetry ? { telemetry } : {}),
@@ -589,6 +590,7 @@ export class VoiceSessionManager {
         appBuild: APP_BUILD,
         audio: describeAudioConfig(this.opts.config),
         providerAudio: session.controller.providerAudio,
+        providerSession: session.controller.providerSession,
         clientAudio: session.clientAudio,
       },
       inputTurns: session.controller.inputTurns(),

@@ -159,10 +159,13 @@ describe("approval", () => {
     expect(PAID_DEFAULTS).toMatchObject({ maxUsd: 0, maxRetries: 0 });
   });
   it("is asked for in every script that can reach the provider, before it can", () => {
-    // Found by what they can do. Every one is a named live test, or the one free script that is proven to be mocked below.
-    const paid = scriptsThatCanCost().filter((f) => f !== MOCKED);
+    // Found by what they can do. Every one is a named live test, the one free script that is proven to be mocked below, or
+    // the rehearsal route, which only redirects that address to this computer (tests/testing-policy.test.ts).
+    const route = path.join("scripts", "testing", "fake-route.mjs");
+    const paid = scriptsThatCanCost().filter((f) => f !== MOCKED && f !== route);
     expect(paid).toEqual(Object.values(PAID_SCRIPTS).sort());
     expect(scriptsThatCanCost()).toContain(MOCKED);
+    if (scriptsThatCanCost().includes(route)) expect(readFileSync(route, "utf8")).toContain('host: "127.0.0.1"');
     for (const f of paid) {
       const s = readFileSync(f, "utf8"), gate = s.indexOf("openPaidRun({");
       expect(gate, f).toBeGreaterThan(0);
