@@ -20,6 +20,19 @@ const name = (prefix: string) => ({
 const PAY = ["pay", "amount", "salary", "wage", "income", "money", "dollars"];
 const OFTEN = ["how often", "frequency", "often", "weekly", "monthly", "schedule"];
 
+/**
+ * Yes/no questions that are always read back and confirmed, also with streamlined
+ * yes/no (VOICE_YES_NO=answer): who is who, authorizations, citizenship and
+ * immigration attestations, whether a person wants coverage at all, and sensitive
+ * health or legal answers.
+ */
+export const READ_BACK_ALWAYS: readonly string[] = [
+  "parties.contact_is_person_1", "parties.wants_authorized_representative",
+  "person.wants_health_coverage",
+  "person.is_us_citizen_or_national", "person.is_naturalized_citizen", "person.has_eligible_immigration_status", "person.in_us_since_1996",
+  "person.is_incarcerated", "person.is_pregnant", "person.recently_pregnant", "person.daily_activity_limitation", "abd_person.is_blind",
+];
+
 export const confirmationPlan = {
   policies: {},
   batches: [

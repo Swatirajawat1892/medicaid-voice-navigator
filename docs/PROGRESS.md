@@ -1385,3 +1385,17 @@ Approved together, at most $1.50, run one after the other on their own. B1 (`lon
 The owner stopped automated paid benchmarking and paused spelling work. This branch joins `main`, the UI of PR #6 and PR #7. Conflicts: the task list, and the test that finds scripts able to reach the provider (PR #6 finds them by what they can do; PR #7 added a rehearsal route that only points to this computer). Added for the demo only: a launcher with two configurations and its own ports and database, latency (p50, p90) and provider errors in each session's record, and one line per call in the report.
 
 **Tests:** 1,837 unit and 106 PostgreSQL tests in both context modes, all browser walkthroughs including the UI's, typecheck, lint, both builds: pass. A whole voice call through the new page with the stand-in for OpenAI: pass. Both configurations started (offline, without a key) and reported the right model, effort and context. Live tests: none. API spend: $0.
+
+## 2026-12-22 — TASK-UX-001 Fixes from the first manual call — on `feature/demo-call-ux`
+
+The owner's call (gpt-realtime-2.1-mini, minimal, bounded; 7.9 min, about $0.13) read from its traces (codes only) and from the values typed afterwards:
+- Yes/no: 8 answers, each with a read-back; `no_clear_yes` (homeless) and `extra_content` (email wanted) once each. Now streamlined (see DECISIONS.md).
+- Email: `NOT_WHAT_WAS_SAID` three times, then typed. The typed address has letters and digits; the reader joined only pieces separated by "dot", "dash" or "underscore". Reproduced with the address's shape; fixed.
+- Phone: a pause split the number, the reply was cut off, then `NOT_WHAT_WAS_SAID` twice, then typed. The reader handles every single-turn form tried; the pause is now waited for. Exact words unknown.
+- First name: `SPELLING_UNCERTAIN`, `NOT_WHAT_WAS_SAID`, `SPELLING_UNCERTAIN`, then typed. Not reproducible without the words; spelling work stays paused (owner). The transcript of the next call will show it.
+- Address: two unclear turns (`low_confidence`), then typed on screen. The input gate is unchanged.
+- Household: Person 1's first name was asked after "contact is Person 1 = yes". Now reused.
+- "Moving on without confirmation": every such step was either typed on screen (counted as confirmed, `confirmed_on_screen`) or an optional question answered "no" (middle name, suffix, other phone, language, other programs: left blank by design). Nothing was saved without the user's words or typing.
+
+Free tests: `npm run test:all` (1,866 unit, 106 PostgreSQL integration, e2e walkthroughs) and `npm run test:bounded` passed; typecheck, lint and `mastra build` passed. Live tests: none. Estimated API spend: $0. Needs a live check: the owner's manual retest.
+

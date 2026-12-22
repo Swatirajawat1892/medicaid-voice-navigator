@@ -11,6 +11,7 @@ import type { TrustedScope } from "../../core/state/types";
 import { compareSession, type ProviderSession, type ReasoningEffort } from "../../config/realtime-models";
 import type { Selection, WholeReason } from "../../core/voice/selection";
 import type { ConversationBackend, ResponseKind } from "./conversation-backend";
+import type { TranscriptSink } from "./transcript-file";
 import { FirstNameBackend } from "./first-name-backend";
 import type { VoiceTelemetry } from "../../observability/types";
 import { providerUsage } from "../../observability/usage";
@@ -112,6 +113,8 @@ interface Candidate {
   textItemId: string | null;
   replaceTimer: ReturnType<typeof setTimeout> | null;
   forcedPropose: boolean;
+  /** The reply already waited once for the rest of this turn's answer. */
+  held: boolean;
 }
 
 /** After this many selections the provider did not accept, the rest of the call uses the whole conversation. */
@@ -126,6 +129,9 @@ const MAX_RESUMES = 3;
 export const MAX_CLARIFICATIONS = 3;
 /** After a change on screen made the current question obsolete: wait until the edits stop before asking the next one. */
 const EDITS_SETTLE_MS = 1500;
+/** The user stopped in the middle of a phone number or email address: how long the reply waits for the rest, and how often in a row. */
+const HOLD_MS = 1500;
+const MAX_HOLDS = 3;
 /** Max wait for each provider acknowledgement while replacing audio with text. */
 const REPLACE_ACK_TIMEOUT_MS = 3000;
 export interface ControllerDeps {
@@ -154,6 +160,10 @@ export interface ControllerDeps {
    * what arrives here is speech that lasted. "provider": every sound arrives and stops the assistant.
    */
   interruption?: "provider" | "controlled";
+  /** How long a reply waits for the rest of a phone number or email address (HOLD_MS). Tests make it short. */
+  holdMs?: number;
+  /** SYNTHETIC DEMO ONLY: a local transcript file of the call (transcript-file.ts). Unset everywhere else. */
+  transcript?: TranscriptSink;
 }
 
 /**
@@ -190,6 +200,9 @@ export class VoiceSessionController {
   private speechEndAudioMs: number | null = null;
   private assistantInterrupted = false;
   private clarifyStreak = 0;
+  /** Replies held back in a row for the rest of an answer (HOLD_MS), and the timer. */
+  private holds = 0;
+  private holdTimer: ReturnType<typeof setTimeout> | null = null;
   /** What the unclear turns were about: the limit counts per question, person and change being asked about. */
   private clarifyScope: string | null = null;
   private resumes = 0;
@@ -250,6 +263,7 @@ export class VoiceSessionController {
     this.timeline.push({ seq: ++this.seq, atMs: Math.round(this.deps.clock()), ...entry });
     if (this.timeline.length > MAX_TIMELINE) this.timeline.splice(0, this.timeline.length - MAX_TIMELINE);
     this.deps.telemetry?.event(entry);
+    this.deps.transcript?.event(entry);
   }
 
   // -------------------------------------------------------------------------
@@ -367,6 +381,7 @@ export class VoiceSessionController {
   close(): void {
     this.closed = true;
     if (this.editTimer) clearTimeout(this.editTimer);
+    if (this.holdTimer) clearTimeout(this.holdTimer);
     for (const c of this.candidates.values()) {
       if (c.timer) clearTimeout(c.timer);
       if (c.replaceTimer) clearTimeout(c.replaceTimer);
@@ -602,6 +617,7 @@ export class VoiceSessionController {
       textItemId: null,
       replaceTimer: null,
       forcedPropose: false,
+      held: false,
     };
     this.assistantInterrupted = false;
     this.speechActive = false;
@@ -670,6 +686,7 @@ export class VoiceSessionController {
     }
     c.decision = decision;
     c.reason = reason;
+    this.deps.transcript?.user(c.seq, c.transcript, decision, reason);
     this.record({
       kind: c.transcriptStatus === "failed" ? "user_transcript_failed" : "user_transcript",
       turnId: `turn_${c.seq}`,
@@ -771,6 +788,20 @@ export class VoiceSessionController {
     if (all.some((c) => c.decision === "pending" || c.textReplace === "deleting" || c.textReplace === "creating")) return;
     const latest = [...all].reverse().find((c) => c.decision !== "rejected");
     if (latest && !latest.handled) {
+      // Half a phone number or email address: wait a moment for the rest instead of talking over it.
+      if (latest.decision === "accepted" && !latest.held && this.holds < MAX_HOLDS) {
+        const incomplete = this.backend.waitsForMore?.(this.acceptedTurns(latest.seq)) ?? null;
+        if (incomplete) {
+          latest.held = true;
+          this.holds++;
+          this.record({ kind: "response_held", turnId: `turn_${latest.seq}`, reason: incomplete });
+          if (this.holdTimer) clearTimeout(this.holdTimer);
+          this.holdTimer = setTimeout(() => void this.handle({ type: "gate.flush" }), this.deps.holdMs ?? HOLD_MS);
+          this.holdTimer.unref?.();
+          return;
+        }
+      }
+      this.holds = 0;
       for (const c of all) if (c.seq <= latest.seq) c.handled = true;
       this.pendingContinuation = null;
       await this.requestResponse(latest.decision === "accepted" ? "turn" : "clarify", latest);
@@ -933,6 +964,7 @@ export class VoiceSessionController {
     const contents = (response.output ?? []).flatMap((i) => (Array.isArray(i.content) ? (i.content as { type?: string; transcript?: string; text?: string }[]) : []));
     const hasAudio = contents.some((c) => c.type === "output_audio");
     const transcript = contents.map((c) => c.transcript ?? c.text ?? "").join(" ");
+    this.deps.transcript?.assistant(transcript, status);
     const readBackProposalIds = await this.backend.readBackIds(response.id, transcript, hasAudio);
     this.tracker.onResponseDone(response.id, status, { hasAudio, readBackProposalIds });
     const items = (response.output ?? [])

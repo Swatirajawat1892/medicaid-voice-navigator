@@ -86,7 +86,7 @@ Rules live in `rules.ts`, `sections.ts`, `groups.ts` and the field files. Each r
 
 All rules are three-valued. An unanswered, deferred or declined dependency gives **undetermined**, never "no". Branches use confirmed values only; a preview mode shows what a pending answer would do. Whether a list is finished matters too: Appendix E stays undetermined until a "yes" appears or the household list is declared complete.
 
-**Never inferred:** pregnancy, citizenship, disability, marital status (including from joint filing), AI/AN status from race, dates of birth from age, pay frequency, gross from net, zero from unknown, or that the Step 1 contact is Person 1. No eligibility rules exist.
+**Never inferred:** pregnancy, citizenship, disability, marital status (including from joint filing), AI/AN status from race, dates of birth from age, pay frequency, gross from net, zero from unknown, or that the Step 1 contact is Person 1 (it is asked and read back). No eligibility rules exist.
 
 ## Person 1, Person 2 and Appendix D compared
 
@@ -106,7 +106,7 @@ One logical definition carries all three wordings, so there is a single set of r
 
 Implemented conservatively as described; please confirm or correct. **All 14 are still open.** Since TASK-003B the ones that affect a question are also stored on the field (`openIssues`), shown beside the question and on the review screen of `/application`, and keep the section from counting as complete.
 
-1. **Who Step 1 describes.** "For you or for the person for whom you are applying", but also "one adult… the contact person"; Step 2 then starts "with yourself". The engine asks who is answering and whether the contact is Person 1, and copies nothing.
+1. **Who Step 1 describes.** "For you or for the person for whom you are applying", but also "one adult… the contact person"; Step 2 then starts "with yourself". The engine asks who is answering and whether the contact is Person 1. Only once that link is confirmed, the voice conversation fills Person 1's name from the confirmed Step 1 name (TASK-UX-001); nothing else is copied.
 2. **Homeless checkbox.** No rule on whether an address is still needed. Address is still asked but becomes optional.
 3. **Person 2 Q13 "Pregnancy end date"** for a current pregnancy. The engine asks for, and records, the expected due date. It does **not** decide that this answers the Person 2 line: that is an open issue for whoever is printed as Person 2, and any PDF mapping must wait for an official answer.
 4. **"Recently" pregnant** is not defined. Asked as printed, with no timeframe suggested.

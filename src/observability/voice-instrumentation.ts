@@ -418,6 +418,8 @@ export class VoiceRecorder implements VoiceTelemetry {
       case "response_withheld":
         this.planned = null;
         return log(this.scopeOf(this.latest), "info", "response.withheld", { code: str("code") });
+      case "response_held":
+        return log(this.scopeOf(this.latest), "info", "response.held", { code: `${(str("reason") ?? "").toUpperCase()}_INCOMPLETE` });
       case "continuation_skipped":
         return log(this.scopeOf(this.turnOf(responseId)), "info", "response.withheld", { ...ids, code: str("code") });
       case "response_done": {

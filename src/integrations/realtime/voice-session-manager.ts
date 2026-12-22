@@ -11,6 +11,7 @@ import type { ApplicationConversation, ConversationEvent } from "../../core/voic
 import { APPLICATION_SESSION_INSTRUCTIONS, ApplicationBackend } from "./application-backend";
 import { buildRealtimeSession, describeAudioConfig, micConstraints, type VoiceConfig } from "./session-config";
 import { VoiceSessionController } from "./voice-session-controller";
+import { transcriptFile } from "./transcript-file";
 import type { Telemetry, VoiceTelemetry } from "../../observability/types";
 
 export const DEMO_ACTOR_ID = "demo-actor"; // no end-user auth in the demo (documented)
@@ -128,6 +129,8 @@ export interface VoiceSessionManagerOptions {
   applications?: ApplicationAccess;
   /** Called once when a session ends: what happened and how well speech was understood. Never words, values or names. */
   onEnded?: (report: SessionReport) => void;
+  /** SYNTHETIC DEMO ONLY (VOICE_TRANSCRIPTS_DIR): a local transcript file per call with a saved application. */
+  transcriptsDir?: string;
   /** Traces, metrics and logs (docs/OBSERVABILITY.md). */
   telemetry?: Telemetry;
   /** Only to show it there. The conversation gets its plan from `applications`. */
@@ -262,6 +265,7 @@ export class VoiceSessionManager {
       gate: this.opts.config.inputGate ?? "guarded",
       inputMode: this.opts.config.inputMode ?? "audio",
       transcriptWaitMs: this.opts.config.transcriptWaitMs ?? 2500,
+      ...(saved && this.opts.transcriptsDir ? { transcript: transcriptFile(this.opts.transcriptsDir, sessionId, `${this.opts.config.model}, reasoning ${this.opts.config.reasoningEffort ?? "default"}, context ${this.opts.contextMode ?? "full"}`, () => this.now() - createdAt) } : {}),
       ...(saved ? { interruption: this.opts.config.interruption ?? "controlled" } : {}),
     });
     this.sessions.set(sessionId, session);

@@ -31,6 +31,8 @@ npm run demo:calls                       # one line per call: configuration, min
 MASTRA_BASE_URL=http://localhost:4120 npm run obs:report -- --session=latest    # the last call in detail
 ```
 
+**Transcripts.** Each call made with the demo launcher is written to `data/local/demo-transcripts/call-<time>-<id>.txt`: what you said (with the input gate's decision when it was not simply accepted), what the assistant said, and a short note whenever an answer was refused and why (for example `answer not taken: NOT_WHAT_WAS_SAID (applicant.email)`). Local only, readable only by you, never committed, never sent anywhere. Only the demo launcher turns this on (`VOICE_TRANSCRIPTS_DIR`); traces, logs and metrics still contain no words. Delete the folder whenever you like.
+
 Your calls are listed under **PEOPLE**, automated tests under **AUTOMATED TESTS**: the page tells which it is. Traces of each call are in Studio at http://localhost:4120. Costs are estimates from list prices and the tokens OpenAI reported, not the bill. With bounded context OpenAI reports only part of the caller's audio, so these costs can be slightly too low.
 
 ## Manual test checklist
@@ -38,11 +40,14 @@ Your calls are listed under **PEOPLE**, automated tests under **AUTOMATED TESTS*
 Do it once with each configuration, then compare with `npm run demo:calls`.
 
 - [ ] **Start:** "Start a new application", then the voice button. The assistant says it is an AI assistant and that this is a demo with made-up information.
-- [ ] **Yes and no:** answer two yes/no questions. Each answer is read back and saved only after your "yes".
+- [ ] **Yes and no:** answer two ordinary yes/no questions (homeless, different mailing address, email). A clear "yes" or "no" is saved at once with a short acknowledgement, no read-back. Who is who, the authorized representative, citizenship, immigration, pregnancy, incarceration, disability and whether a person wants coverage are still read back and need your "yes". "I think so" or a mumbled answer is never saved.
+- [ ] **Phone with a pause:** say the first six digits, pause about a second, then the last four. The assistant waits instead of talking over you, and reads back the whole number.
+- [ ] **Email in pieces:** say an address with letters and digits in pieces ("s one smith at example dot com"), or spell it ("S-M-I-T-H at ..."), or with "at the rate". It is read back once.
+- [ ] **Household, listed first:** say you are the contact person and that you should be listed first, then "yes" to "Shall I list you first in the household?". Your name is not asked again; it comes from Step 1.
 - [ ] **Name:** say a first name, then deny the read-back ("No, that's not right") and say it again.
 - [ ] **Address:** say a whole address. Then change the ZIP code ("Change the ZIP code to 43005").
 - [ ] **Correction:** later, change an earlier answer ("I need to change my date of birth to ..."). The old value stays until you confirm the new one.
-- [ ] **Unclear speech:** mumble or cough. It asks again; after three unclear tries it points to the screen.
+- [ ] **Unclear speech:** mumble or cough. The first time it only asks you to say it again; then it repeats the question; after three unclear tries it points to the screen.
 - [ ] **Interrupting:** talk while the assistant speaks. It stops and listens.
 - [ ] **On screen:** type an answer into the form during the call. The conversation moves on and does not ask it again.
 - [ ] **Pause and end:** pause, resume, then end the call. The page shows that the call is over.
@@ -54,3 +59,4 @@ Do it once with each configuration, then compare with `npm run demo:calls`.
 - Spelling a name letter by letter is not reliable yet: the transcriber often mishears single letters. Saying the name and confirming the read-back works; for unusual names, type them on screen.
 - The cost-optimized configuration passed the address and long-call scenarios in the benchmark and failed spelling; it was tested much less than the baseline.
 - Signatures, sending and some parts of the form are done on screen or by hand.
+- The reasons for the name, phone and email failures in the call of 2026-12-22 were inferred from codes and the values typed afterwards: traces keep no words. The transcript of your next call shows them directly.

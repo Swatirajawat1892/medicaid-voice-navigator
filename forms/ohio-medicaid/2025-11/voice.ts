@@ -43,3 +43,14 @@ export const spokenChoices: Readonly<Record<string, Readonly<Record<string, read
   "person.hispanic_or_latino": { puerto_rican: ["puerto rican"], chicano: ["chicano", "chicana"] },
   "person.race": { black: ["black", "african american"], american_indian_alaska_native: ["american indian", "alaska native", "native american"], guamanian_chamorro: ["guamanian", "chamorro"] },
 };
+
+/**
+ * Answers that are the same answer once the person confirmed that the contact
+ * person (Step 1) is the person listed first in the household (Person 1).
+ * Only these name parts: everything else about Person 1 is asked, and nothing
+ * is ever copied to anybody else. Read by the voice conversation (sameAnswers).
+ */
+export const contactIsPerson1 = {
+  when: "parties.contact_is_person_1",
+  from: { "applicant.first_name": "person.first_name", "applicant.middle_name": "person.middle_name", "applicant.last_name": "person.last_name", "applicant.suffix": "person.suffix" },
+} as const;

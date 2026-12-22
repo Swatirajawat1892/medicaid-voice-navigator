@@ -173,6 +173,27 @@ describe("text, phone, email, address", () => {
     expect(ground(input(f, "maria@example.org", "maria at example dot org"))).toEqual(ok("maria@example.org"));
     expect(ground(input(f, "marla@example.org", "maria at example dot org"))).toEqual(refused("NOT_WHAT_WAS_SAID"));
   });
+  // Manual call of 2026-12-22: an address with letters and digits was refused three times, then typed.
+  it.each([
+    ["s1smith@example.org", "s one smith at example dot org"],
+    ["s1smith@example.org", "S 1 Smith at example.org."],
+    ["s1smith@example.org", "My email is s, 1, smith at example dot org."],
+    ["smith@example.org", "S-M-I-T-H at example dot org"],
+    ["smith@example.org", "s m i t h at example dot org"],
+    ["smith@example.org", "smith at the rate example dot org"],
+    ["mary-jane@example.org", "mary-jane at example.org"],
+    ["sone@example.org", "s one at example dot org"],
+  ])("an email address said in pieces: %s", (value, said) => {
+    const f = { ...fieldOf("applicant.email"), state: "unanswered" as const };
+    expect(ground(input(f, value, said))).toEqual(ok(value));
+  });
+  it("an email address split by a pause; words the model did not hear the same way are refused", () => {
+    const f = { ...fieldOf("applicant.email"), state: "unanswered" as const };
+    expect(ground(input(f, "s1smith@example.org", [turn("s one smith", 1), turn("at example dot org", 2)]))).toEqual(ok("s1smith@example.org"));
+    // The local part is all the words before "at": the model may not leave a piece out.
+    expect(ground(input(f, "smith@example.org", "s one smith at example dot org"))).toEqual(refused("NOT_WHAT_WAS_SAID"));
+    expect(ground(input(f, "smith@example.org", "I'm at home"))).toEqual(refused("NOT_WHAT_WAS_SAID"));
+  });
   it("every part of an address must have been said; missing parts are asked for", () => {
     const a = { line1: "100 Sample Street", city: "Columbus", state: "OH", zip: "43004" };
     expect(g("applicant.home_address", null, a, "100 Sample St, Columbus, Ohio 43004.")).toEqual(ok(a));

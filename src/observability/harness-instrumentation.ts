@@ -103,7 +103,7 @@ export function harnessEvent(s: Scope, e: DiagnosticEvent): void {
       const data = { step: code, reason, ...(typeof e.retry === "number" ? { retry: e.retry } : {}), ...where };
       at?.moment("harness.event", { event: QUESTION[status ?? ""] ?? "harness.other", status, ...data });
       signals.metric("form_question", 1, { status }, at);
-      return log(s, status === "asked_for" || status === "confirmed_on_screen" ? "info" : "warn", QUESTION[status ?? ""] ?? "harness.other", data);
+      return log(s, status === "asked_for" || status === "confirmed_on_screen" || status === "reused" ? "info" : "warn", QUESTION[status ?? ""] ?? "harness.other", data);
     }
     case "application_changed":
       at?.moment("harness.event", { event: "application.changed", ...where });
@@ -135,7 +135,7 @@ export function harnessEvent(s: Scope, e: DiagnosticEvent): void {
       return other(s, e, where);
   }
 }
-const QUESTION: Record<string, string> = { not_said: "question.omitted", undelivered: "question.undelivered", interrupted: "question.interrupted", asked_for: "question.requested", left_for_screen: "question.left_for_screen", confirmed_on_screen: "question.confirmed_on_screen" };
+const QUESTION: Record<string, string> = { reused: "question.reused", not_said: "question.omitted", undelivered: "question.undelivered", interrupted: "question.interrupted", asked_for: "question.requested", left_for_screen: "question.left_for_screen", confirmed_on_screen: "question.confirmed_on_screen" };
 
 type Mapper = (e: DiagnosticEvent) => { event: string; level?: Level; data?: Data } | null;
 const mappers = new Map<string, Mapper>();

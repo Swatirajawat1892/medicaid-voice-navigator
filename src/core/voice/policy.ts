@@ -4,7 +4,8 @@
  * - explicit_batch: may wait for the other answers of its group and is read back with them.
  * - confirm_on_review: stays a candidate and is read back after the other questions.
  * - manual_only: not asked by voice.
- * No policy confirms anything without the person's own yes.
+ * No policy confirms anything without the person's own words: a yes to the read-back, or, with
+ * streamlined yes/no (`streamline` below), their clear yes or no to the question itself.
  */
 export type ConfirmationPolicy = "explicit_immediate" | "explicit_batch" | "confirm_on_review" | "manual_only";
 
@@ -23,7 +24,18 @@ export interface Batch {
 export interface ConfirmationPlan {
   policies: Readonly<Record<string, ConfirmationPolicy>>;
   batches: readonly Batch[];
+  /**
+   * Streamlined yes/no (VOICE_YES_NO=answer): a clear yes or no, said in reply to the
+   * question as it was asked and grounded in the user's own words, is its own
+   * confirmation; it is saved without being read back. Never for `except` (who is
+   * who, authorizations, attestations, sensitive answers), a correction, an answer
+   * being checked again, or doubtful words. Absent: every yes/no is read back.
+   */
+  streamline?: { except: readonly string[] } | null;
 }
+/** Whether a yes/no answer to this question confirms itself (see `streamline`). */
+export const answerConfirms = (plan: ConfirmationPlan, fieldId: string, dataType: string): boolean =>
+  !!plan.streamline && dataType === "boolean" && !plan.streamline.except.includes(fieldId) && plan.policies[fieldId] === undefined;
 /** Everything on its own, as before TASK-003D.2. */
 export const IMMEDIATE_ONLY: ConfirmationPlan = { policies: {}, batches: [] };
 

@@ -390,9 +390,12 @@ function groundPhone(i: GroundingInput): Grounding {
 }
 
 function groundEmail(i: GroundingInput): Grounding {
-  const heard = readEmails(i.turns.at(-1)!.transcript!);
-  if (heard.length !== 1) return no("NOT_WHAT_WAS_SAID", "Ask for the email address again, slowly, or suggest typing it on screen.");
-  return heard[0] === String(i.value).toLowerCase() ? yes(heard[0]) : no("NOT_WHAT_WAS_SAID", "Ask the user to repeat the email address slowly, or suggest typing it on screen.");
+  // An address split by a pause ("s one smith" ... "at example dot com") is complete at the first window that has one.
+  const heard = windows(i.turns).map(readEmails).find((r) => r.length > 0) ?? [];
+  if (heard.length === 0) return no("NOT_WHAT_WAS_SAID", "Ask for the email address again, slowly, or suggest typing it on screen.");
+  // The words can allow more than one reading ("one" or "1"): the model must have heard one of them.
+  const want = String(i.value).trim().toLowerCase();
+  return heard.includes(want) ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask the user to repeat the email address slowly, or suggest typing it on screen.");
 }
 
 export const STREET: Record<string, string> = { st: "street", ave: "avenue", av: "avenue", rd: "road", dr: "drive", ln: "lane", blvd: "boulevard", ct: "court", pl: "place", hwy: "highway", pkwy: "parkway", cir: "circle", ter: "terrace", n: "north", s: "south", e: "east", w: "west", apt: "apartment", ste: "suite" };

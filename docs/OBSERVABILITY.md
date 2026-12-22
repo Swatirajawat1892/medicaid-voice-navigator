@@ -203,6 +203,7 @@ Mastra's own messages are free text and can quote tool arguments. Only their lev
 Everything is **rebuilt from an allowlist** before it reaches an exporter or the database. Nothing is searched for and blacked out, because health information in free text cannot be recognized reliably.
 
 - Never copied: input and output of any span, request context, instructions, tool arguments and results, error messages and stacks, thread and resource IDs.
+- The one place with words: the demo launcher's local transcript files (`VOICE_TRANSCRIPTS_DIR`, docs/DEMO.md). They are not telemetry and are never sent anywhere.
 - Codes must be in the vocabulary. Anything else is stored as `unlisted`, so a name in a code field by mistake is not kept.
 - Parts of an address are stored as names and states (`zip:missing`), never as values.
 - Question, section and list IDs must exist in the form. References must have the format this program gives them.

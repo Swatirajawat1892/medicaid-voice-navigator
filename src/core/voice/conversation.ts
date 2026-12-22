@@ -16,8 +16,8 @@ import { doubtfulIn, ground, type GroundingInput, heardTogether, readPeople, sou
 import { asksForSomething, entryNameOf, mentions, ownerOf, plainWords, promptFor } from "./prompts";
 import { fitsOf } from "./target";
 import { buildGroupReadBack, buildReadBack, normalizeAddressWords, type ReadBack, saysBack, speakable } from "./read-back";
-import { asksToHearQuestion, readAmounts, readDigits, readPayBasis, readPlainYesNo, readPostpone, readYesNo } from "./speech";
-import { type ConfirmationPlan, IMMEDIATE_ONLY, policyOf } from "./policy";
+import { asksToHearQuestion, readAmounts, readDigits, readEmails, readPayBasis, readPhoneDigits, readPlainYesNo, readPostpone, readYesNo } from "./speech";
+import { answerConfirms, type ConfirmationPlan, IMMEDIATE_ONLY, policyOf } from "./policy";
 import { PartsCollector, type Reading } from "./structured";
 import { type ConfirmItem, currentStep, indexView, screenOnly, type Step, type ViewIndex } from "./steps";
 import { APPLICATION_TOOLS, type ApplicationToolName, isApplicationTool } from "./tools";
@@ -80,6 +80,11 @@ export interface ConversationDeps {
   clock?: () => number;
   /** "bounded": each reply sees only what it needs (selection.ts). Default "full". */
   context?: ContextMode;
+  /**
+   * Once `when` is confirmed "Yes", the contact person is the person listed first: each empty field of
+   * that person (value) takes the confirmed answer of the contact (key) instead of being asked again.
+   */
+  sameAnswers?: { when: string; from: Readonly<Record<string, string>> };
 }
 
 export interface Reply {
@@ -481,6 +486,7 @@ export class ApplicationConversation {
   }
 
   async greeting(): Promise<Reply> {
+    if (this.deps.sameAnswers) await this.reuseKnown();
     const opening = this.ix.view.progress.confirmed > 0 || this.ix.view.revision > 0 ? "resume" : "new";
     this.opened = true;
     this.basis = { turns: [], afterTool: false };
@@ -527,7 +533,21 @@ export class ApplicationConversation {
       await this.refresh();
       return this.spellingReply(this.spelling, o.attempt >= 2 ? "Sorry, I still didn't catch those letters. You can also type the name on screen." : "Sorry, I didn't catch those letters.");
     }
+    // The question or read-back was heard to the end: the first time, a short request is enough. From the second time on it is said again.
+    if (o.attempt === 1 && !o.last && !this.wish && this.heardCompletely(this.step)) {
+      if (await this.refresh()) return this.repeat(lead);
+      this.notes = [];
+      this.lead = null;
+      this.instead = `Say exactly: "${lead} Could you say that again?" Then stop and wait.`;
+      return this.reply(this.compose({ said: "", acts: false }), "none");
+    }
     return this.repeat(lead);
+  }
+  /** The current question, or the read-back that waits for a yes, was heard to the end and nothing cut it off since. */
+  private heardCompletely(step: Step): boolean {
+    if (this.cutOff) return false;
+    if (step.kind === "confirm") return (this.readBacks.get(step.candidateId)?.deliveredAtTurn ?? null) !== null;
+    return step.kind === "answer" && !("part" in step && step.part) && this.asked.has(step.id);
   }
   /** The user asked on the page to hear the question again, after it could not be said. */
   retry() {
@@ -540,6 +560,8 @@ export class ApplicationConversation {
   async continue(turns: readonly UtteranceTurn[]): Promise<Reply> {
     this.basis = { turns, afterTool: this.chain > 0 };
     await this.refresh();
+    // Person 1 may just have been added on screen.
+    if (this.deps.sameAnswers) await this.reuseKnown();
     const said = turns.at(-1)?.transcript ?? "";
     // The user asked for a change and nothing took it up: the call was refused, was another one, or never came.
     if (this.wish && !this.wish.asking) {
@@ -646,6 +668,38 @@ export class ApplicationConversation {
     if ("field" in step && soundsLikeAnswer(this.groundingInput(step.field, step, turns)) && !this.wantsOther(said, step)) return this.reply(context, { type: "function", name: "propose_answer" });
     return this.reply(context, "auto");
   }
+  /**
+   * The user stopped in the middle of a phone number or an email address ("six one four, five five five"):
+   * the reply waits a moment for the rest, so that it does not talk over it, and the pieces are then one
+   * answer. Returns what is incomplete, or null to answer now. Never for a question, a request, a skip or doubtful words.
+   */
+  waitsForMore(turns: readonly UtteranceTurn[]): "phone" | "email" | null {
+    const step = this.step, last = turns.at(-1), said = last?.transcript ?? "";
+    if (step.kind !== "answer" || !last || !said.trim() || last.quality?.uncertain || said.includes("?") || isRequest(said)) return null;
+    const p = readPostpone(said);
+    if (p.later || p.blank || readPlainYesNo(said) !== "unclear") return null;
+    const mine = this.replyTurns(step, turns);
+    if (step.field.dataType === "phone") {
+      // The digits said since the last reply without any: an earlier, complete try does not count.
+      let digits = "";
+      for (const t of [...mine].reverse()) {
+        const d = readPhoneDigits(t.transcript ?? "");
+        if (!d) break;
+        digits = d + digits;
+      }
+      digits = digits.replace(/^1(?=\d{10}$)/, "");
+      return readPhoneDigits(said).length > 0 && digits.length >= 3 && digits.length < 10 ? "phone" : null;
+    }
+    if (step.field.dataType === "email") {
+      const all = mine.map((t) => t.transcript ?? "").join(" ");
+      if (readEmails(all).length > 0 || readEmails(said).length > 0) return null;
+      // Words but no address yet: "s one smith", "s one smith at".
+      const n = normalizeWords(said).length;
+      return n > 0 && n <= 8 ? "email" : null;
+    }
+    return null;
+  }
+
   /** Whether the input gate should take a single letter for a letter: a name is asked for, or being spelled. */
   expectsSpelling(): boolean {
     const s = this.step;
@@ -1068,16 +1122,28 @@ export class ApplicationConversation {
     if (step.kind === "confirm" && step.items) return this.commitGroup(step.items, turnId, action);
     const f = step.field;
     const r = await this.run(step.kind === "confirm" ? { type: "confirm", address: f.address, candidateId: step.candidateId } : { type: "reaffirm", address: f.address }, `${action}:confirm`, turnId);
-    if (r.ok) {
-      if (this.focusKey === f.key) this.focusKey = null;
-      if (this.reopened === f.key) this.reopened = null;
-      this.failures.delete(f.key);
-      this.collectors.delete(f.key);
-      this.alone.delete(f.key);
-      this.changeTries = 0;
-      this.notes.unshift(`CONFIRMED and saved: ${speakable(f, step.kind === "confirm" ? step.display : step.previous)}.`);
-    } else this.reportRefusal(r.code);
+    if (r.ok) this.settled(f, step.kind === "confirm" ? step.display : step.previous);
+    else this.reportRefusal(r.code);
     return r;
+  }
+  /** An answer was confirmed and saved: nothing about it is open any more. */
+  private settled(f: FieldView, display: string) {
+    if (this.focusKey === f.key) this.focusKey = null;
+    if (this.reopened === f.key) this.reopened = null;
+    this.failures.delete(f.key);
+    this.collectors.delete(f.key);
+    this.alone.delete(f.key);
+    this.changeTries = 0;
+    this.notes.unshift(`CONFIRMED and saved: ${speakable(f, display)}.`);
+  }
+  /**
+   * Streamlined yes/no (policy.ts): the user's clear yes or no to this very question, as it was asked,
+   * is its own confirmation. Not for a correction, an answer being checked again, or doubtful words.
+   */
+  private confirmsItself(f: FieldView, step: Step, turns: readonly UtteranceTurn[]): boolean {
+    const last = turns.at(-1);
+    return answerConfirms(this.plan, f.address.fieldId, f.dataType) && step.kind === "answer" && step.field.key === f.key && f.confirmed === null && f.previous === null
+      && this.reopened !== f.key && this.wish === null && !!last && !last.quality?.uncertain && readYesNo(last.transcript ?? "") !== "unclear";
   }
 
   /**
@@ -1317,6 +1383,20 @@ export class ApplicationConversation {
       return r.code === "UNCLEAR" || r.code === "NOT_SAVED" || r.code === "STALE_REVISION" ? this.refused(r.code, "Follow the new context.") : this.askAgain(f, r.code, REFUSED[r.code] ?? "Say the answer can't be used as it is and ask the question again.");
     }
     this.amount = null;
+    if (r.candidateId && this.confirmsItself(f, step, turns)) {
+      const display = this.ix.fields.get(f.key)?.pending?.display ?? "";
+      const c = await this.run({ type: "confirm", address: f.address, candidateId: r.candidateId }, `${action}:confirm`, turnId);
+      if (c.ok) {
+        this.deps.record({ kind: "confirmation", code: "AFFIRMED", reason: "answer_itself", version: this.revision, attempt: 0, candidates: r.candidateId, turns: `${turns.at(-1)!.userTurnSeq}-${turns.at(-1)!.userTurnSeq}`, retry: 0, readBack: "not_needed", ...whereIs(f) });
+        this.settled(f, display);
+        return { ok: true, code: null, replayed: r.replayed && c.replayed, output: { ok: true, status: "confirmed and saved", question: f.key, revision: this.revision, next: "Follow the new context." } };
+      }
+      // Not saved as confirmed: it stays a candidate and is read back as usual.
+      if (c.code === "UNCLEAR" || c.code === "NOT_SAVED") {
+        this.reportRefusal(c.code);
+        return this.refused(c.code, "Follow the new context.");
+      }
+    }
     // An answer for the review stays a candidate for now; the conversation goes on with the next question.
     this.focusKey = policyOf(this.plan, f.address.fieldId) === "confirm_on_review" ? null : f.key;
     // Doubtful words and changes of a confirmed answer are never confirmed together with others.
@@ -1409,6 +1489,39 @@ export class ApplicationConversation {
     return { ok: true, code: null, replayed: r.replayed, output: { ok: true, status: "list finished", revision: this.revision } };
   }
 
+  /**
+   * The person confirmed that the contact person is the one listed first (Person 1), and the contact's name
+   * was confirmed in Step 1: Person 1's name is the same answer, so it is filled from there and not asked
+   * again. Deterministic, only into empty fields of the record tagged Person 1, never between other people.
+   * Each value is proposed and confirmed by its own command; the provenance names the answer it came from.
+   * Idempotent: called again, it finds nothing to do.
+   */
+  private async reuseKnown(): Promise<void> {
+    const same = this.deps.sameAnswers;
+    const p1 = this.ix.people.find((p) => p.isPrimary);
+    if (!same || !p1 || this.ix.fields.get(same.when)?.confirmed !== "Yes") return;
+    const filled: string[] = [];
+    for (const [fromId, toId] of Object.entries(same.from)) {
+      const from = this.ix.fields.get(fromId), to = this.ix.fields.get(`${p1.recordId}/${toId}`);
+      if (!from || !to || to.state !== "unanswered" || to.pending || to.confirmed !== null || to.previous !== null) continue;
+      // The provenance points to the answer it came from: "copy_applicant_first_name_r8".
+      const evidence = `copy_${from.key.replace(/[^A-Za-z0-9_-]/g, "_")}_r${this.revision}`.slice(0, 64), action = `reuse:${to.key}:${from.key}`;
+      let ok = false;
+      if (from.confirmed !== null) {
+        const p = await this.run({ type: "propose", address: to.address, raw: from.confirmed }, `${action}:propose`, evidence);
+        if (!p.ok || !p.candidateId) continue;
+        ok = (await this.run({ type: "confirm", address: to.address, candidateId: p.candidateId }, `${action}:confirm`, evidence)).ok;
+      } else if (from.state === "declined" && !to.required) {
+        // "No middle name" for the contact is "no middle name" for the same person.
+        ok = (await this.run({ type: "set_aside", address: to.address, as: "declined" }, `${action}:declined`, evidence)).ok;
+      }
+      if (!ok) continue;
+      filled.push(to.key);
+      this.deps.record({ kind: "question", status: "reused", code: "answer", ...whereIs(to) });
+    }
+    if (filled.length) this.notes.push(`${p1.label} is the contact person, so the name given earlier was used for ${p1.label === "Person 1" ? "the person listed first" : p1.label}. Nothing to ask about it.`);
+  }
+
   private async addRecord(groupId: string, o: { parentId: string | null; tag: string | null }, action: string, turnId: string): Promise<{ recordId: string } | { code: string }> {
     const r = await this.run({ type: "add_record", groupId, ...(o.parentId ? { parentId: o.parentId } : {}), ...(o.tag ? { tag: o.tag } : {}) }, `${action}:add`, turnId);
     if (!r.ok) {
@@ -1422,6 +1535,7 @@ export class ApplicationConversation {
     this.addedInTurn = true;
     this.focusKey = null;
     this.notes.unshift(g.isPeople ? "A new household member was added." : `Added ${g.itemLabel}${added && g.needsPerson ? ` for ${added.label}` : ""}.`);
+    if (g.isPeople) await this.reuseKnown();
     return { recordId: r.recordId! };
   }
 
