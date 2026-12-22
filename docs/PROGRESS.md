@@ -1251,6 +1251,8 @@ Unchanged: what the gate rejects as noise, silence, coughs, clicks and phantom p
 
 **Review (same day):** single letters, the count per question and the limits as settings. 14 new tests failed before; 1,566 unit tests now pass.
 
-**Tests:** written first; 7 of 22 failed before the change, among them the replay of the failed call in both context modes. After the review 1,566 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint and both builds: pass. Live tests: none. API spend: $0.
+**Final review:** unsure single letters while spelling are asked for again within the limit (they were dropped as a hum). Letters are dropped as soon as the question, person or change being asked about is another, also if the same question comes back; an unrelated change on screen keeps them. The test for this found that a stale letter could be taken for the name said before the spelling; a name now only comes from the same visit to the question. 3 of 4 new tests failed before; 1,570 unit tests now pass.
+
+**Tests:** written first; 7 of 22 failed before the change, among them the replay of the failed call in both context modes. After the final review 1,570 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint and both builds: pass. Live tests: none. API spend: $0.
 
 **Not shown:** real speech. Whether the transcriber hears spelled letters well enough, and whether three unclear replies are pleasant, needs a live call and a person.

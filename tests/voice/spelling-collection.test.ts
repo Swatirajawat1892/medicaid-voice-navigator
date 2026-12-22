@@ -37,6 +37,10 @@ async function spell(t: SimulatedCall, word: string, o: { low?: Record<string, n
     await t.replies(t.line());
   }
 }
+/** The assistant says what it was asked to, also every reply that was asked for after it, until it waits for the user. */
+async function settle(t: SimulatedCall) {
+  for (let n = t.requests.length, i = 0; i < 5; i++) { await t.replies(t.line()); if (t.requests.length === n) return; n = t.requests.length; }
+}
 async function started(app: App, context: "full" | "bounded" = "full") {
   const t = await simulatedCall({ context, app });
   await t.replies(t.line());
@@ -194,5 +198,59 @@ describe("no spelling is carried over", () => {
     await spell(t, "LU");
     expect(t.line()).toMatch(/Got it: L, U\b/);
     expect(t.line()).not.toMatch(/D, A/);
+  });
+});
+
+describe("final review", () => {
+  it("unsure single letters while spelling are asked for again within the limit, not dropped as a hum", async () => {
+    const app = helper(), t = await started(app);
+    for (let i = 0; i < 3; i++) {
+      await t.says("M.", { p: 0.1, ms: 600 });
+      expect(decided(t), `attempt ${i + 1}`).toMatchObject({ status: "clarify" });
+      await t.replies(t.line());
+    }
+    await t.says("M.", { p: 0.1, ms: 600 });
+    expect(decided(t)).toMatchObject({ status: "rejected", reason: "clarify_limit:low_confidence" });
+  });
+  it("letters are dropped when a change of another answer comes in between, also when the same question comes back", async () => {
+    const app = helper((k) => k === FIRST || k === "applicant.phone"), t = await started(app);
+    put(app, "applicant.phone", "6145550100");
+    for (const ch of "EM") { await t.says(`${ch}.`); await t.replies(t.line()); }
+    await t.says("Change the phone number.");
+    await t.replies(null, { tool: ["correct_answer", { question: "applicant.phone", value: "6145550142" }] });
+    expect(app.answer("applicant.phone").candidate).toBeNull();
+    expect(t.conversation.snapshot().key).toBe("applicant.phone");
+    await settle(t);
+    await t.says("Never mind, leave it.");
+    expect(t.conversation.snapshot().key).toBe(FIRST);
+    await settle(t);
+    await spell(t, "AL");
+    expect(t.line()).toMatch(/Got it: A, L\./);
+    await t.replies(t.line());
+    await t.says("That's it.");
+    await t.replies(null, { tool: ["propose_answer", { value: "Al" }] });
+    expect(app.answer(FIRST).candidate?.value).toBe("Al");
+  });
+  it("letters are dropped when the question changes on screen and comes back", async () => {
+    const app = helper((k) => k === FIRST || k === "applicant.last_name"), t = await started(app);
+    for (const ch of "EM") { await t.says(`${ch}.`); await t.replies(t.line()); }
+    const a = addressOf(FIRST), p = app.onScreen({ type: "propose", address: a, raw: "Emma" });
+    await t.c.applicationChanged(); // now the read-back of what was typed
+    app.onScreen({ type: "reject", address: a });
+    await t.c.applicationChanged(); // and back to the same question
+    expect(t.conversation.snapshot().key).toBe(FIRST);
+    void p;
+    await settle(t);
+    await spell(t, "AL");
+    expect(t.line()).toMatch(/Got it: A, L\./);
+  });
+  it("an unrelated change on screen keeps the letters", async () => {
+    const app = helper(), t = await started(app);
+    for (const ch of "EM") { await t.says(`${ch}.`); await t.replies(t.line()); }
+    app.onScreen({ type: "propose", address: addressOf("applicant.phone"), raw: "6145550142" });
+    await t.c.applicationChanged();
+    expect(t.conversation.snapshot().key).toBe(FIRST);
+    await spell(t, "ILY");
+    expect(t.line()).toMatch(/Got it: E, M, I, L, Y\./);
   });
 });

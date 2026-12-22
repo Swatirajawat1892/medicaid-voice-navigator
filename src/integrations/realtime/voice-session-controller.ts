@@ -632,18 +632,19 @@ export class VoiceSessionController {
   }
 
   private async decide(c: Candidate) {
+    const spelling = this.backend.expectsSpelling?.() ?? false;
     const result = evaluateCandidateTurn({
       status: c.transcriptStatus === "pending" ? "timeout" : c.transcriptStatus,
       transcript: c.transcript,
       logprobs: c.logprobs,
       speechMs: c.speechMs,
-    }, { spelling: this.backend.expectsSpelling?.() ?? false });
+    }, { spelling });
     c.quality = result.quality;
     let decision: Candidate["decision"] = result.decision === "accept" ? "accepted" : result.decision === "reject" ? "rejected" : "clarify";
     let reason = result.reason;
     // Asked again for unclear speech that sounds meant for the assistant, up to a limit; the last time the screen is offered.
     // Longer unclear speech in a row is taken for the room, not the user. Never more without an accepted turn in between.
-    const addressed = soundsAddressed({ status: c.transcriptStatus === "pending" ? "timeout" : c.transcriptStatus, transcript: c.transcript, logprobs: c.logprobs, speechMs: c.speechMs }, { maxWords: this.deps.unclear?.addressedMaxWords ?? ADDRESSED.maxWords, maxMs: this.deps.unclear?.addressedMaxMs ?? ADDRESSED.maxMs });
+    const addressed = soundsAddressed({ status: c.transcriptStatus === "pending" ? "timeout" : c.transcriptStatus, transcript: c.transcript, logprobs: c.logprobs, speechMs: c.speechMs }, { maxWords: this.deps.unclear?.addressedMaxWords ?? ADDRESSED.maxWords, maxMs: this.deps.unclear?.addressedMaxMs ?? ADDRESSED.maxMs }, { spelling });
     // Another question, person or change than the unclear turns before: the count starts again. A change elsewhere on screen does not.
     if (decision === "clarify") {
       const scope = this.backend.recoveryScope?.() ?? null;

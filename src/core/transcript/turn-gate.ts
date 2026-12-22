@@ -143,7 +143,8 @@ export function evaluateCandidateTurn(input: GateInput, context: GateContext = {
  * Whether an unclear turn may be answered although the last one was unclear too: it is as long as a reply to a question, not as
  * long as a conversation in the room. Only for turns the gate asked to clarify; noise was rejected before.
  */
-export function soundsAddressed(input: GateInput, limits: AddressedLimits = ADDRESSED): boolean {
-  const words = lexicalTokens(input.transcript ?? "").filter((t) => !NOISE_TOKENS.has(t)).length;
+export function soundsAddressed(input: GateInput, limits: AddressedLimits = ADDRESSED, context: GateContext = {}): boolean {
+  // While a name is spelled, "M." is a letter, as in evaluateCandidateTurn, and not a hum.
+  const words = lexicalTokens(input.transcript ?? "").filter((t) => !NOISE_TOKENS.has(t) || (context.spelling === true && /^\p{L}$/u.test(t))).length;
   return words > 0 && words <= limits.maxWords && (input.speechMs === null || input.speechMs <= limits.maxMs);
 }

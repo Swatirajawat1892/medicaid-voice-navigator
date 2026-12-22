@@ -203,6 +203,8 @@ export class ApplicationConversation {
   private spelled: { key: string; turn: UtteranceTurn } | null = null;
   /** The newest user turn a reply was made for. Turns after it that came together are read in order. */
   private readTo = -1;
+  /** What is asked about now (recoveryScope), and the first user turn that belongs to it. Older turns are about something else. */
+  private scopeAt: { scope: string; from: number } = { scope: "", from: 0 };
   /** The question for which the user was told to type the answer on screen. */
   private typeHere: string | null = null;
   /** Turns that asked for a change of something else: no part of the open question's answer. */
@@ -278,6 +280,7 @@ export class ApplicationConversation {
     if ((await this.deps.port.revision()) === this.revision) return false;
     const view = await this.deps.port.load();
     this.adopt(view, true);
+    this.dropStaleSpelling();
     this.deps.record({ kind: "command", code: "load", status: "ok", durationMs: Math.round(this.clock() - started) });
     return true;
   }
@@ -395,6 +398,7 @@ export class ApplicationConversation {
   }
 
   private compose(o: { said: string; acts: boolean; tools?: readonly ApplicationToolName[]; opening?: "new" | "resume" | null; /** Say the question or read-back even if it was already heard. */ again?: boolean }): VoiceContext {
+    this.dropStaleSpelling();
     const step = this.step;
     const id = step.kind === "confirm" ? step.candidateId : step.kind === "review" ? `review:${step.field.key}` : null;
     const rb = id === null ? undefined : this.readBacks.get(id);
@@ -563,6 +567,7 @@ export class ApplicationConversation {
     const last = turns.at(-1);
     const said = last?.transcript ?? "";
     const before = this.step.id;
+    this.dropStaleSpelling();
     const unread = turns.filter((t) => t.userTurnSeq > this.readTo);
     this.readTo = last?.userTurnSeq ?? this.readTo;
     // What was said still counts if the change on screen was about something else.
@@ -623,7 +628,19 @@ export class ApplicationConversation {
   /** Whether the input gate should take a single letter for a letter: a name is asked for, or being spelled. */
   expectsSpelling(): boolean {
     const s = this.step;
-    return s.kind === "answer" && s.field.dataType === "person_name" && (this.asked.has(s.id) || this.spelling?.key === s.field.key);
+    return s.kind === "answer" && s.field.dataType === "person_name" && (this.asked.has(s.id) || this.spelling?.key === this.recoveryScope());
+  }
+  /**
+   * Letters belong to one question of one person and one change being asked about. As soon as that is no longer what is asked,
+   * they are gone, also if the same question comes back later. A change elsewhere on screen leaves them.
+   */
+  private dropStaleSpelling() {
+    const scope = this.recoveryScope();
+    if (scope !== this.scopeAt.scope) this.scopeAt = { scope, from: this.readTo + 1 };
+    if (this.spelling && this.spelling.key !== scope) {
+      this.spelling = null;
+      this.deps.record({ kind: "structured", status: "abandoned", code: "spelling" });
+    }
   }
   /** What unclear turns are counted for. */
   recoveryScope(): string {
@@ -636,8 +653,8 @@ export class ApplicationConversation {
    */
   private spell(step: Step, turns: readonly UtteranceTurn[], unread: readonly UtteranceTurn[], last: UtteranceTurn): Reply | null {
     if (step.kind !== "answer" || step.field.dataType !== "person_name") { this.spelling = null; return null; }
-    if (this.spelling?.key !== step.field.key) this.spelling = null;
-    const s = this.spelling ?? new Spelling(step.field.key);
+    this.dropStaleSpelling();
+    const s = this.spelling ?? new Spelling(this.recoveryScope());
     // Doubtful words are never letters: the gate asked for them again, or they are left to the usual checks.
     const took = unread.filter((t) => !t.quality?.uncertain && (this.spelling !== null || onlyLetters(t.transcript ?? "") || /\b\p{L}\b[,.]/u.test(t.transcript ?? ""))).map((t) => s.take(t));
     if (!took.some(Boolean)) return null;
@@ -645,7 +662,8 @@ export class ApplicationConversation {
     if (this.spelling === null && s.spoken === null) {
       const first = unread.find((t) => took[unread.indexOf(t)]), prev = turns.find((t) => first && t.userTurnSeq === first.userTurnSeq - 1);
       const asked = this.asked.get(step.id)?.first ?? Number.MAX_SAFE_INTEGER;
-      const r = prev && prev.userTurnSeq > asked && !prev.quality?.uncertain ? resolveNameEvidence([{ userTurnSeq: prev.userTurnSeq, transcript: prev.transcript ?? "" }], { about: step.field.aboutSpeaker ? "speaker" : "other" }) : null;
+      // Only from this visit to the question, and a name, not a letter of an earlier spelling.
+      const r = prev && prev.userTurnSeq > asked && prev.userTurnSeq >= this.scopeAt.from && !prev.quality?.uncertain && !onlyLetters(prev.transcript ?? "") ? resolveNameEvidence([{ userTurnSeq: prev.userTurnSeq, transcript: prev.transcript ?? "" }], { about: step.field.aboutSpeaker ? "speaker" : "other" }) : null;
       if (r?.status === "resolved" && r.source === "spoken" && r.spoken) s.spoken = { name: r.spoken, p: (prev?.logprobs?.length ? Math.min(...prev.logprobs.map((l) => Math.exp(l.logprob))) : null) };
     }
     this.spelling = s;
