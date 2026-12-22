@@ -171,5 +171,13 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Review: the limit of unclear replies counts per question, person and change; an answer on screen starts it again, an unrelated change does not.
 - [ ] **Owner: review and merge.** Then the live plan in docs/MODEL_BENCHMARKING.md (PR #7).
 
+## TASK-REL-003 — The life of a spelled name (P0) — implemented 2026-12-22, awaiting review
+- [x] A spelling is found without punctuation ("Emily E"), with letter names ("Em"), after "spelled" or "that's", and over any split into turns.
+- [x] What was not heard stays a gap with its place, and only that part is asked for; letters said before the question was heard go after it.
+- [x] A doubtful letter is asked for by its place; restarts, repetitions, overlaps the name's length proves, corrections and double letters.
+- [x] Short acknowledgements after the first; at most 40 letters and 30 turns.
+- [x] Both failed live spelling calls replayed from their recorded timelines.
+- [ ] **Owner: review and merge.** Then scenarios version 3 in #7, and a live call of `spelling` with a new approval.
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.
