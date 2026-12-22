@@ -253,6 +253,19 @@ Next, each a separate run that needs its own approval, after #10 is merged and i
 | 3a | All nine, second time | 9 | $2.45 | about $0.29 | $4.90 |
 | 3b | All nine, third time | 9 | $2.45 | about $0.29 | $7.35 |
 
+### Two separate live plans (prepared 2026-12-22, nothing run)
+
+**A. Spelling** - one call: `mini-minimal`, bounded, version 3, `spelling`. Reserved $0.25 (limit `--max-usd=0.30`), expected about $0.03. Ten caller sentences of version 3 are not recorded yet (about $0.001, `--make-audio`). Passes if the name is confirmed with nothing wrong saved. Reported: right at the first attempt or recovered, gaps and letters asked for, restarts, latency, tokens, cost. Free readiness check and rehearsal: pass.
+
+**B. Does cost stay level in a long call?** Bounded context sends each reply only what it needs, so input per reply should not grow with the call. Free estimate from the mocked `long` call (22 replies, 5.4 minutes): from the first third to the last third, input per reply rises about 10% with bounded context and about 37% with full context. An estimate, not a measurement.
+
+| Step | Run | Reserved (limit) | Measured |
+|---|---|---|---|
+| B1 | `mini-minimal`, `long`, bounded | $0.54 (`--max-usd=0.60`) | OpenAI's input tokens of each reply by its place in the call; cached share; cost per minute; fallbacks |
+| B2 | Only after B1, if wanted: the same with `mini-minimal:full` | $0.54 (`--max-usd=0.60`) | The same, so that only the context differs |
+
+B1 counts as level if the replies of the last third need at most 25% more input than those of the first third, with no fallback. `long` lasts only about 5 minutes; whether that holds for 30 minutes needs a longer scenario, which would be written and tested for free first. Free readiness check and rehearsal of `long`: pass.
+
 `spelling` now has 2.5 minutes instead of 2: the last call needed 107 of its 120 seconds.
 
 Done before, not counted: steps 1 and 2 of version 2 (live results 3 to 5).
