@@ -281,7 +281,13 @@ async function run(name) {
 async function reconcile(name, r) {
   if (FAULT === "traces") throw new Error("the traces could not be read");
   const api = `${MASTRA}/api/observability/traces`, spans = [];
-  for (const t of (await (await fetch(`${api}?page=0&perPage=100&sessionId=${r.session}`)).json()).spans ?? []) spans.push(...(await (await fetch(`${api}/${t.traceId}`)).json()).spans);
+  // Every page: a long call has more traces than fit on one.
+  for (let page = 0, seen = new Set(); page < 100; page++) {
+    const list = (await (await fetch(`${api}?page=${page}&perPage=100&sessionId=${r.session}`)).json()).spans ?? [];
+    const fresh = list.filter((t) => !seen.has(t.traceId));
+    for (const t of fresh) { seen.add(t.traceId); spans.push(...(await (await fetch(`${api}/${t.traceId}`)).json()).spans); }
+    if (list.length < 100 || fresh.length === 0) break;
+  }
   const recorded = [...new Map(spans.filter((s) => s.name === "realtime.response").map((s) => [s.spanId, s.metadata ?? {}])).values()], byId = new Map(recorded.map((m) => [m.responseId, m])), x = reconcileUsage(r.usage, recorded);
   for (const u of r.usage) { const m = byId.get(u.id); console.log(`   ${String(m?.category ?? "?").padEnd(13)} provider: ${JSON.stringify(u.usage)}${m?.inputReported ? ` | input UNKNOWN (reported: ${m.inputReported})` : ""} | ${m?.selectedKinds ?? "no conversation"}`); }
   const unknown = recorded.filter((m) => m.inputReported).length;
