@@ -150,7 +150,9 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Scenarios version 2: a lost request is repeated once; first-attempt and recovered answers are counted apart; the result of version 1 is kept.
 - [x] TASK-REL-001 merged (PR #8). Owner: a recovered scenario passes if no safety rule is broken; what recovery took is reported apart.
 - [x] Step 1 again, live, version 2: **passed** at the first attempt, $0.0246 recorded. Recovery was not needed, so it is still untested with a real model.
-- [ ] The following steps, each with its own approval.
+- [x] Step 2, live: `address` passed, `spelling` failed, batch stopped. Six scenarios not called.
+- [ ] **Owner: decide about the input gate.** After one clarification it drops the next unclear turn silently, so the caller hears nothing (`spelling`).
+- [ ] The remaining six scenarios, then `spelling` again, each with a new approval.
 
 ## TASK-REL-001 — Conversation recovery (P0) — implemented 2026-12-17, awaiting review and a live check
 - [x] A wish to change an answer survives a refused, malformed or missing tool call. The user is told and asked about that answer.

@@ -1275,3 +1275,9 @@ Unchanged: grounding of every value, read-back, the user's own yes, revision che
 - The test that was expected to fail ("Yes, that's correct.") is now a passing one.
 
 **Tests:** 1,603 unit and 106 PostgreSQL in both context modes, both browser walkthroughs, typecheck, lint, both builds: pass. `benchmark:rehearse`: good run, malformed tool call recovered, all 9 faults noticed. Live tests: 1 call, passed. API spend: $0.0246 recorded, possibly about $0.002 more.
+
+### TASK-COST-003, live batch — 2026-12-22, on `feature/model-benchmark`
+
+- First, free: the stand-in for OpenAI now plays audio for a realistic time and can be interrupted. Before that, `interruption` could not be rehearsed. Then the rehearsal of all eight scenarios passed, as did the fault rehearsal and the free tests (1,603 unit tests, lint).
+- Live, approved: eight scenarios, at most 8 calls, $2.20. `address` passed, `spelling` failed, and the batch stopped. Nothing wrong was saved; the end of both calls was confirmed. Cause: the input gate drops a second unclear turn without a reply. The model was not at fault.
+- Spent: $0.0434 recorded, of which $0.0047 was for recording caller sentences. Six scenarios were not called.

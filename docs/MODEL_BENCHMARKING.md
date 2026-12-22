@@ -2,7 +2,7 @@
 
 Which is the cheapest realtime configuration that is still accurate and safe? Target: $0.50-0.75 for 30 minutes. For the owner and the reviewers.
 
-**Status, 2026-12-17: two live calls of `mini-minimal` with `correction`.** The first failed (scenarios version 1). After the application was fixed, the second passed at the first attempt (version 2). Nothing wrong was saved in either. One passed call of one scenario decides nothing: 3 calls of every scenario are needed. The application's defaults are unchanged.
+**Status, 2026-12-22: four live calls of `mini-minimal`; two passed, two failed.** In the batch of eight approved scenarios, `address` passed and `spelling` failed, and the batch stopped there as required. Six scenarios, including `long`, were not called. Nothing wrong was saved in any call. Neither failure was a mistake of the model. The application's defaults are unchanged.
 
 ## What is known, and how
 
@@ -11,6 +11,30 @@ Which is the cheapest realtime configuration that is still accurate and safe? Ta
 | **Live results** | Two calls with `mini-minimal`, see below. One earlier call with today's model and bounded context, $0.0938 recorded, incomplete ([CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md)) | Mini accepts `minimal` and bounded context; it failed a correction once and completed it once |
 | **Mocked results** | All nine scenarios pass: 21 of 21 answers right, no wrong save | Server, dialogues and measures work if the model does everything right. **Nothing about a real model** |
 | **Arithmetic** | The costs below | Where to look. Another model will not need the same tokens |
+
+## Live results 3 and 4: batch of eight, stopped after two (2026-12-22, scenarios version 2)
+
+Approved: the other eight scenarios once each, at most 8 calls, $2.20. Records: [address](benchmark-results/mini-minimal-address-v2-2026-12-22.json), [spelling](benchmark-results/mini-minimal-spelling-v2-2026-12-22.json).
+
+| | `address` | `spelling` |
+|---|---|---|
+| Result | **Passed** | **Failed:** the assistant did not answer the last turn, and the caller gave up after 30 s |
+| Right answers, first attempt / recovered | 1 of 1, 1 / 0 | 0 of 1 |
+| Wrong saves, fallbacks, provider errors, malformed tool calls | 0 | 0 |
+| Clarifications | 1: the caller's ZIP code was transcribed with low confidence and asked for again | 1, the same, for the spelled letters |
+| Tool calls | 1 of 2. The other was refused because the ZIP code had only four digits, as the scenario intends | 1 of 1 |
+| Configuration and end of the call | Confirmed by OpenAI | Confirmed by OpenAI |
+| First sound, median / p90 | 2,014 / 2,841 ms, 4 replies | 1,176 / 1,739 ms, 3 replies |
+| Input tokens per reply | 525-1,342 | 498-650 |
+| Recorded cost | $0.0274, of which $0.0018 transcription, 88 s | $0.0113, of which $0.0014 transcription, 74 s |
+
+**Why `spelling` failed.** "Emily, E, M, I." came in two turns. The transcriber's confidence for the second was low, so the input gate asked for it again. The caller went on with "L, Y.", and the transcriber's confidence was low again. After one clarification the gate drops the next unclear turn without a reply. This rule keeps the assistant from answering noise, but here the caller heard nothing at all. Mini had done everything right up to then. **The cause is our input gate and the transcription of spoken letters. Another model would most likely fail in the same way.**
+
+**Not shown:** the `long` scenario was not called, so whether context and cost stay level as a call gets longer is still open. In the calls so far, each reply's input stayed at 500-1,350 tokens wherever it was in the call, but none of them was longer than two minutes.
+
+**Unknown usage:** all replies were reported and agree with our records. In `address`, OpenAI for the first time reported the caller's audio for two replies (134 tokens). In each call, one reply that was sent the caller's voice still had no audio input reported.
+
+**Spent on 2026-12-22:** $0.0387 recorded for the two calls and $0.0047 for six recorded caller sentences, $0.0434 in all. $0.27 was reserved by call length. **Projected to 30 minutes** from the three passed or failed version 2 calls: $0.0633 for 257 s, about **$0.44**, from short calls only and with the caller's audio partly missing.
 
 ## Live result 2: `mini-minimal`, `correction` (2026-12-17, 17:12 UTC, scenarios version 2)
 
@@ -197,7 +221,7 @@ Each line is a separate run and needs its own approval of scenario and amount. N
 |---|---|---|---|
 | 1 | **Done, failed (version 1):** `mini-minimal`, `correction`, once | $0.24 | Mini accepts `minimal` and bounded context: yes. The call passes: no |
 | 1b | **Done, passed:** the same with version 2, after the merge of TASK-REL-001 | $0.24 | The call passes: yes |
-| 2 | **Next, not approved:** `mini-minimal`, the other eight, once | $2.16 | All pass |
+| 2 | **Stopped after 2 of 8:** `address` passed, `spelling` failed (input gate) | $2.16 approved, $0.27 reserved | All pass |
 | 3 | `mini-minimal`, all nine, twice more | $4.80 | All pass: the first configuration with 3 calls each |
 | 4 | Only if it fails: `mini-low`, starting again with the scenario that failed | from $0.19 | |
 
