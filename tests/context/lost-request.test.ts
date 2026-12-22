@@ -99,7 +99,7 @@ describe("the failed live call of version 1", () => {
     expect(summarize([live])).toMatchObject({ version: 1, firstAttempt: null, recovered: null, requestRepeats: null, verdict: "REJECTED: at least one run failed" });
   });
   it("is never put together with a call of a later version", () => {
-    expect(SCENARIOS_VERSION).toBe(2);
+    expect(SCENARIOS_VERSION).toBeGreaterThan(1);
     expect(() => summarize([live, { ...live, scenarios: 2 }])).toThrow(/different versions of the scenarios/);
   });
 });

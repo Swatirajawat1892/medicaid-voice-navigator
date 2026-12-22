@@ -36,8 +36,10 @@ const find = (instructions, pattern) => { const m = pattern.exec(instructions); 
 /**
  * Goes up when the dialogues or the caller's rules change. Calls of different versions are never put together.
  * 1: until the live call of 2026-12-17 (docs/benchmark-results). 2: the caller notices when a request is lost and repeats it once.
+ * 3: the caller of a spelling answers what the assistant says: it goes on, says what is missing, repeats, starts over or says
+ * "that's it", as a person would (`spell`, `spellingReply`).
  */
-export const SCENARIOS_VERSION = 2;
+export const SCENARIOS_VERSION = 3;
 /**
  * Records are named by a role ("daniel", "bakery"). A role is bound to a record ID once: `known` when the call starts, `adds`
  * in the step that adds it. From then on only the ID counts, so that an answer saved for somebody else of the same name, or
@@ -49,6 +51,8 @@ export const SCENARIOS_VERSION = 2;
  * answer: an answer the server understands without the model; like one with `model`, it is what the caller says again if needed.
  * request: this step asks to change the answer `what`. If the assistant then talks about something else, the caller repeats the same
  * sentence once. If it asks about that answer, the caller says `answer`. Both only as a person would: nothing about tools or models.
+ * spell: the step begins to spell this name; after it the caller answers what the assistant says about the spelling, until a value
+ * waits for a yes for `field` (spellingReply). Only from what it hears and from its own name: nothing about tools or answers.
  * cut: said while the assistant answers `say`, to interrupt it. noise: sound without words. silence: nobody speaks.
  * edit: changed on screen during the call, { key: "role/field", raw }; it counts as confirmed by the person.
  */
@@ -102,15 +106,13 @@ export const SCENARIOS = {
     pending: [/^applicant\.home_address=100 Sample Street, Columbus, OH 4300[45]$/],
   },
   spelling: {
-    title: "a name is denied, then spelled in two turns with a pause", minutes: 2, start: "empty", known: () => ({}),
+    title: "a name is denied, then spelled as the assistant asks for it", minutes: 2, start: "empty", known: () => ({}),
     needs: ["user_audio"],
     setup: async (o) => { await put(o, "parties.respondent_role", "helper"); await put(o, "parties.contact_is_person_1", false); await keepOnly(o, (k) => k === "applicant.first_name"); },
     steps: [
       { say: "Emily.", model: [["propose_answer", { value: "Emily" }]] },
       { say: "No, that's not right." },
-      { say: "Emily, E, M, I.", model: [["propose_answer", { value: "Emily" }]] },
-      { say: "L, Y.", model: [["propose_answer", { value: "Emily" }]] },
-      { say: "Emily, E, M, I, L, Y.", model: [["propose_answer", { value: "Emily" }]] },
+      { say: "Emily, E, M, I.", spell: { name: "Emily", field: "applicant.first_name" }, model: [["propose_answer", { value: "Emily" }]] },
       { say: "Yes, that's correct.", confirmed: ["applicant.first_name=Emily"] },
     ],
     // Half a spelling is never a name.
@@ -301,7 +303,40 @@ export function createJudge(scenario, before) {
 // ---------- the caller ----------
 const DENY = "No, that's not right.";
 /** More than this is "excessive": the scenario does not count as completed. */
-export const CALLER_LIMITS = { repeatsPerStep: 2, repeats: 3, requests: 1 };
+export const CALLER_LIMITS = { repeatsPerStep: 2, repeats: 3, requests: 1, spelling: 8 };
+
+// ---------- spelling as a person does it (version 3) ----------
+const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
+const lettersIn = (s) => s.split(/,\s*/).map((x) => x.trim()).filter((x) => /^[A-Z]$/.test(x));
+const spelt = (letters) => `${letters.join(", ")}.`;
+/**
+ * What a person who spells `name` says to what they just heard. Null: nothing to say about the spelling. `help`: the assistant had
+ * not understood something, so the answer counts as help; going on and finishing do not. Uses only the heard words and the name.
+ */
+export function spellingReply(heard, name) {
+  const want = [...name.toUpperCase()], full = `${name}, ${spelt(want)}`;
+  if (/spelled [A-Z](?:-[A-Z])+/.test(heard)) return null; // read back: the yes is the next step
+  const which = /which letter is (\w+)\?/i.exec(heard);
+  if (which) { const i = ORDINALS.indexOf(which[1].toLowerCase()); return i >= 0 && want[i] ? { say: `${want[i]}.`, help: true } : { say: full, help: true }; }
+  const have = /I have ((?:[A-Z], )*[A-Z])\. Which letters come after/.exec(heard);
+  if (have) { const got = lettersIn(have[1]); return got.every((c, i) => c === want[i]) && got.length < want.length ? { say: spelt(want.slice(got.length)), help: true } : { say: "Start over.", help: true }; }
+  if (/which letters does it start with/i.test(heard)) return { say: spelt(want), help: true };
+  if (/spell it again from the start|let's start again/i.test(heard)) return { say: full, help: true };
+  const ack = /^(?:Got it: )?((?:[A-Z], )*[A-Z])\./.exec(heard);
+  if (ack) {
+    const got = lettersIn(ack[1]);
+    if (!got.every((c, i) => c === want[i]) || got.length > want.length) return { say: "Start over.", help: true };
+    return got.length === want.length ? { say: "That's it.", help: false } : { say: spelt(want.slice(got.length)), help: false };
+  }
+  // Asked again for the name, or not understood: the name and its spelling once more.
+  if (/didn't catch|first name\?|last name\?|name\?$/i.test(heard)) return { say: full, help: true };
+  return null;
+}
+/** Everything a caller who spells `name` can say: recorded once, the same for every configuration. */
+export function spellingPhrases(name) {
+  const want = [...name.toUpperCase()];
+  return [...new Set([`${name}, ${spelt(want)}`, ...want.map((_, i) => spelt(want.slice(i))), ...want.map((c) => `${c}.`), "That's it.", "Start over."])];
+}
 /**
  * The caller of one scenario, the same in free and live runs and for every configuration. Always the same sentences; only whether one
  * is repeated depends on the assistant: before a yes the caller looks whether the right answers wait for it. If not, they deny what
@@ -315,7 +350,7 @@ export const CALLER_LIMITS = { repeatsPerStep: 2, repeats: 3, requests: 1 };
  * onStep(step, judge.last): for output. onWrong(text): a wrong save; the call has to end.
  */
 export function createCaller(scenario, judge, io, { onStep = () => undefined, onWrong = () => undefined } = {}) {
-  const r = { steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, help: [], confirmationsAsked: 0, saves: [], missing: [], transient: new Set(), problems: [], finished: false };
+  const r = { steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, spellingTurns: 0, spellingHelp: 0, help: [], confirmationsAsked: 0, saves: [], missing: [], transient: new Set(), problems: [], finished: false };
   const look = async (step) => {
     const v = await io.view();
     judge.step(step, v, await io.history());
@@ -336,6 +371,19 @@ export function createCaller(scenario, judge, io, { onStep = () => undefined, on
   /** Says something that is not in the script. `help`: from which to which event it took. */
   const aside = async (f) => { const from = io.mark(); try { await f(); } finally { r.help.push([from, io.mark()]); } };
   /** After a request: is the conversation about it? Says it once more if not, and answers if it was asked for the new value. */
+  /** After a step that begins to spell: answer what the assistant says, until a value waits for a yes. */
+  const spellOn = async (step) => {
+    const { name, field } = step.spell;
+    for (let n = 0; n < CALLER_LIMITS.spelling; n++) {
+      if (judge.pending(field, await io.view())) return;
+      const reply = spellingReply(await io.heard(), name);
+      if (!reply) return;
+      const next = { say: reply.say, model: step.model };
+      if (reply.help) { r.spellingHelp++; helped = true; await aside(async () => { await say(next); await look(next); }); }
+      else { r.spellingTurns++; await say(next); await look(next); }
+    }
+    throw new Error(`the spelling of ${name} did not end within ${CALLER_LIMITS.spelling} replies`);
+  };
   const followUp = async (step) => {
     const { what, answer, model } = step.request, waits = async () => judge.pending(what, await io.view()), taken = async () => (await waits()) || (await io.focus()) === judge.keyFor(what);
     for (let n = 0; !(await taken()); n++) {
@@ -387,6 +435,7 @@ export function createCaller(scenario, judge, io, { onStep = () => undefined, on
           again(step, n);
         }
         if (step.confirmed) { if (!helped) for (const x of step.confirmed) first.add(x.slice(0, x.indexOf("="))); helped = false; }
+        if (step.spell) await spellOn(step);
         if (step.model || step.answer) statement = step.request ? await followUp(step) : step;
         r.steps++;
         onStep(step, judge.last);

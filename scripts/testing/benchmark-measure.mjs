@@ -15,12 +15,12 @@ export function inputFingerprint(scenario, view, audio) {
   const records = view.sections.flatMap((s) => s.groups).flatMap((g) => g.records), at = new Map(records.map((r, i) => [r.recordId, `#${i}`]));
   const name = (k) => k.replace(/^[^/]+(?=\/)/, (id) => at.get(id) ?? "?");
   const fields = [...view.sections.flatMap((s) => s.fields), ...records.flatMap((r) => r.fields)].map((f) => [name(f.key), f.confirmed, f.pending?.display ?? null, f.state]);
-  const steps = scenario.steps.map((s) => [s.say ?? null, s.cut ?? null, s.noise ?? false, s.silence ?? false, s.edit ?? null, s.confirmed ?? [], s.request ? [s.request.what, s.request.answer ?? null] : null]);
+  const steps = scenario.steps.map((s) => [s.say ?? null, s.cut ?? null, s.noise ?? false, s.silence ?? false, s.edit ?? null, s.confirmed ?? [], s.request ? [s.request.what, s.request.answer ?? null] : null, s.spell ?? null]);
   return createHash("sha256").update(JSON.stringify([SCENARIOS_VERSION, steps, fields, records.map((r) => [r.groupId, at.get(r.parentId) ?? null]), Object.entries(audio).sort()])).digest("hex").slice(0, 16);
 }
 
 /** The result of a call that ended before the caller could speak. It counts as a failed run. */
-export const notPlayed = (scenario) => ({ steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, help: [], confirmationsAsked: 0, saves: [], missing: [], transient: [], problems: [], finished: false, accuracy: { expected: new Set(scenario.steps.flatMap((s) => s.confirmed ?? []).map((x) => x.slice(0, x.indexOf("=")))).size, correct: 0, firstAttempt: 0 } });
+export const notPlayed = (scenario) => ({ steps: 0, turns: 0, repeats: 0, denials: 0, requestRepeats: 0, answersToQuestions: 0, spellingTurns: 0, spellingHelp: 0, help: [], confirmationsAsked: 0, saves: [], missing: [], transient: [], problems: [], finished: false, accuracy: { expected: new Set(scenario.steps.flatMap((s) => s.confirmed ?? []).map((x) => x.slice(0, x.indexOf("=")))).size, correct: 0, firstAttempt: 0 } });
 
 const middle = (xs, p) => { if (!xs.length) return null; const v = [...xs].sort((a, b) => a - b), at = (v.length - 1) * p, low = Math.floor(at); return Math.round(v[low] + (v[Math.min(low + 1, v.length - 1)] - v[low]) * (at - low)); };
 const PROPOSES = new Set(["propose_answer", "correct_answer", "add_record"]);

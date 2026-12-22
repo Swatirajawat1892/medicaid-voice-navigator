@@ -27,7 +27,7 @@ import { extraOf, failures, inputFingerprint, metricsOf, notPlayed } from "../te
 import { codeVersion, saveRun, updateRun } from "../testing/benchmark-store.mjs";
 import { callEnded, createCall, outcome, reportedSession } from "../testing/live-call.mjs";
 import { FAULTS, fakePeerConnection, MISTAKE, startFakeRealtime } from "../testing/fake-realtime.mjs";
-import { createCaller, createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, SCENARIOS_VERSION, usageNumbers } from "../testing/live-scenarios.mjs";
+import { createCaller, createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, SCENARIOS_VERSION, spellingPhrases, usageNumbers } from "../testing/live-scenarios.mjs";
 import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
 
 const arg = (n, d) => (process.argv.find((a) => a.startsWith(`--${n}=`)) ?? `--${n}=${d}`).split("=").slice(1).join("=");
@@ -57,7 +57,7 @@ const file = (text) => `.smoke/clips/application/${createHash("sha256").update(t
 const clips = new Map();
 /** Speech played backwards: sounds like a voice, has no words, and is the same every time. */
 const NOISE = "The children were playing in the garden and laughing all afternoon long.";
-const spokenIn = (s) => s.steps.flatMap((x) => [x.say, x.cut, x.request?.answer, x.noise && NOISE].filter(Boolean));
+const spokenIn = (s) => s.steps.flatMap((x) => [x.say, x.cut, x.request?.answer, ...(x.spell ? spellingPhrases(x.spell.name) : []), x.noise && NOISE].filter(Boolean));
 await mkdir(".smoke/clips/application", { recursive: true });
 // An approved benchmark call is that call only. Speech that is missing would cost extra, so it needs to be asked for.
 if (CONFIG && paid && !FAKE && !process.argv.includes("--make-audio")) {
@@ -117,6 +117,8 @@ async function run(name) {
     window.__usage = [];
     // Only this channel gets the session's configuration; our server's connection never did (17 recorded calls). Two words of it are kept.
     window.__session = [];
+    // What the assistant said, as the caller hears it: in this page's memory only, never written anywhere. SYNTHETIC calls.
+    window.__heard = [];
     const word = (v) => (typeof v === "string" ? v.slice(0, 60) : null);
     const create = RTCPeerConnection.prototype.createDataChannel;
     RTCPeerConnection.prototype.createDataChannel = function (...a) {
@@ -126,7 +128,11 @@ async function run(name) {
       channel.addEventListener("message", (m) => {
         try {
           const e = JSON.parse(m.data);
-          if (e.type === "response.done") { const u = { id: e.response?.id, usage: e.response?.usage ?? null }; window.__usage.push(u); void window.__spent?.(u); }
+          if (e.type === "response.done") {
+            const u = { id: e.response?.id, usage: e.response?.usage ?? null }; window.__usage.push(u); void window.__spent?.(u);
+            const words = (e.response?.output ?? []).flatMap((o) => o.content ?? []).map((c) => c.transcript).filter((x) => typeof x === "string").join(" ");
+            if (words) window.__heard.push(words);
+          }
           if (e.type === "session.created" || e.type === "session.updated") window.__session.push({ model: word(e.session?.model), effort: word(e.session?.reasoning?.effort) });
         } catch { /* not ours */ }
       });
@@ -210,7 +216,7 @@ async function run(name) {
     await settled();
     const requests = (after) => timeline().filter((e) => e.seq > after && e.kind === "response_requested").length;
     caller = createCaller(scenario, judge, {
-      view, history: () => history(id), mark: last,
+      view, history: () => history(id), mark: last, heard: async () => page.evaluate(() => window.__heard.at(-1) ?? ""),
       // What the page shows as the current question: the same for every model.
       focus: async () => snap?.conversation?.key ?? null,
       say: async (step, cut) => {
