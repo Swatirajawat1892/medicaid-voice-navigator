@@ -8,7 +8,7 @@ import { emptyKeys } from "./provider-guard.mjs";
 
 const GUARD = new URL("./no-paid-providers.mjs", import.meta.url).href;
 const node = (...args) => [process.execPath, ...args];
-const walkthroughs = ["application-walkthrough", "persistence-walkthrough"].map((f) => node("--import", "tsx", `scripts/smoke/${f}.mjs`));
+const walkthroughs = ["application-walkthrough", "persistence-walkthrough", "ui-walkthrough"].map((f) => node("--import", "tsx", `scripts/smoke/${f}.mjs`));
 /** Name -> commands, in order. `env`: needs the addresses of the test database from .env. */
 export const SUITES = {
   unit: { steps: (more) => [node("scripts/run-vitest.mjs", "run", ...more)] },

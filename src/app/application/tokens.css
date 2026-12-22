@@ -1,0 +1,26 @@
+/*
+ * Design tokens of /application. Two sets of colors with the same names:
+ *  - light: the form;
+ *  - dark: the conversation, the welcome screen, and the form when the person chooses it.
+ * Text on every background here has a contrast of at least 4.5:1, borders of controls at least 3:1.
+ */
+.app, .demo {
+  --font: "Atkinson Hyperlegible Next Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --t-sm: .9375rem; --t-md: 1.0625rem; --t-lg: 1.25rem; --t-xl: 1.625rem; --t-2xl: clamp(1.6rem, 1.1rem + 1.6vw, 2.25rem);
+  --r-sm: 8px; --r-md: 12px; --r-full: 999px;
+  --target: 48px;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+
+  color-scheme: light;
+  --bg: #f7f8fa; --card: #ffffff; --raise: #eceff4; --line: #dfe3ea; --edge: #7c8797;
+  --ink: #141b29; --muted: #525d70;
+  --primary: #1f3f7d; --on-primary: #ffffff; --accent: #23509f; --info-bg: #e7eefb;
+  --ok: #0c665c; --ok-bg: #dff1ec; --warn: #744a05; --warn-bg: #fbf0d9; --bad: #a1342d; --bad-bg: #fbe7e4;
+}
+.app .voice, .app.welcome, .demo-bar, .app[data-theme="dark"] .form-side, .app .switch, .app .dock {
+  color-scheme: dark;
+  --bg: #080c14; --card: #101824; --raise: #192436; --line: #243046; --edge: #66768f;
+  --ink: #e8edf6; --muted: #a3afc4;
+  --primary: #e6ecf7; --on-primary: #0a101b; --accent: #a4c2f7; --info-bg: #14203a;
+  --ok: #8adfc8; --ok-bg: #10282b; --warn: #efc784; --warn-bg: #272017; --bad: #f3a59d; --bad-bg: #2e1b1e;
+}

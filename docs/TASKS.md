@@ -166,5 +166,15 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Both failed live spelling calls replayed from their recorded timelines.
 - [ ] **Owner: review and merge.** Then scenarios version 3 in #7, and a live call of `spelling` with a new approval.
 
+## TASK-003E — Voice experience and UI redesign (P0, parallel branch) — implemented 2026-12-17, awaiting review
+- [x] Conversation and application side by side; full-screen voice; one at a time on small screens, same session. docs/UI.md.
+- [x] Sphere and wording driven by the events of the voice session.
+- [x] Live form, household, review, welcome, recovery screens; split and dark look.
+- [x] Simulated demo without cost, with the real conversation rules.
+- [x] Browser tests at four sizes, with axe and a mocked provider.
+- [x] Review of PR #6: live scripts, discovery of paid scripts, microphone while paused, voice bar, single corrections. docs/PROGRESS.md.
+- [ ] **Owner: one call with a real microphone in the new page (costs money, needs approval).**
+- [ ] Real iPad, screen reader, 400% zoom.
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.
