@@ -215,17 +215,21 @@ A configuration passes when every scenario was called at least **3 times** and e
 
 ## Order of the live runs
 
-Each line is a separate run and needs its own approval of scenario and amount. Nothing is repeated automatically.
+Done so far: four calls of `mini-minimal` (see above). The application has changed since (#8, then #9 for unclear speech), so **results of earlier versions of the program are reported apart and never added up**. Every record carries the program's version (`code`) and the scenarios' version (`scenarios`), and the report refuses to combine different ones. A configuration passes only with 3 passed calls of every scenario **on one version of the program**.
 
-| Step | Run | Reserved | Go on if |
-|---|---|---|---|
-| 1 | **Done, failed (version 1):** `mini-minimal`, `correction`, once | $0.24 | Mini accepts `minimal` and bounded context: yes. The call passes: no |
-| 1b | **Done, passed:** the same with version 2, after the merge of TASK-REL-001 | $0.24 | The call passes: yes |
-| 2 | **Stopped after 2 of 8:** `address` passed, `spelling` failed (input gate) | $2.16 approved, $0.27 reserved | All pass |
-| 3 | `mini-minimal`, all nine, twice more | $4.80 | All pass: the first configuration with 3 calls each |
-| 4 | Only if it fails: `mini-low`, starting again with the scenario that failed | from $0.19 | |
+Next, each a separate run that needs its own approval, after #9 is merged and in this branch, and only if the one before passed. Always `mini-minimal`, scenarios version 2, no retries.
 
-If `minimal` is refused or not reported by OpenAI, step 1 ends without a result for it, and `mini-low` is next. Larger models come only after all Mini configurations failed.
+| Step | Run | Calls | Reserved (limit) | Expected, recorded | Reserved in all |
+|---|---|---|---|---|---|
+| 1 | `spelling` | 1 | $0.20 | about $0.02 | $0.20 |
+| 2 | `yes_no`, `people`, `group`, `interruption`, `manual`, `long` | 6 | $1.76 | about $0.18 | $1.96 |
+| 2+ | Recommended with step 2: `address` and `correction` again, because their passes were with an older program | +2 | +$0.44 | about $0.05 | $2.40 |
+| 3a | All nine, second time | 9 | $2.40 | about $0.25 | $4.80 |
+| 3b | All nine, third time | 9 | $2.40 | about $0.25 | $7.20 |
+
+- **Reserved** is $0.10 a minute of the scenario's time limit, as the budget gate counts it. **Expected** is about a tenth of that: the four live calls so far recorded $0.0896 for $0.88 reserved. Caller audio is still partly unreported by OpenAI, so the real amount may be somewhat higher.
+- Steps 3a and 3b are separate runs: each takes about 24 minutes of calls, near the limit of 30 minutes per run, and the daily limit is $5 (`PAID_TESTS_MAX_USD_PER_DAY`).
+- At the first failed scenario a run stops. A failure is recorded and never repeated automatically.
 
 ```bash
 npm run benchmark:mock                                                                        # free
