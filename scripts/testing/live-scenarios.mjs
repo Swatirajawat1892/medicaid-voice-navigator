@@ -106,7 +106,7 @@ export const SCENARIOS = {
     pending: [/^applicant\.home_address=100 Sample Street, Columbus, OH 4300[45]$/],
   },
   spelling: {
-    title: "a name is denied, then spelled as the assistant asks for it", minutes: 2, start: "empty", known: () => ({}),
+    title: "a name is denied, then spelled as the assistant asks for it", minutes: 2.5, start: "empty", known: () => ({}),
     needs: ["user_audio"],
     setup: async (o) => { await put(o, "parties.respondent_role", "helper"); await put(o, "parties.contact_is_person_1", false); await keepOnly(o, (k) => k === "applicant.first_name"); },
     steps: [

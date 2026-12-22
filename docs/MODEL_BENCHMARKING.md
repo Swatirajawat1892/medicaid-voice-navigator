@@ -195,6 +195,8 @@ Transcription, voice, turn detection, interruption, instructions, tools, harness
 
 **The same for every configuration:** recorded sentences, background noise, initial application and expected answers. Each call stores a fingerprint of them.
 
+**The caller of a spelling** (since version 3) answers what it hears, as a person would. It goes on with the letters that are missing, says "that's it" when all were said back, says the missing part when asked for it, the letter at a place when asked for that, "start over" when letters were said back wrong, and its name and spelling when asked again. It knows nothing but the words it heard and its own name. All it can say is recorded once beforehand (`spellingPhrases`), and the same for every configuration. Going on and finishing are not counted as help; everything else is.
+
 **The caller** always says the same sentences. Before each "yes" it looks whether the right answers are waiting. If not, it denies what is wrong and says the answer again, at most twice for a step and three times in a call. Without this the script would confirm wrong answers itself.
 
 **A request to change an answer** (`correction`, `people`, `long`), since version 2:
@@ -242,17 +244,20 @@ A configuration passes when every scenario was called at least **3 times** and e
 
 Done so far: four calls of `mini-minimal` (see above). The application has changed since (#8, then #9 for unclear speech), so **results of earlier versions of the program are reported apart and never added up**. Every record carries the program's version (`code`) and the scenarios' version (`scenarios`), and the report refuses to combine different ones. A configuration passes only with 3 passed calls of every scenario **on one version of the program**.
 
-Next, each a separate run that needs its own approval, after #9 is merged and in this branch, and only if the one before passed. Always `mini-minimal`, scenarios version 2, no retries.
+Next, each a separate run that needs its own approval, after #10 is merged and in this branch, and only if the one before passed. Always `mini-minimal`, bounded context, **scenarios version 3**, no retries. Version 3 changes the caller of `spelling`, so no earlier call counts towards the three passed calls each scenario needs: all nine start again.
 
 | Step | Run | Calls | Reserved (limit) | Expected, recorded | Reserved in all |
 |---|---|---|---|---|---|
-| 1 | `spelling` **(done: failed, see live result 5)** | 1 | $0.20 | $0.0302 recorded | $0.20 |
-| 2 | `yes_no`, `people`, `group`, `interruption`, `manual`, `long` | 6 | $1.76 | about $0.18 | $1.96 |
-| 2+ | Recommended with step 2: `address` and `correction` again, because their passes were with an older program | +2 | +$0.44 | about $0.05 | $2.40 |
-| 3a | All nine, second time | 9 | $2.40 | about $0.25 | $4.80 |
-| 3b | All nine, third time | 9 | $2.40 | about $0.25 | $7.20 |
+| 1 | `spelling` | 1 | $0.25 | about $0.03 | $0.25 |
+| 2 | The other eight: `address`, `correction`, `people`, `yes_no`, `group`, `interruption`, `manual`, `long` | 8 | $2.20 | about $0.26 | $2.45 |
+| 3a | All nine, second time | 9 | $2.45 | about $0.29 | $4.90 |
+| 3b | All nine, third time | 9 | $2.45 | about $0.29 | $7.35 |
 
-- **Reserved** is $0.10 a minute of the scenario's time limit, as the budget gate counts it. **Expected** is about a tenth of that: the four live calls so far recorded $0.0896 for $0.88 reserved. Caller audio is still partly unreported by OpenAI, so the real amount may be somewhat higher.
+`spelling` now has 2.5 minutes instead of 2: the last call needed 107 of its 120 seconds.
+
+Done before, not counted: steps 1 and 2 of version 2 (live results 3 to 5).
+
+- **Reserved** is $0.10 a minute of the scenario's time limit, as the budget gate counts it. **Expected** is about an eighth of that: the five live calls so far recorded $0.1244 for $1.08 reserved. Caller audio is still partly unreported by OpenAI, so the real amount may be somewhat higher.
 - Steps 3a and 3b are separate runs: each takes about 24 minutes of calls, near the limit of 30 minutes per run, and the daily limit is $5 (`PAID_TESTS_MAX_USD_PER_DAY`).
 - At the first failed scenario a run stops. A failure is recorded and never repeated automatically.
 

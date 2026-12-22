@@ -153,7 +153,8 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Step 2, live: `address` passed, `spelling` failed, batch stopped. Six scenarios not called.
 - [x] The input gate: fixed in TASK-REL-002 (PR #9), awaiting review.
 - [x] After #9, live: `spelling` failed again. The spelling was not collected (our collector), and the transcriber was unsure of letter groups. Nothing wrong was saved.
-- [ ] **Owner: decide about the fix** (MODEL_BENCHMARKING.md, live result 5). Then `spelling` again, then the remaining six, then two validation rounds, each with a new approval (plan in docs/MODEL_BENCHMARKING.md).
+- [x] Fix: TASK-REL-003 (PR #10). Scenarios version 3: the caller of a spelling answers what it hears.
+- [ ] After #10: `spelling` with version 3, then the other eight, then two validation rounds, each with its own approval (MODEL_BENCHMARKING.md). Then the remaining six, then two validation rounds, each with a new approval (plan in docs/MODEL_BENCHMARKING.md).
 
 ## TASK-REL-001 — Conversation recovery (P0) — implemented 2026-12-17, awaiting review and a live check
 - [x] A wish to change an answer survives a refused, malformed or missing tool call. The user is told and asked about that answer.
