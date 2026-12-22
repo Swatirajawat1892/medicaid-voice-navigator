@@ -20,6 +20,8 @@ export type SpellingAsk =
   | { kind: "gap"; before: string[] }
   | { kind: "positions"; at: number[] }
   | { kind: "too_many"; name: string }
+  /** Letters for a gap that fit in more than one way, or in none: the whole name is spelled again. */
+  | { kind: "unresolved" }
   | { kind: "too_long" };
 
 /** Beyond this a name is typed on screen: names on the form have at most 50 characters. */
@@ -129,6 +131,7 @@ export class Spelling {
   /** Positions the user was asked to say again, and whether the last group had more letters than the name. */
   private asked: number[] = [];
   private tooMany = false;
+  private unresolved = false;
   /** The newest user turn when the question for a missing part was heard to the end. Letters said before belong after the gap. */
   private gapHeardAfter: number | null = null;
   constructor(readonly key: string, readonly about: About = "other") {}
@@ -172,6 +175,7 @@ export class Spelling {
     const { letters, fixes } = lettersOf(ps);
     this.done = false;
     this.tooMany = false;
+    this.unresolved = false;
     if (this.asked.length && letters.length === this.asked.length && !fixes.some(Boolean)) return this.replaceAsked(letters);
     this.asked = [];
     // Only letters said after the question for the missing part was heard answer it. Letters said while the user did not know
@@ -194,22 +198,42 @@ export class Spelling {
     this.asked = [];
     return true;
   }
-  /** Letters said after a gap fill it, unless they only repeat what is around it. */
+  /**
+   * Letters said after the question for a gap. Every way they can fit is considered: as said, or with letters at either edge
+   * said again ("E, M, I" after "E"). A letter next to the gap that looks like a repeat may be a double letter ("Anna"), so a
+   * reading is taken only if it is the only one that can be right. A reading shorter than the name leaves the rest of the gap
+   * open after the new letters. No reading, or more than one: the whole name is spelled again. Nothing is dropped or reordered.
+   */
   private fill(letters: Letter[], fixes: boolean[]): true {
     const at = this.slots.findIndex(isGap), before = this.slots.slice(0, at) as Letter[], after = this.slots.slice(at + 1).filter((s): s is Letter => !isGap(s));
-    // A full spelling again, from the first letter: it replaces everything.
-    if (this.expected !== null && letters.length === this.expected && before.length > 0 && letters[0]!.ch === before[0]!.ch) { this.slots = [...letters]; return true; }
-    // "E, M, I" after "E" and a gap: the "E" is said again, the rest is new.
-    let skip = 0;
-    for (let k = Math.min(before.length, letters.length); k > 0; k--) if (letters.slice(0, k).every((l, i) => l.ch === before[before.length - k + i]!.ch)) { skip = k; break; }
-    let fresh = letters.slice(skip);
-    // Only the part after the gap again: nothing new, the gap stays and is asked for again.
-    if (fresh.length > 0 && fresh.length <= after.length && fresh.every((l, i) => l.ch === after[i]!.ch)) return true;
-    // A part that runs on into what came after the gap: that part was already there.
-    for (let k = Math.min(after.length, fresh.length); k > 0; k--) if (fresh.slice(fresh.length - k).every((l, i) => l.ch === after[i]!.ch)) { fresh = fresh.slice(0, fresh.length - k); break; }
-    if (fixes.some(Boolean) || fresh.length === 0) return true;
-    this.slots = [...this.slots.slice(0, at), ...fresh, ...this.slots.slice(at + 1)];
+    const want = this.expected, same = (a: readonly Letter[], b: readonly Letter[]) => a.length === b.length && a.every((l, i) => l.ch === b[i]!.ch);
+    if (fixes.some(Boolean)) return this.cannotPlace();
+    // The whole name again, from its first letter, with nothing left out: it replaces everything.
+    if (want !== null && letters.length === want && before.length > 0 && letters[0]!.ch === before[0]!.ch) { this.slots = [...letters]; this.gapHeardAfter = null; return true; }
+    const readings: Letter[][] = [];
+    for (let kb = 0; kb <= Math.min(before.length, letters.length); kb++) {
+      if (!same(letters.slice(0, kb), before.slice(before.length - kb))) continue;
+      for (let ka = 0; ka <= Math.min(after.length, letters.length - kb); ka++) {
+        if (!same(letters.slice(letters.length - ka), after.slice(0, ka))) continue;
+        const insert = letters.slice(kb, letters.length - ka);
+        if (insert.length > 0 && !readings.some((r) => same(r, insert))) readings.push(insert);
+      }
+    }
+    // With the name's length: only readings that are not too long. Without it: only the letters as said, and only if they
+    // cannot overlap at all.
+    const possible = want === null ? (readings.length === 1 ? readings : []) : readings.filter((r) => before.length + r.length + after.length <= want);
+    if (possible.length !== 1) return this.cannotPlace();
+    const insert = possible[0]!, short = want !== null && before.length + insert.length + after.length < want;
+    this.slots = [...this.slots.slice(0, at), ...insert, ...(short ? [{ gap: true } as const] : []), ...this.slots.slice(at + 1)];
     this.gapHeardAfter = null;
+    return true;
+  }
+  /** The letters cannot be placed for sure: everything is spelled again, so that no letter ends up in the wrong place. */
+  private cannotPlace(): true {
+    this.slots = [];
+    this.asked = [];
+    this.gapHeardAfter = null;
+    this.unresolved = true;
     return true;
   }
   private append(letters: Letter[], fixes: boolean[]): true {
@@ -239,7 +263,7 @@ export class Spelling {
   /** Complete: no gap, no doubtful letter, and the user said so or there are as many letters as in the name they said. */
   get ready(): boolean {
     const n = this.letters.length;
-    return n > 0 && !this.tooMany && !this.over && !this.slots.some(isGap) && this.doubtful().length === 0 && (this.done || (this.expected !== null && n === this.expected));
+    return n > 0 && !this.tooMany && !this.unresolved && !this.over && !this.slots.some(isGap) && this.doubtful().length === 0 && (this.done || (this.expected !== null && n === this.expected));
   }
   /** Positions of letters heard with too little confidence. */
   private doubtful(): number[] {
@@ -248,6 +272,7 @@ export class Spelling {
   /** What the user is asked next. Asking for positions remembers them, so that the next letters replace exactly those. */
   next(): SpellingAsk {
     if (this.over) return { kind: "too_long" };
+    if (this.unresolved) { this.unresolved = false; return { kind: "unresolved" }; }
     if (this.tooMany) { this.tooMany = false; this.slots = []; this.asked = []; return { kind: "too_many", name: this.spoken?.name ?? "" }; }
     const gap = this.slots.findIndex(isGap);
     if (gap >= 0) return { kind: "gap", before: (this.slots.slice(0, gap) as Letter[]).map((l) => l.ch) };
