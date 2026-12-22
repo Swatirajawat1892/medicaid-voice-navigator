@@ -216,8 +216,8 @@ describe("the two failed live calls of 2026-12-22, replayed", () => {
     expect(lines.at(-1)).toBe("Sorry, I didn't catch those letters. I have E. Which letters come after E?");
     await t.says("L, Y.", { ms: 2252 });
     await settle();
-    // Taken as the answer to the question, as a person's would be: only three letters of five, so not complete, and said back.
-    expect(lines.at(-1)).toBe("E, L, Y.");
+    // Taken as the answer to the question, as a person's would be. Three letters of five: the rest of the gap stays open.
+    expect(lines.at(-1)).toBe("I missed some letters. I have E, L, Y. Which letters come after Y?");
     expect(proposed(app)).toBeNull();
     // Turns 6-8: the whole sentence again: "Emily, E" | "M, I," | "L, Y." unclear.
     await t.says("Emily, E", { next: () => t.starts() });
@@ -234,6 +234,6 @@ describe("the two failed live calls of 2026-12-22, replayed", () => {
     expect(proposed(app)).toBe("Emily");
     expect(app.answer(FIRST).confirmed).toBeNull();
     // Never the whole question again, always what is missing.
-    expect(lines).toEqual(["Sorry, I didn't catch those letters. I have E. Which letters come after E?", "E, L, Y.", "Sorry, I didn't catch those letters. I have E, M, I. Which letters come after I?", "I have Emily, spelled E-M-I-L-Y. Is that right?"]);
+    expect(lines).toEqual(["Sorry, I didn't catch those letters. I have E. Which letters come after E?", "I missed some letters. I have E, L, Y. Which letters come after Y?", "Sorry, I didn't catch those letters. I have E, M, I. Which letters come after I?", "I have Emily, spelled E-M-I-L-Y. Is that right?"]);
   });
 });

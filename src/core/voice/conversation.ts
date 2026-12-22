@@ -714,6 +714,10 @@ export class ApplicationConversation {
         this.ask = null;
         if (f) this.typeHere = f.key;
         return this.reply(this.compose({ said: "", acts: false, again: true }), "none");
+      case "unresolved":
+        this.lead = "Sorry, I'm not sure where those letters go.";
+        this.ask = "Please spell the whole name again from the start.";
+        break;
       case "too_many":
         this.lead = `Sorry, I have more letters than the name ${next.name} has.`;
         this.ask = "Please spell it again from the start.";
