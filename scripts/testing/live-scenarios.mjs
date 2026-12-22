@@ -221,10 +221,10 @@ export const SCENARIOS = {
 };
 /**
  * Cost over a whole call, not part of the nine that decide whether a configuration passes: a SYNTHETIC household applies from
- * the first question, as a person would, for about 27 minutes. Its steps come from thirty.json.
+ * the first question, as a person would, for 22 to 28 minutes. Its steps come from thirty.json.
  */
 SCENARIOS.thirty = {
-  title: "a whole application from the first question, about 27 minutes", minutes: 28, start: "empty", known: () => ({}),
+  title: "a whole application from the first question, 22-28 minutes", minutes: 28, start: "empty", known: () => ({}),
   needs: ["user_audio"],
   setup: async () => undefined,
   steps: THIRTY.steps.map(({ correct, ...s }) => (correct ? { ...s, model: [["correct_answer", (i) => ({ question: find(i, new RegExp(correct.pattern)), value: correct.value })]] } : s)),

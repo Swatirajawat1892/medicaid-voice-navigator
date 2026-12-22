@@ -1,6 +1,6 @@
 {
  "generated": "scripts/testing/thirty-generate.ts",
- "turns": 140,
+ "turns": 107,
  "steps": [
   {
    "say": "The contact person.",
@@ -823,6 +823,19 @@
    ]
   },
   {
+   "say": "I need to change my date of birth. It's March 15th, 1988.",
+   "correct": {
+    "pattern": "- (\\S+\\/person\\.date_of_birth): [^\\n]*\\[the user",
+    "value": "1988-03-15"
+   }
+  },
+  {
+   "say": "Yes, that's correct.",
+   "confirmed": [
+    "maria/person.date_of_birth=03/15/1988"
+   ]
+  },
+  {
    "say": "July 2nd, 1986.",
    "model": [
     [
@@ -923,302 +936,6 @@
    "confirmed": [
     "daniel/person.joint_spouse_name=Maria Example"
    ]
-  },
-  {
-   "say": "Yes.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "yes"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.claims_dependents=Yes"
-   ]
-  },
-  {
-   "say": "Lucia Example.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "Lucia Example"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.dependent_names=Lucia Example"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.claimed_as_dependent=No"
-   ]
-  },
-  {
-   "say": "Yes.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "yes"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.is_married=Yes"
-   ]
-  },
-  {
-   "say": "Yes.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "yes"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.wants_health_coverage=Yes"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.wants_past_bill_help=No"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.daily_activity_limitation=No"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.requests_in_home_or_nursing_care=No"
-   ]
-  },
-  {
-   "say": "I need to change my date of birth. It's March 15th, 1988.",
-   "correct": {
-    "pattern": "- (\\S+\\/person\\.date_of_birth): [^\\n]*\\[the user",
-    "value": "1988-03-15"
-   }
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "maria/person.date_of_birth=03/15/1988"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.is_pregnant=No"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.recently_pregnant=No"
-   ]
-  },
-  {
-   "say": "Yes.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "yes"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.is_us_citizen_or_national=Yes"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.is_naturalized_citizen=No"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.main_caregiver_of_child=No"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.in_school=No"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.foster_care_at_18=No"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
-  },
-  {
-   "say": "Yes, that's correct.",
-   "confirmed": [
-    "daniel/person.is_incarcerated=No"
-   ]
-  },
-  {
-   "say": "No.",
-   "model": [
-    [
-     "propose_answer",
-     {
-      "value": "no"
-     }
-    ]
-   ]
   }
  ],
  "pending": [
@@ -1263,29 +980,12 @@
   "daniel/person.first_name=Daniel",
   "daniel/person.relationship_to_person_1=husband",
   "daniel/person.last_name=Example",
+  "maria/person.date_of_birth=03/15/1988",
   "daniel/person.date_of_birth=07/02/1986",
   "daniel/person.sex=Male",
   "daniel/person.lives_with_person_1=Yes",
   "daniel/person.plans_to_file_taxes=Yes",
   "daniel/person.files_jointly=Yes",
-  "daniel/person.joint_spouse_name=Maria Example",
-  "daniel/person.claims_dependents=Yes",
-  "daniel/person.dependent_names=Lucia Example",
-  "daniel/person.claimed_as_dependent=No",
-  "daniel/person.is_married=Yes",
-  "daniel/person.wants_health_coverage=Yes",
-  "daniel/person.wants_past_bill_help=No",
-  "daniel/person.daily_activity_limitation=No",
-  "daniel/person.requests_in_home_or_nursing_care=No",
-  "maria/person.date_of_birth=03/15/1988",
-  "daniel/person.is_pregnant=No",
-  "daniel/person.recently_pregnant=No",
-  "daniel/person.is_us_citizen_or_national=Yes",
-  "daniel/person.is_naturalized_citizen=No",
-  "daniel/person.main_caregiver_of_child=No",
-  "daniel/person.in_school=No",
-  "daniel/person.foster_care_at_18=No",
-  "daniel/person.is_incarcerated=No",
-  "daniel/person.served_in_military=No"
+  "daniel/person.joint_spouse_name=Maria Example"
  ]
 }

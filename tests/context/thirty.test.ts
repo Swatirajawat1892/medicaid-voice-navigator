@@ -12,16 +12,16 @@ const thirds = (xs: number[]) => { const q = Math.floor(xs.length / 3), avg = (v
 
 describe("the 30-minute scenario", () => {
   const file = JSON.parse(readFileSync("scripts/testing/scenarios/thirty.json", "utf8")) as { turns: number; steps: { say: string; confirmed?: string[] }[] };
-  it("is a whole application of about 27 minutes, not one of the nine that decide whether a configuration passes", () => {
-    expect(file.turns).toBeGreaterThanOrEqual(130);
+  it("is a whole application of 22-28 minutes, not one of the nine that decide whether a configuration passes", () => {
+    expect(file.turns).toBeGreaterThanOrEqual(100);
     expect(SCENARIOS.thirty.minutes).toBeLessThanOrEqual(28);
     expect(Object.values(COVERAGE)).not.toContain("thirty");
-    expect(file.steps.filter((s) => s.confirmed?.length).length).toBeGreaterThan(50);
+    expect(file.steps.filter((s) => s.confirmed?.length).length).toBeGreaterThanOrEqual(40);
   });
   it("has what people do: a question about a question, a repetition, a denied read-back, a skip and a late correction", () => {
     const said = file.steps.map((s) => s.say);
     for (const x of ["What does that mean?", "Sorry, can you repeat that?", "Hold on, what was the question?", "No, that's not right.", "Skip that for now, please."]) expect(said).toContain(x);
-    expect(said.findIndex((x) => x.startsWith("I need to change my date of birth"))).toBeGreaterThan(110);
+    expect(said.findIndex((x) => x.startsWith("I need to change my date of birth"))).toBeGreaterThan(90);
   });
   it("needs few recordings: every sentence is recorded once", () => {
     expect(new Set(file.steps.map((s) => s.say)).size).toBeLessThan(40);

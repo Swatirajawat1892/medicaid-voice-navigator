@@ -19,8 +19,11 @@ const YES = new Set(["parties.contact_is_person_1", "person.wants_health_coverag
 const NONE = new Set(["applicant.middle_name", "applicant.suffix", "applicant.other_phone", "applicant.preferred_language", "application.additional_programs", "person.middle_name", "person.suffix"]);
 /** Said at these turns besides the answers: what people do in a real call. */
 const EXTRAS: Record<number, string> = { 12: "What does that mean?", 30: "Sorry, can you repeat that?", 55: "Hold on, what was the question?" };
-/** About 11.6 seconds a turn in the live `long` calls: 140 turns are about 27 minutes. */
-const DENY_AT = 44, SKIP_AT = 66, CORRECT_AT = 120, MAX_TURNS = 140;
+/**
+ * The turns that fit into 28 minutes at the cautious 14 seconds a turn the scenario check assumes (the live `long` calls took
+ * 11.6, which makes about 22 minutes). The call ends after a confirmation.
+ */
+const DENY_AT = 44, SKIP_AT = 66, CORRECT_AT = 92, MAX_TURNS = 106;
 
 type Step = { say: string; model?: unknown[]; answer?: boolean; confirmed?: string[]; adds?: Record<string, unknown>; correct?: { pattern: string; value: string } };
 const app = memoryApplication();
@@ -100,7 +103,7 @@ async function turn(step: Step, model?: unknown[]) {
 }
 
 await t.replies(t.line());
-for (let n = 0; steps.length < MAX_TURNS; n++) {
+for (let n = 0; steps.length < MAX_TURNS || !steps.at(-1)?.confirmed?.length; n++) {
   const s = t.conversation.step;
   if (s.kind === "done") break;
   if (EXTRAS[steps.length]) { await turn({ say: EXTRAS[steps.length]! }); continue; }
