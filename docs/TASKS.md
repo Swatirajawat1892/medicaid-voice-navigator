@@ -154,7 +154,9 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] The input gate: fixed in TASK-REL-002 (PR #9), awaiting review.
 - [x] After #9, live: `spelling` failed again. The spelling was not collected (our collector), and the transcriber was unsure of letter groups. Nothing wrong was saved.
 - [x] Fix: TASK-REL-003 (PR #10). Scenarios version 3: the caller of a spelling answers what it hears.
-- [ ] After #10: `spelling` with version 3, then the other eight, then two validation rounds, each with its own approval (MODEL_BENCHMARKING.md). Then the remaining six, then two validation rounds, each with a new approval (plan in docs/MODEL_BENCHMARKING.md).
+- [x] Plans A, B1, B2 (2026-12-22): `long` passed with bounded and full context, measured side by side; `spelling` failed again, nothing wrong saved.
+- [ ] Replay the failed version 3 spelling call for free; a 30-minute scenario.
+- [ ] Later: `spelling` with version 3, then the other eight, then two validation rounds, each with its own approval (MODEL_BENCHMARKING.md). Then the remaining six, then two validation rounds, each with a new approval (plan in docs/MODEL_BENCHMARKING.md).
 
 ## TASK-REL-001 — Conversation recovery (P0) — implemented 2026-12-17, awaiting review and a live check
 - [x] A wish to change an answer survives a refused, malformed or missing tool call. The user is told and asked about that answer.

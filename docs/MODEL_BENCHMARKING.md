@@ -2,7 +2,7 @@
 
 Which is the cheapest realtime configuration that is still accurate and safe? Target: $0.50-0.75 for 30 minutes. For the owner and the reviewers.
 
-**Status, 2026-12-22: five live calls of `mini-minimal`; two passed, three failed.** `spelling` failed again after TASK-REL-002: the caller was answered every time now, but the spelling was not collected. Nothing wrong was saved in any call, and none of the failures was a mistake of the model. The application's defaults are unchanged.
+**Status, 2026-12-22: eight live calls of `mini-minimal`; four passed, four failed.** Version 3 (after TASK-REL-003): `long` passed with bounded and with full context; `spelling` failed again. Nothing wrong was saved in any call. The application's defaults are unchanged.
 
 ## What is known, and how
 
@@ -11,6 +11,44 @@ Which is the cheapest realtime configuration that is still accurate and safe? Ta
 | **Live results** | Two calls with `mini-minimal`, see below. One earlier call with today's model and bounded context, $0.0938 recorded, incomplete ([CONTEXT_OPTIMIZATION.md](CONTEXT_OPTIMIZATION.md)) | Mini accepts `minimal` and bounded context; it failed a correction once and completed it once |
 | **Mocked results** | All nine scenarios pass: 21 of 21 answers right, no wrong save | Server, dialogues and measures work if the model does everything right. **Nothing about a real model** |
 | **Arithmetic** | The costs below | Where to look. Another model will not need the same tokens |
+
+## Live results 6-8: plans A, B1 and B2 (2026-12-22, 10:25-10:34 UTC, scenarios version 3)
+
+Approved together, at most $1.50, each run on its own. Records: [spelling](benchmark-results/mini-minimal-spelling-v3-2026-12-22.json), [long, bounded](benchmark-results/mini-minimal-long-v3-2026-12-22.json), [long, full](benchmark-results/mini-minimal-full-long-v3-2026-12-22.json). Spent: $0.1378 recorded for the three calls and $0.0010 for ten caller sentences; $0.78 settled by call length.
+
+### B1 and B2: does cost stay level as the call gets longer?
+
+The same program, model, effort, recordings and scenario; only the context differs. Both: 6 of 6 answers right at the first attempt, 5 of 5 tool calls, no clarification, no wrong save, no fallback; configuration and end of the call confirmed by OpenAI, every reply's usage reconciled.
+
+**Measured**
+
+| | B1, bounded | B2, full |
+|---|---|---|
+| Length, replies | 185 s, 22 | 182 s, 22 |
+| Input tokens: text / cached / audio | 9,108 / 5,184 / 12 | 10,846 / 5,696 / 518 |
+| Output tokens: text / audio | 955 / 1,977 | 930 / 2,070 |
+| Recorded cost, of which transcription | **$0.0527**, $0.0050 | **$0.0606**, $0.0050 |
+| Cost per minute | $0.0171 | $0.0200 |
+| First sound, median / p90 (16 replies) | 1,498 / 2,350 ms | 1,126 / 1,788 ms |
+
+**Input per reply, by kind, first third of the call against the last third**
+
+| Kind of reply | B1, bounded | B2, full |
+|---|---|---|
+| Spoken reply to a turn (11) | 557 -> 587 (+5%) | 557 -> 1,025 (+84%) |
+| Tool call (5) | 814 -> 1,291 | 807 -> 2,039 |
+| Spoken after a tool call (5) | 528 -> 855 | 528 -> 855 |
+
+- **Bounded context stays level.** Spoken replies need the same input at the end as at the beginning. Tool calls are larger late in the call in both modes, because the context then lists the answers that may be changed (the correction at the end).
+- **Full context grows** with every turn: the conversation so far is sent along. Its last spoken reply needed 1,925 tokens, against 609 with bounded context.
+- **Caller audio:** with full context OpenAI reported 518 tokens of the caller's audio; with bounded context, where the same audio is sent as a reference, it reported 12. Whether referenced audio is not billed or only not reported is unknown. At list price the difference is about $0.005.
+- **Latency:** full context was faster here: median 1,069 ms against 1,292 ms for spoken replies, and 1,659 ms against 2,260 ms after a tool call. Each side has 16 replies from a single call, so this may be chance. Bounded context makes a request smaller, not faster; the difference needs more calls.
+
+**Extrapolated, not measured:** at the same cost per minute, 30 minutes would cost about **$0.51 with bounded** and **$0.60 with full context**. For bounded context this is reasonable because its input stays level. For full context it is too low: its input grows with every turn, and 3 minutes show only the beginning of that. Only a 30-minute call can tell (below).
+
+### A: `spelling`, version 3: failed
+
+0 of 1 answers, nothing wrong saved; $0.0245 recorded, 104 s. Configuration, end and usage confirmed. The caller re-spelled the whole name four times; each time the spelling came as three turns, the middle one unclear, and the collected letters then ended up empty (a restart or letters that could not be placed for sure), so the caller started again, until its limit of 8 replies. Which of the two happened cannot be told: transcripts are not stored. The cause is in the transcription of spelled letter groups from these recordings and in how our collector and caller deal with it, not in the model, whose only tool call was right. Next step: replay this course for free with the possible transcripts, before any further spelling call.
 
 ## Live result 5: `spelling` after TASK-REL-002 (2026-12-22, 09:18 UTC, scenarios version 2)
 
