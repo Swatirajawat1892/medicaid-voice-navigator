@@ -33,10 +33,14 @@ export function ReviewScreen({ app, onEdit, onSection }: { app: Application; onE
   }
 
   return (
-    <section className="panel review" aria-labelledby="review-title">
-      <h2 id="review-title">Review</h2>
+    <section className="review" aria-labelledby="review-title">
+      <header>
+      <h2 id="review-title">Review your answers</h2>
+      <p className="lead">{view.progress.confirmed} of {view.progress.required} required questions known so far are confirmed.</p>
       <p className="notice"><strong>This is an unfinished draft. It is not ready to submit.</strong> It can&apos;t be signed or sent from here, and nothing here decides whether anyone qualifies.</p>
 
+      </header>
+      <div className="review-todo">
       <h3>Still to do</h3>
       {TODO.map(({ state, title }) => {
         const items = fields.filter((f) => f.state === state);
@@ -98,6 +102,8 @@ export function ReviewScreen({ app, onEdit, onSection }: { app: Application; onE
         </>
       )}
 
+      </div>
+      <div className="review-answers">
       <h3>Confirmed answers</h3>
       {view.sections.map((s) => {
         const items = allFields(s).filter((f) => f.confirmed !== null || f.state === "declined");
@@ -122,6 +128,7 @@ export function ReviewScreen({ app, onEdit, onSection }: { app: Application; onE
           <ul className="plain">{view.inactive.map((x, i) => <li key={i}>{x.label}: {x.value} ({{ not_applicable: "no longer applies", record_removed: "removed", replaced: "changed" }[x.reason]})</li>)}</ul>
         </details>
       )}
+      </div>
     </section>
   );
 }

@@ -93,6 +93,9 @@ export class VoiceRecorder implements VoiceTelemetry {
   private stopCause: string | null = null;
   private finished = false;
   private readonly counts = { turns: 0, responses: 0, toolCalls: 0 };
+  /** From the end of the user's speech to the first sound of the reply, once per turn. For the session's p50 and p90. */
+  private readonly latencies: number[] = [];
+  private providerErrors = 0;
   private readonly ledger: SessionLedger;
   private traffic: Traffic = "unlabelled";
   private confirmations = 0;
@@ -102,7 +105,7 @@ export class VoiceRecorder implements VoiceTelemetry {
 
   constructor(private readonly signals: Signals, private readonly info: VoiceSessionInfo, prices: PriceCatalog = DEFAULT_PRICES) {
     this.ledger = new SessionLedger(prices, { assistant: info.model, transcription: info.transcriptionModel });
-    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, transcriptionModel: info.transcriptionModel, interruptionMode: info.interruptionMode, confirmationMode: info.confirmationMode, contextMode: info.contextMode, applicationRef: info.applicationRef });
+    this.session = signals.root("voice.session", { sessionId: info.sessionId, savedApplication: info.savedApplication, synthetic: true, channel: "voice", model: info.model, reasoningEffort: info.reasoningEffort, transcriptionModel: info.transcriptionModel, interruptionMode: info.interruptionMode, confirmationMode: info.confirmationMode, contextMode: info.contextMode, applicationRef: info.applicationRef });
     this.sessionScope = { signals, at: this.session, channel: "voice", limiter: new LogLimiter(), memory: { planned: null } };
   }
 
@@ -396,6 +399,12 @@ export class VoiceRecorder implements VoiceTelemetry {
         this.touch(r.turn);
         return;
       }
+      case "provider_session": {
+        const parts = [str("status"), str("code")], configAgreement = parts.includes("different") ? "different" : parts.includes("not_reported") ? "not_reported" : "as_requested";
+        this.session.set({ effectiveModel: e.model === "not_reported" ? undefined : str("model"), effectiveEffort: str("effort"), configAgreement });
+        if (configAgreement === "different") log(this.sessionScope, "error", "session.different", { configAgreement });
+        return;
+      }
       case "context_selected": {
         const r = this.requested, reason = str("reason"), count = typeof e.count === "number" ? e.count : undefined;
         if (r) r.selection = { selection: str("status"), wholeReason: reason, selectedItems: count, selectedKinds: str("items") };
@@ -435,7 +444,7 @@ export class VoiceRecorder implements VoiceTelemetry {
         r.playback = { op: this.open(r.turn, r.turn.op.child("audio.playback", { ...ids, trigger: r.trigger })), since: Date.now() };
         signals.metric("voice_model_first_audio_ms", Date.now() - r.requestedAt, { trigger: r.trigger }, r.op);
         // The first audio that answers this turn; a later reply of the same turn would count the first one's length.
-        if (since !== undefined && r.turn.trigger === "speech" && !r.turn.heardModel) signals.metric("voice_speech_stop_to_model_audio_ms", since, {}, r.turn.op);
+        if (since !== undefined && r.turn.trigger === "speech" && !r.turn.heardModel) { signals.metric("voice_speech_stop_to_model_audio_ms", since, {}, r.turn.op); this.latencies.push(since); }
         r.turn.heardModel = true;
         return;
       }
@@ -495,6 +504,7 @@ export class VoiceRecorder implements VoiceTelemetry {
         return signals.metric("confirmation_on_screen", 1, { status: e.status as string }, this.latest?.op ?? this.session);
 
       case "provider_error": {
+        this.providerErrors++;
         const what = str("reason");
         if (what === "gate_resp" && this.requested) {
           this.endResponse(this.requested, "error", str("code"));
@@ -582,8 +592,9 @@ export class VoiceRecorder implements VoiceTelemetry {
       if (minutes > 0) this.signals.metric("cost_session_per_minute_usd", s.usd / minutes, { traffic }, this.session);
       if (s.confirmedFields > 0) this.signals.metric("cost_session_per_confirmed_usd", s.usd / s.confirmedFields, { traffic }, this.session);
     }
-    const t = s.tokens;
+    const t = s.tokens, at = (p: number) => { const v = [...this.latencies].sort((a, b) => a - b); return v.length ? Math.round(v[Math.min(v.length - 1, Math.floor((v.length - 1) * p + 0.5))]!) : undefined; };
     return {
+      ...(this.latencies.length ? { latencyP50Ms: at(0.5), latencyP90Ms: at(0.9), latencyCount: this.latencies.length } : {}), providerErrors: this.providerErrors,
       costMicroUsd: micro(s.usd), costStatus: s.status, ...rangeOf(s), pricesVersion: this.ledger.version, traffic, durationMs: ms, reachedEnd: this.reachedEnd,
       assistantMicroUsd: micro(s.assistantUsd), transcriptionMicroUsd: micro(s.transcriptionUsd), cancelledMicroUsd: micro(s.cancelledUsd), cancelled: s.cancelled, failed: s.failed, unpriced: s.unpriced, transcriptions: s.transcriptions,
       confirmedFields: s.confirmedFields, confirmations: this.confirmations, recoveries: this.recoveries, maxInputTokens: s.maxInputTokens, inputUnknown: s.inputUnknown,

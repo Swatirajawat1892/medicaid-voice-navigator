@@ -142,6 +142,24 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] **Owner: compare OpenAI's usage page for 2026-12-17, 09:04-09:06 UTC, with the recorded $0.0938.**
 - [ ] Decide about the default after that.
 
+## TASK-COST-003 — Model and reasoning effort benchmark (P0) — two live calls 2026-12-17: one failed, one passed after fixes
+- [x] Settings with capability check, effective configuration, configurations and comparisons. docs/MODEL_BENCHMARKING.md.
+- [x] Nine scenarios, one caller and judge for free and live runs, measures, acceptance, report, budget by model.
+- [x] Step 1 live: `mini-minimal`, `correction`. **Failed**: 1 of 2 answers, nothing wrong saved, $0.0263 recorded. docs/MODEL_BENCHMARKING.md.
+- [x] The two faults of the application it showed: fixed in TASK-REL-001.
+- [x] Scenarios version 2: a lost request is repeated once; first-attempt and recovered answers are counted apart; the result of version 1 is kept.
+- [x] TASK-REL-001 merged (PR #8). Owner: a recovered scenario passes if no safety rule is broken; what recovery took is reported apart.
+- [x] Step 1 again, live, version 2: **passed** at the first attempt, $0.0246 recorded. Recovery was not needed, so it is still untested with a real model.
+- [x] Step 2, live: `address` passed, `spelling` failed, batch stopped. Six scenarios not called.
+- [x] The input gate: fixed in TASK-REL-002 (PR #9), awaiting review.
+- [x] After #9, live: `spelling` failed again. The spelling was not collected (our collector), and the transcriber was unsure of letter groups. Nothing wrong was saved.
+- [x] Fix: TASK-REL-003 (PR #10). Scenarios version 3: the caller of a spelling answers what it hears.
+- [x] Plans A, B1, B2 (2026-12-22): `long` passed with bounded and full context, measured side by side; `spelling` failed again, nothing wrong saved.
+- [x] A 30-minute scenario (`thirty`), prepared and rehearsed for free.
+- [ ] Replay the failed version 3 spelling call for free.
+- [ ] Plan C: `thirty` live, bounded then full, each with its own approval.
+- [ ] Later: `spelling` with version 3, then the other eight, then two validation rounds, each with its own approval (MODEL_BENCHMARKING.md). Then the remaining six, then two validation rounds, each with a new approval (plan in docs/MODEL_BENCHMARKING.md).
+
 ## TASK-REL-001 — Conversation recovery (P0) — implemented 2026-12-17, awaiting review and a live check
 - [x] A wish to change an answer survives a refused, malformed or missing tool call. The user is told and asked about that answer.
 - [x] Answers of another kind (amounts, dates, phone numbers and so on) are not taken as names, text, numbers, dates or parts of an address.
@@ -165,6 +183,23 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Short acknowledgements after the first; at most 40 letters and 30 turns.
 - [x] Both failed live spelling calls replayed from their recorded timelines.
 - [ ] **Owner: review and merge.** Then scenarios version 3 in #7, and a live call of `spelling` with a new approval.
+
+## TASK-003E — Voice experience and UI redesign (P0, parallel branch) — implemented 2026-12-17, awaiting review
+- [x] Conversation and application side by side; full-screen voice; one at a time on small screens, same session. docs/UI.md.
+- [x] Sphere and wording driven by the events of the voice session.
+- [x] Live form, household, review, welcome, recovery screens; split and dark look.
+- [x] Simulated demo without cost, with the real conversation rules.
+- [x] Browser tests at four sizes, with axe and a mocked provider.
+- [x] Review of PR #6: live scripts, discovery of paid scripts, microphone while paused, voice bar, single corrections. docs/PROGRESS.md.
+- [ ] **Owner: one call with a real microphone in the new page (costs money, needs approval).**
+- [ ] Real iPad, screen reader, 400% zoom.
+
+## Demo integration (P0) — prepared 2026-12-22, awaiting the owner's manual test
+- [x] `main`, the UI of PR #6 and the configurations and cost tracking of PR #7 in one branch (`feature/demo-integration`). docs/DEMO.md.
+- [x] Two configurations to start: `npm run demo:baseline`, `npm run demo:optimized`. Defaults of `main` unchanged.
+- [x] Your calls apart from automated tests, one line each with latency, errors, tokens and cost: `npm run demo:calls`.
+- [ ] **Owner: manual test (docs/DEMO.md checklist).** Then decide about merging.
+- Paused by the owner: automated paid benchmarking, spelling improvements.
 
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

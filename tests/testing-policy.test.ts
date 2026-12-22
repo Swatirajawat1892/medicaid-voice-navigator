@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { openPaidRun } from "@/cost/budget";
 import { runGuarded } from "../scripts/testing/free.mjs";
 import { liveEnv, PAID_SCRIPTS, planStep, run as runPaid } from "../scripts/testing/paid.mjs";
+import { scriptsThatCanCost } from "../scripts/testing/discover.mjs";
 import { guardActive } from "../scripts/testing/provider-guard.mjs";
 
 /** The repository's testing policy (AGENTS.md, Testing). Blocked connections are tried in processes of their own, with addresses that exist nowhere: if the guard has a gap, nobody is contacted. */
@@ -84,12 +85,16 @@ describe("commands", () => {
     expect(s).toContain('arg("only", process.argv.includes("--paid") ? "references"');
     expect(s).toContain("maxRetries: 0");
     expect(s.indexOf("paid.begin(")).toBeLessThan(s.indexOf('name: "Start voice" }).click()'));
-    expect(s).toMatch(/const REHEARSE = process\.argv\.includes\("--rehearse"\) && !process\.argv\.includes\("--paid"\)/);
+    // Everything free is off as soon as --paid is there, and only free runs get the stand-in.
+    expect(s).toContain("const FAKE = FREE && process.argv.includes(\"--fake-provider\"), REHEARSE = FREE && !FAKE");
+    expect(readFileSync("scripts/testing/fake-route.mjs", "utf8")).toContain("A rehearsal must not have a provider key.");
+    expect(s).toMatch(/const FREE = process\.argv\.includes\("--rehearse"\) && !process\.argv\.includes\("--paid"\)/);
   });
   it("the plan shows every live test and starts none", () => {
     const r = spawnSync(process.execPath, ["scripts/testing/paid.mjs", "plan"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } });
     expect(r.status).toBe(0);
-    expect(r.stdout.match(/Nothing was started\.$/gm)).toHaveLength(9);
+    expect(r.stdout.match(/Nothing was started\.$/gm)).toHaveLength(Object.keys(PAID_SCRIPTS).length);
+    for (const n of Object.keys(PAID_SCRIPTS)) expect(r.stdout, n).toContain(`== ${n}: `);
     expect(r.stdout).toContain("Estimated API spend: $0");
   }, 60_000);
 });
@@ -176,5 +181,24 @@ describe("CI", () => {
     expect(allowed("on: [push, workflow_dispatch]\nrun: npm run test:paid -- x")).toBe(false);
     expect(allowed("on:\n  pull_request:\nenv: OPENAI_API_KEY")).toBe(false);
     expect(allowed("on:\n  workflow_dispatch:\nrun: npm run test:paid -- x")).toBe(true);
+  });
+});
+
+/** A live test that can't find a button costs money and shows nothing. */
+describe("live tests of the application use the shared driver for the voice page", () => {
+  const ids = [...readFileSync("scripts/testing/voice-page.mjs", "utf8").matchAll(/(?:seen\(|data-testid=)"([a-z-]+)"/g)].map((m) => m[1]!);
+  const onPage = scriptsThatCanCost().filter((f) => /\/application[`"']/.test(readFileSync(f, "utf8")));
+  it("finds them", () => expect(onPage).toEqual(expect.arrayContaining([PAID_SCRIPTS["bounded-context"], PAID_SCRIPTS["voice-application"], PAID_SCRIPTS["voice-telemetry"], "scripts/smoke/ui-walkthrough.mjs"])));
+  it.each(onPage)("%s", (f) => {
+    // The bounded-context check is being changed on the benchmark branch. It may use these two names, which the page keeps (ui-walkthrough.mjs).
+    const s = readFileSync(f, "utf8").replace(/getByRole\("button", \{ name: "(Start|End) voice" \}\)/g, (x) => (f === PAID_SCRIPTS["bounded-context"] ? "voicePage(page)" : x));
+    expect(s).toContain("voicePage(");
+    const own = s.split("\n").filter((l) => /getBy|locator\(/.test(l) && /\bvoice\b|\.voice-|noisy|hold to talk|repeat the question|on screen|show all|microphone/i.test(l));
+    if (Object.values(PAID_SCRIPTS).includes(f)) expect(own).toEqual([]);
+  });
+  it("every test ID is on the page", () => {
+    const ui = ["src/components/application/VoicePanel.tsx", "src/components/application/Workspace.tsx", "src/components/voice/TalkButton.tsx"].map((f) => readFileSync(f, "utf8")).join("\n");
+    expect(ids.length).toBeGreaterThan(10);
+    for (const id of ids) expect(ui, id).toContain(`data-testid="${id}"`);
   });
 });

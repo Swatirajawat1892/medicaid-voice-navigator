@@ -28,6 +28,8 @@ export interface PaidScenario {
   calls: number;
   /** All its calls together. */
   minutes: number;
+  /** For a model with other prices. Otherwise the limit for the most expensive one. */
+  usdPerMinute?: number;
 }
 export const PAID_DEFAULTS: PaidLimits = { maxUsd: 0, maxUsdPerDay: 5, maxCalls: 10, maxMinutes: 30, maxRetries: 0, usdPerMinute: 0.3 };
 /** gpt-4o-mini-tts: about 1,000 characters a minute at about 1.5 cents, doubled. */
@@ -112,7 +114,7 @@ export function limitsFrom(argv: readonly string[], env: Record<string, string |
     usdPerMinute: amount("PAID_TESTS_USD_PER_MINUTE", env.PAID_TESTS_USD_PER_MINUTE, PAID_DEFAULTS.usdPerMinute, 10) || PAID_DEFAULTS.usdPerMinute,
   };
 }
-export const estimateOf = (scenarios: readonly PaidScenario[], limits: PaidLimits) => scenarios.reduce((n, s) => n + s.minutes * limits.usdPerMinute, 0);
+export const estimateOf = (scenarios: readonly PaidScenario[], limits: PaidLimits) => scenarios.reduce((n, s) => n + s.minutes * (s.usdPerMinute ?? limits.usdPerMinute), 0);
 
 /** Counts calls, minutes, retries and estimated dollars, and refuses to start anything beyond a limit. */
 export class PaidRun {
@@ -121,7 +123,7 @@ export class PaidRun {
   private readonly file: string;
   private readonly now: () => number;
   private readonly startedAt: number;
-  private readonly open = new Map<string, { at: number; reserved: number; component: LedgerLine["component"] }>();
+  private readonly open = new Map<string, { at: number; reserved: number; rate: number; component: LedgerLine["component"] }>();
   private readonly mine = new Set<string>();
   private unconfirmed = 0;
   private calls = 0;
@@ -142,7 +144,7 @@ export class PaidRun {
   }
   /** A running call that takes longer than was reserved for it. */
   private get overrun(): number {
-    return [...this.open.values()].reduce((n, c) => n + Math.max(0, ((this.now() - c.at) / 60_000) * this.limits.usdPerMinute - c.reserved), 0);
+    return [...this.open.values()].reduce((n, c) => n + Math.max(0, ((this.now() - c.at) / 60_000) * c.rate - c.reserved), 0);
   }
   /** Estimated dollars of this run so far, with what is reserved for running calls. */
   get usd(): number {
@@ -158,12 +160,12 @@ export class PaidRun {
     if ((this.now() - this.startedAt) / 60_000 >= limits.maxMinutes) throw new PaidLimitError("TIME_LIMIT", `Time limit reached: ${limits.maxMinutes} minutes.`);
   }
   /** Before every paid call. Reserves its expected cost; throws instead of going over a limit. */
-  begin(minutes: number, o: { retry?: boolean; component?: LedgerLine["component"] } = {}): string {
+  begin(minutes: number, o: { retry?: boolean; component?: LedgerLine["component"]; usdPerMinute?: number } = {}): string {
     // It may still be running and costing money, so nothing is started next to it.
     if (this.unconfirmed > 0) throw new PaidLimitError("CALL_NOT_ENDED", "The end of an earlier call of this run was not confirmed. Nothing new is started.");
     if (o.retry && this.retries >= this.limits.maxRetries) throw new PaidLimitError("RETRY_LIMIT", `No more repetitions: ${this.limits.maxRetries} allowed.`);
     if (this.calls >= this.limits.maxCalls) throw new PaidLimitError("CALL_LIMIT", `Call limit reached: ${this.limits.maxCalls}.`);
-    const reserved = minutes * this.limits.usdPerMinute;
+    const rate = o.usdPerMinute ?? this.limits.usdPerMinute, reserved = minutes * rate;
     if (!Number.isFinite(reserved) || reserved <= 0) throw new PaidLimitError("INVALID_LIMIT", "A paid call needs an expected length above 0 minutes.");
     const id = randomUUID(), component = o.component ?? "assistant_and_transcription";
     exclusively(this.file, this.lockWaitMs, () => {
@@ -173,7 +175,7 @@ export class PaidRun {
     this.calls++;
     if (o.retry) this.retries++;
     this.mine.add(id);
-    this.open.set(id, { at: this.now(), reserved, component });
+    this.open.set(id, { at: this.now(), reserved, rate, component });
     return id;
   }
   /**
@@ -184,7 +186,7 @@ export class PaidRun {
     const c = id ? this.open.get(id) : undefined;
     if (!id || !c) return;
     this.open.delete(id);
-    this.write({ id, component: c.component, state: "done", usd: usd ?? ((this.now() - c.at) / 60_000) * this.limits.usdPerMinute });
+    this.write({ id, component: c.component, state: "done", usd: usd ?? ((this.now() - c.at) / 60_000) * c.rate });
   }
   /** Its end could not be confirmed: the reservation stays, or its length if that is more, and this run starts nothing else. */
   keep(id: string | null | undefined): void {
@@ -192,7 +194,7 @@ export class PaidRun {
     if (!id || !c) return;
     this.open.delete(id);
     this.unconfirmed++;
-    this.write({ id, component: c.component, state: "unconfirmed", usd: Math.max(c.reserved, ((this.now() - c.at) / 60_000) * this.limits.usdPerMinute) });
+    this.write({ id, component: c.component, state: "unconfirmed", usd: Math.max(c.reserved, ((this.now() - c.at) / 60_000) * c.rate) });
   }
   settle(id: string | null | undefined, ended: boolean): void {
     if (ended) this.end(id);
@@ -223,8 +225,8 @@ export function proposal(script: string, scenarios: readonly PaidScenario[], lim
   const more = `${calls > limits.maxCalls ? ` --max-calls=${calls}` : ""}${minutes >= limits.maxMinutes ? ` --max-minutes=${minutes + 5}` : ""}`;
   return [
     `PAID TEST: ${script} uses the real OpenAI API and costs money. Nothing was started.`,
-    ...scenarios.map((s) => `  ${s.id.padEnd(10)} ${s.title}: ${s.calls} call${s.calls === 1 ? "" : "s"}, about ${s.minutes} min, up to $${(s.minutes * limits.usdPerMinute).toFixed(2)}`),
-    `  Estimated maximum: $${max.toFixed(2)} at $${limits.usdPerMinute.toFixed(2)} a minute. An estimate, not a billing limit.`,
+    ...scenarios.map((s) => `  ${s.id.padEnd(10)} ${s.title}: ${s.calls} call${s.calls === 1 ? "" : "s"}, about ${s.minutes} min, up to $${(s.minutes * (s.usdPerMinute ?? limits.usdPerMinute)).toFixed(2)}`),
+    `  Estimated maximum: $${max.toFixed(2)} at ${[...new Set(scenarios.map((s) => `$${(s.usdPerMinute ?? limits.usdPerMinute).toFixed(2)}`))].join(" and ")} a minute. An estimate, not a billing limit.`,
     `  To run it after approval: add --paid --max-usd=${Math.max(0.1, Math.ceil(max * 10) / 10).toFixed(2)}${more}`,
     ...(max > limits.maxUsdPerDay ? [`  More than the daily limit of $${limits.maxUsdPerDay.toFixed(2)} (PAID_TESTS_MAX_USD_PER_DAY): it would stop there.`] : []),
     `  Also: --max-calls (${limits.maxCalls}) --max-minutes (${limits.maxMinutes}) --max-retries (${limits.maxRetries})`,

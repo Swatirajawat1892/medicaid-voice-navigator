@@ -2,7 +2,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { callEnded, createCall, outcome } from "../../scripts/testing/live-call.mjs";
+import { callEnded, createCall, outcome, reportedSession } from "../../scripts/testing/live-call.mjs";
+import { compareSession } from "@/config/realtime-models";
 import { PAID_DEFAULTS, PaidRun, readLedger, spent } from "@/cost/budget";
 
 /** Review of PR #5: how a paid call ends, and what a run reports. No browser and no provider. */
@@ -82,6 +83,28 @@ describe("the proof that a call is over", () => {
     expect(await c.end()).toBe(usd < 0.7);
     expect(paid.usd).toBeCloseTo(usd, 5);
     expect(spent(readLedger(file), new Date(0))).toBeCloseTo(usd, 5); // what the next script sees
+  });
+});
+
+describe("the configuration, before the caller speaks", () => {
+  const MINI = "gpt-realtime-2.1-mini", compare = (s: unknown) => compareSession({ model: MINI, reasoningEffort: "minimal" }, s);
+  const check = async (first: { model?: string; effort?: string | null }[], later: typeof first = []) => {
+    let t = 0, asked = 0;
+    const seen = [...first], r = await reportedSession({ reports: () => seen, compare, ask: () => { asked++; seen.push(...later); }, now: () => t, sleep: async (ms) => { t += ms; } });
+    return { r, asked, t };
+  };
+  it("is taken from the provider's report, without waiting or asking if it is right", async () => {
+    expect(await check([{ model: MINI, effort: "minimal" }])).toEqual({ r: { kind: "provider_session", status: "as_requested", code: "as_requested", model: MINI, effort: "minimal" }, asked: 0, t: 0 });
+  });
+  it("the last report counts, also one that had to be asked for", async () => {
+    expect((await check([{ model: MINI, effort: "low" }, { model: MINI, effort: "minimal" }])).r).toMatchObject({ code: "as_requested" });
+    expect(await check([{ model: MINI, effort: null }], [{ model: MINI, effort: "minimal" }])).toMatchObject({ r: { code: "as_requested" }, asked: 1 });
+  });
+  it("what is missing or different stays so, and is never taken for a yes", async () => {
+    expect((await check([], [])).r).toBeNull();
+    expect(await check([{ model: MINI, effort: null }])).toMatchObject({ r: { status: "as_requested", code: "not_reported" }, asked: 1 });
+    expect((await check([{ model: "gpt-realtime-2.1", effort: "minimal" }])).r).toMatchObject({ status: "different" });
+    expect((await check([{ model: MINI, effort: "minimal" }, { model: MINI, effort: "low" }])).r).toMatchObject({ code: "different" });
   });
 });
 

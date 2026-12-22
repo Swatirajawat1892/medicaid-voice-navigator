@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApplicationSummary } from "@/core/application/repository";
 import { type StoreCode, StoreError } from "@/core/application/store";
+import { VoiceOrb } from "../voice/orb/VoiceOrb";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Mark } from "./Icon";
 import { loadFailure } from "./messages";
 import { archiveApplication, createApplication, listApplications } from "./server-store";
 
@@ -42,38 +44,49 @@ export function ApplicationHome({ onOpen }: { onOpen: (id: string) => void }) {
   });
 
   return (
-    <div className="app">
-      <header className="app-head"><h1>Health coverage application</h1></header>
+    <div className="app welcome">
+      <header className="welcome-top"><span className="brand"><Mark /><span>Medicaid Voice Navigator</span></span></header>
       <main>
-        <section className="panel home" aria-labelledby="home-title">
-          <h2 id="home-title">Your applications</h2>
+        <div className="welcome-text">
+          <h1>An easier way to apply.</h1>
+          <p className="lead">Talk or type your way through the health coverage application, one question at a time.</p>
           {error && <div className="problem" role="alert"><p>{loadFailure[error]}</p><button type="button" disabled={busy} onClick={() => attempt(refresh)}>Try again</button></div>}
-          {items === null && !error && <p role="status">Loading saved applications…</p>}
-          {items?.length === 0 && <p className="hint">You have no saved applications in this browser yet.</p>}
-          {items !== null && items.length > 0 && (
-            <ul className="rows">
-              {items.map((a) => {
-                const name = a.title ?? "Application from another form version";
-                return (
-                  <li key={a.applicationId} className="row">
-                    <div className="row-text">
-                      <span className="row-a">{name}</span>
-                      <span className="hint">{a.progress ? `${a.progress.confirmed} of ${a.progress.required} known required questions confirmed. ` : "This can't be opened here. "}Last saved {when(a.updatedAt)}</span>
-                    </div>
-                    {a.title !== null && <button type="button" className="primary" disabled={busy} aria-label={`Continue: ${name}`} onClick={() => onOpen(a.applicationId)}>Continue</button>}
-                    <button type="button" disabled={busy} aria-label={`Archive: ${name}`} onClick={() => setArchiving(a)}>Archive</button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
           <div className="actions">
-            <button type="button" className={items?.length ? "" : "primary"} disabled={busy} onClick={() => start("empty")}>Start a new application</button>
-            <button type="button" disabled={busy} onClick={() => start("example")}>Start with the example family</button>
+            <button type="button" className={`big${items?.length ? "" : " primary"}`} disabled={busy} onClick={() => start("empty")}>Start a new application</button>
+            <button type="button" className="big" disabled={busy} onClick={() => start("example")}>Start with the example family</button>
           </div>
-          <p className="hint">Saved applications can only be opened from this browser. Clearing its cookies removes access to them.</p>
-        </section>
+          <section className="saved" aria-labelledby="home-title">
+            <h2 id="home-title">Your applications</h2>
+            {items === null && !error && <p role="status">Loading saved applications…</p>}
+            {items?.length === 0 && <p className="hint">You have no saved applications in this browser yet.</p>}
+            {items !== null && items.length > 0 && (
+              <ul className="rows">
+                {items.map((a) => {
+                  const name = a.title ?? "Application from another form version";
+                  return (
+                    <li key={a.applicationId} className="row">
+                      <div className="row-text">
+                        <span className="row-a">{name}</span>
+                        <span className="hint">{a.progress ? `${a.progress.confirmed} of ${a.progress.required} known required questions confirmed. ` : "This can't be opened here. "}Last saved {when(a.updatedAt)}</span>
+                      </div>
+                      {a.title !== null && <button type="button" className="primary" disabled={busy} aria-label={`Continue: ${name}`} onClick={() => onOpen(a.applicationId)}>Continue</button>}
+                      <button type="button" disabled={busy} aria-label={`Archive: ${name}`} onClick={() => setArchiving(a)}>Archive</button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <p className="hint">Saved applications can only be opened from this browser. Clearing its cookies removes access to them.</p>
+          </section>
+        </div>
+        <VoiceOrb state="ready" className="welcome-orb" />
       </main>
+      <ul className="facts">
+        <li><strong>You&apos;re talking with an AI.</strong> Interrupt, correct or stop it at any time.</li>
+        <li><strong>Keep ID numbers to yourself.</strong> Never say a Social Security number out loud.</li>
+        <li><strong>You check every answer.</strong> It can&apos;t decide whether you qualify, and never signs or submits.</li>
+        <li><a href="/application/demo">Watch a simulated demo</a> An example conversation without AI or microphone.</li>
+      </ul>
       {archiving && (
         <ConfirmDialog title="Archive this application?" confirmLabel="Archive" cancelLabel="Keep" onCancel={() => setArchiving(null)} onConfirm={() => { const id = archiving.applicationId; setArchiving(null); void attempt(async () => { await archiveApplication(id); await refresh(); }); }}>
           <p>It will no longer be listed here, and it can&apos;t be changed or brought back from this page.</p>

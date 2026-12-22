@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CONTEXT_MODES } from "../core/voice/selection";
 import { APP_BUILD } from "./build";
+import { REASONING_EFFORTS, supportsReasoning } from "./realtime-models";
 
 /**
  * Environment contract. The demo is synthetic-only: no other mode exists, and
@@ -21,6 +22,8 @@ const EnvSchema = z.object({
   OPENAI_API_KEY: z.string().min(1).optional(),
   // Model IDs verified against GET /v1/models for the configured key on 2026-12-12.
   OPENAI_REALTIME_MODEL: z.string().regex(/^gpt-realtime[a-z0-9.-]*$/).default("gpt-realtime-2.1"),
+  // Unset: not sent, so the provider uses its default ("low" on 2026-12-17). Only for models that take one.
+  OPENAI_REALTIME_REASONING: z.enum(REASONING_EFFORTS).optional(),
   OPENAI_REALTIME_VOICE: z.enum(REALTIME_VOICES).default("marin"),
   // User-speech transcription: captions and confirmation evidence (never form
   // state). Default chosen by the TASK-002.1 evaluation; "off" disables it,
@@ -68,6 +71,9 @@ const EnvSchema = z.object({
 }).refine((e) => !(e.VOICE_INPUT_GATE === "guarded" && e.OPENAI_TRANSCRIPTION_MODEL === "off"), {
   path: ["VOICE_INPUT_GATE"],
   message: "guarded input requires transcription (OPENAI_TRANSCRIPTION_MODEL must not be off)",
+}).refine((e) => e.OPENAI_REALTIME_REASONING === undefined || supportsReasoning(e.OPENAI_REALTIME_MODEL), {
+  path: ["OPENAI_REALTIME_REASONING"],
+  message: "OPENAI_REALTIME_MODEL is not known to take a reasoning effort (src/config/realtime-models.ts)",
 });
 
 export type AppEnv = z.infer<typeof EnvSchema>;
@@ -103,6 +109,7 @@ export function describeEnv(env: AppEnv) {
     mastraBaseUrl: env.MASTRA_BASE_URL,
     openAiKeyConfigured: env.OPENAI_API_KEY !== undefined,
     realtimeModel: env.OPENAI_REALTIME_MODEL,
+    realtimeReasoning: env.OPENAI_REALTIME_REASONING ?? "provider default",
     realtimeVoice: env.OPENAI_REALTIME_VOICE,
     transcriptionModel: env.OPENAI_TRANSCRIPTION_MODEL,
     transcriptionPrompt: env.VOICE_TRANSCRIPTION_PROMPT,
@@ -127,6 +134,7 @@ export function describeEnv(env: AppEnv) {
 export function voiceConfigFromEnv(env: AppEnv) {
   return {
     model: env.OPENAI_REALTIME_MODEL,
+    ...(env.OPENAI_REALTIME_REASONING ? { reasoningEffort: env.OPENAI_REALTIME_REASONING } : {}),
     voice: env.OPENAI_REALTIME_VOICE,
     transcriptionModel: env.OPENAI_TRANSCRIPTION_MODEL,
     transcriptionPrompt: env.VOICE_TRANSCRIPTION_PROMPT,

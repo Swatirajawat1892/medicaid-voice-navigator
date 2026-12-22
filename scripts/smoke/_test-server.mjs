@@ -20,6 +20,9 @@ export function localOnly(browser) {
   return browser;
 }
 
+/** Another checkout that runs its walkthroughs at the same time needs another port. */
+export const WALKTHROUGH_PORT = Number(process.env.WALKTHROUGH_PORT ?? 3056);
+
 export async function startTestServer(port) {
   if (!existsSync(".next/BUILD_ID")) throw new Error("No production build. Run: npm run build:web");
   const target = loadTestDatabaseTarget();

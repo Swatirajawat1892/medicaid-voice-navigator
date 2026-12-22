@@ -8,7 +8,7 @@ import { messages, reviewReason } from "./messages";
 import { StatusPill } from "./StatusPill";
 import type { Application } from "./use-application";
 
-const spelled = (name: string) => [...name].map((c) => (c === " " ? "space" : c.toUpperCase())).join(" - ");
+export const spelled = (name: string) => [...name].map((c) => (c === " " ? "space" : c.toUpperCase())).join(" - ");
 
 /** Who or what the answer is about. Always shown, so an answer can't land on the wrong person unnoticed. */
 export function Subject({ app, field }: { app: Application; field: FieldView }) {

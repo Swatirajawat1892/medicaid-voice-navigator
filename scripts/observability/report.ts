@@ -1,10 +1,11 @@
 // Prints estimated costs and the application's own metrics from the running Mastra server. Only reads. Studio's Metrics page only shows Mastra's automatic ones.
-// Usage: npm run obs:report [-- --hours=24] [--cost] [--sessions-per-month=100] [--session=ID|latest]
+// Usage: npm run obs:report [-- --hours=24] [--cost] [--calls] [--sessions-per-month=100] [--session=ID|latest]
+//   --calls: one line per call, your own calls apart from automated tests.
 //   --cost: costs only. --session: one call in detail, also one recorded before costs were.
 import { analyse, analysisText, repliesFrom, whatIf } from "../../src/cost/analysis";
 import { paidLedgerFile, readLedger } from "../../src/cost/budget";
 import { loadPrices } from "../../src/cost/pricing";
-import { costReport, money, paidTestUsd, sessionFrom } from "../../src/cost/report";
+import { callsTable, costReport, money, paidTestUsd, sessionFrom } from "../../src/cost/report";
 import { METRICS, type MetricName } from "../../src/observability/metrics";
 
 const api = `${process.env.MASTRA_BASE_URL ?? "http://localhost:4111"}/api/observability`, base = `${api}/metrics`;
@@ -49,6 +50,10 @@ const round = (n: number | null, digits = 2) => (n === null ? "-" : String(Math.
 try {
   if (only) {
     await oneCall(only);
+    process.exit(0);
+  }
+  if (process.argv.includes("--calls")) {
+    console.log(`CALLS, last ${hours} hours. ESTIMATES from list prices and the provider's token counts, not the bill.\n${callsTable((await sessions()).map(sessionFrom))}`);
     process.exit(0);
   }
   console.log(`${costReport((await sessions()).map(sessionFrom), { title: `COST OF VOICE SESSIONS, last ${hours} hours`, sessionsPerMonth: perMonth, paidTests: paidTestUsd(readLedger(paidLedgerFile()), since) })}\n`);

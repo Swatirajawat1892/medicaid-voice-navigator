@@ -1,52 +1,26 @@
 import { describe, expect, it } from "vitest";
 import type { ApplicationCommand } from "@/core/application/commands";
-import type { ApplicationView } from "@/core/application/view";
-import { confirmationPlan } from "@forms/ohio-medicaid/2025-11/confirmation";
 import { syntheticHousehold } from "@forms/ohio-medicaid/2025-11/synthetic-application";
-import { auditEntry } from "@/server/applications/audit";
-import { acceptedKinds, createJudge, type HistoryEvent, mustStop, notShown, reconcileUsage, type Scenario, SCENARIOS, usageNumbers } from "../../scripts/testing/live-scenarios.mjs";
-import { type MemoryApplication, memoryApplication } from "../voice/talk";
-import { type SimulatedCall, simulatedCall } from "./simulated-call";
+import { acceptedKinds, createJudge, mustStop, notShown, reconcileUsage, SCENARIOS, usageNumbers } from "../../scripts/testing/live-scenarios.mjs";
+import { memoryApplication } from "../voice/talk";
+import { historyOf, play } from "./play";
+import type { SimulatedCall } from "./simulated-call";
 
 /**
  * TASK-COST-002.1. The dialogues of the live check with a MOCKED provider, judged by the same functions. They show that
  * the server does the right thing when the model does. They say nothing about the real model or about OpenAI.
  */
 type Name = keyof typeof SCENARIOS;
-/** The history as the database keeps it (application_events), written by the same function. */
-const historyOf = (app: MemoryApplication): HistoryEvent[] => app.s.log.map((x) => { const e = auditEntry(x.command, x); return { type: e.eventType, fieldId: e.fieldId, recordId: e.recordId, revision: x.revision }; });
-interface Result { t: SimulatedCall; before: ApplicationView; log: { say: string; wrong: string[]; sees: string[] }[] }
-async function play(scenario: Scenario, o: Parameters<typeof simulatedCall>[0] = {}): Promise<Result> {
-  const app = memoryApplication(scenario.start === "example" ? syntheticHousehold().scenario.state : undefined);
-  await scenario.setup({ view: async () => app.view(), command: async (c: ApplicationCommand) => app.onScreen(c) });
-  const before = app.view(), judge = createJudge(scenario, before), t = await simulatedCall({ context: "bounded", plan: confirmationPlan, app, ...o }), log: Result["log"] = [];
-  await t.replies(t.line());
-  for (const step of scenario.steps) {
-    await t.says(step.say);
-    const sees = [t.last().sees.map((i) => i.kind).join("+")], model = [...(step.model ?? [])];
-    while (t.last().toolChoice !== "none" && model.length) {
-      const [name, args] = model.shift()!;
-      await t.replies(null, { tool: [name, typeof args === "function" ? (args as (i: string) => unknown)(t.last().instructions) : args] });
-      sees.push(t.last().sees.map((i) => i.kind).join("+"));
-    }
-    await t.replies(spoken(t));
-    log.push({ say: step.say, wrong: judge.step(step, app.view(), historyOf(app)), sees });
-  }
-  return { t, before, log };
-}
-/** What an assistant that follows its instructions says. Some instructions have no given sentence. */
-function spoken(t: SimulatedCall): string {
-  const now = t.now();
-  if (now.includes('"')) return t.line();
-  return now.startsWith("Ask ") ? `${now.slice(4).split(".")[0]!}?` : `${/^Question: (.*?)(?: \(optional\))?$/m.exec(t.last().instructions)?.[1] ?? "Could you say that again?"}`;
-}
 const timeline = (t: SimulatedCall) => (t.c as unknown as { timeline: { kind: string }[] }).timeline;
 
 describe.each(Object.keys(SCENARIOS) as Name[])("%s", (name) => {
   const scenario = SCENARIOS[name];
   it.each(["bounded", "full"] as const)("%s: after every step exactly the right answers are saved", async (context) => {
-    const { log } = await play(scenario, { context });
+    const { log, result, error } = await play(scenario, { context });
+    expect(error).toBeNull();
     expect(log.filter((x) => x.wrong.length)).toEqual([]);
+    expect(result).toMatchObject({ finished: true, steps: scenario.steps.length, repeats: 0, denials: 0, saves: [], missing: [], transient: [], problems: [] });
+    expect(result.accuracy.correct).toBe(result.accuracy.expected);
   });
   it("bounded: needs no fallback, and names every kind of item it is there to check", async () => {
     const { t } = await play(scenario);
@@ -54,7 +28,7 @@ describe.each(Object.keys(SCENARIOS) as Name[])("%s", (name) => {
     expect(Math.max(...t.requests.map((r) => r.inputText + r.inputAudio))).toBeLessThan(2_500);
   });
   it("is short enough for its time limit, and ends with a confirmation", () => {
-    const words = scenario.steps.reduce((n, s) => n + s.say.split(" ").length, 0);
+    const words = scenario.steps.reduce((n, s) => n + `${s.say ?? ""} ${s.cut ?? ""}`.split(" ").length, 0);
     expect(words / 2.5 + scenario.steps.length * 14 + 14).toBeLessThan(scenario.minutes * 60);
     expect(scenario.steps.at(-1)!.confirmed?.length).toBeGreaterThan(0);
   });

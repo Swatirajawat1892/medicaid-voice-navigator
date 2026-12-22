@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
-import { LOCAL_ONLY, localOnly, startTestServer } from "./_test-server.mjs";
+import { LOCAL_ONLY, localOnly, startTestServer, WALKTHROUGH_PORT } from "./_test-server.mjs";
 
 const SHOTS = process.argv.find((a) => a.startsWith("--shots="))?.slice(8);
 const CHROME = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? (process.platform === "win32" ? "C:/Program Files/Google/Chrome/Application/chrome.exe" : "/usr/bin/google-chrome");
@@ -18,7 +18,7 @@ const docker = (...args) => {
 const check = (ok, what) => { if (!ok) throw new Error(what); };
 const step = (what) => console.log(`PASS ${what}`);
 
-const server = await startTestServer(3056);
+const server = await startTestServer(WALKTHROUGH_PORT);
 const browser = localOnly(await chromium.launch({ executablePath: CHROME, headless: true, args: LOCAL_ONLY }));
 const context = await browser.newContext({ viewport: { width: 1180, height: 820 } });
 const page = await context.newPage();
@@ -32,7 +32,11 @@ const on = (p) => {
   const saved = () => p.locator(".save.saved").waitFor();
   return {
     main, saved,
-    nav: (name) => p.getByRole("navigation").getByRole("button", { name }).click(),
+    nav: async (name) => {
+      const title = main.locator(".section h2").getByRole("button", { name });
+      if ((await title.count()) === 0) await p.getByRole("group", { name: "View" }).getByRole("button", { name: "All sections" }).click();
+      if ((await title.getAttribute("aria-expanded")) === "false") await title.click();
+    },
     ask: (text) => main.getByRole("heading", { level: 2 }).first().filter({ hasText: text }).waitFor({ timeout: 8000 }),
     choose: async (label) => { await main.getByLabel(label, { exact: true }).check(); await main.getByRole("button", { name: /^Confirm: / }).click(); await saved(); },
     type: async (value) => { await main.getByRole("textbox").fill(value); await main.getByRole("button", { name: "Check my answer" }).click(); await main.getByRole("button", { name: "Yes, confirm" }).click(); await saved(); },
