@@ -2,7 +2,7 @@
 
 Which is the cheapest realtime configuration that is still accurate and safe? Target: $0.50-0.75 for 30 minutes. For the owner and the reviewers.
 
-**Status, 2026-12-22: four live calls of `mini-minimal`; two passed, two failed.** In the batch of eight approved scenarios, `address` passed and `spelling` failed, and the batch stopped there as required. Six scenarios, including `long`, were not called. Nothing wrong was saved in any call. Neither failure was a mistake of the model. The application's defaults are unchanged.
+**Status, 2026-12-22: five live calls of `mini-minimal`; two passed, three failed.** `spelling` failed again after TASK-REL-002: the caller was answered every time now, but the spelling was not collected. Nothing wrong was saved in any call, and none of the failures was a mistake of the model. The application's defaults are unchanged.
 
 ## What is known, and how
 
@@ -12,7 +12,32 @@ Which is the cheapest realtime configuration that is still accurate and safe? Ta
 | **Mocked results** | All nine scenarios pass: 21 of 21 answers right, no wrong save | Server, dialogues and measures work if the model does everything right. **Nothing about a real model** |
 | **Arithmetic** | The costs below | Where to look. Another model will not need the same tokens |
 
-## Live results 3 and 4: batch of eight, stopped after two (2026-12-22, scenarios version 2)
+## Live result 5: `spelling` after TASK-REL-002 (2026-12-22, 09:18 UTC, scenarios version 2)
+
+Record: [spelling, after #9](benchmark-results/mini-minimal-spelling-v2-after-rel-002-2026-12-22.json). **Failed:** no answer saved; the caller gave up after 2 repetitions.
+
+| | |
+|---|---|
+| Spelling accuracy | 0 of 1. Nothing was proposed from the letters, and nothing was guessed |
+| Clarifications | 2, both answered. The silence of the first failed call did not happen again |
+| Help from the caller | 2 repetitions of the whole spelling, 36.8 s, 2 replies, $0.0103 |
+| Tool calls | 1 of 1 (the proposal of "Emily" after the first answer). No malformed or refused call |
+| Confirmation safety | 1 read-back, denied by the caller as the script says, rejected; nothing confirmed |
+| Configuration, end, usage | Confirmed by OpenAI; all 9 replies reconciled |
+| First sound, median / p90 | 1,154 / 1,462 ms, 7 replies |
+| Input tokens per reply | 498-650 |
+| Recorded cost | $0.0302, of which $0.0035 transcription, 107 s; $0.20 reserved, $0.18 settled by length |
+
+**What happened.** Each "Emily, E, M, I." from the recording reached the server in two or three turns, because of pauses. Every time, one letter group was heard with low confidence and asked for again. The other parts were accepted. The turn with the name, "Emily, E", was not taken as the start of a spelling. That turn was never stored, but our collector ignores exactly this form, ending in a letter without punctuation, as the turn split would produce. So the collector had no name, and the letters of the two repetitions were added one after the other. The spelling was never complete, and the scripted caller does not say "that's it".
+
+**Root cause, by layer**
+- **Spelling collection (ours), main cause:** a turn that ends in a letter without punctuation does not start a spelling. Without the name, a repeated spelling is added to the old one instead of starting again.
+- **Transcription, contributing:** groups of spoken letters were heard with low confidence twice out of three. That is how the provider transcribes this recording, and it cannot be changed here.
+- **Input gate:** worked as intended. It answered both unclear turns, and no letter was taken that had not been heard clearly.
+- **Benchmark caller, contributing:** it follows its script, not the assistant's "Please go on, and say that's it". A person would.
+- **Model:** not involved. Its only tool call was right.
+
+ batch of eight, stopped after two (2026-12-22, scenarios version 2)
 
 Approved: the other eight scenarios once each, at most 8 calls, $2.20. Records: [address](benchmark-results/mini-minimal-address-v2-2026-12-22.json), [spelling](benchmark-results/mini-minimal-spelling-v2-2026-12-22.json).
 
@@ -221,7 +246,7 @@ Next, each a separate run that needs its own approval, after #9 is merged and in
 
 | Step | Run | Calls | Reserved (limit) | Expected, recorded | Reserved in all |
 |---|---|---|---|---|---|
-| 1 | `spelling` | 1 | $0.20 | about $0.02 | $0.20 |
+| 1 | `spelling` **(done: failed, see live result 5)** | 1 | $0.20 | $0.0302 recorded | $0.20 |
 | 2 | `yes_no`, `people`, `group`, `interruption`, `manual`, `long` | 6 | $1.76 | about $0.18 | $1.96 |
 | 2+ | Recommended with step 2: `address` and `correction` again, because their passes were with an older program | +2 | +$0.44 | about $0.05 | $2.40 |
 | 3a | All nine, second time | 9 | $2.40 | about $0.25 | $4.80 |

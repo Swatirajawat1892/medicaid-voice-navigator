@@ -1302,3 +1302,7 @@ Unchanged: what the gate rejects as noise, silence, coughs, clicks and phantom p
 **Tests:** written first; 7 of 22 failed before the change, among them the replay of the failed call in both context modes. After the final review 1,570 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint and both builds: pass. Live tests: none. API spend: $0.
 
 **Not shown:** real speech. Whether the transcriber hears spelled letters well enough, and whether three unclear replies are pleasant, needs a live call and a person.
+
+### TASK-COST-003, live `spelling` after TASK-REL-002 — 2026-12-22
+
+Approved: one call, $0.20. **Failed:** 0 of 1 answers, nothing wrong saved, $0.0302 recorded. Both unclear turns were answered. The spelling was not collected because a turn ending in a letter without punctuation ("Emily, E") does not start one, and letter groups were transcribed with low confidence. The model was not involved. Details in MODEL_BENCHMARKING.md, live result 5. No other call was made.
