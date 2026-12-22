@@ -1256,3 +1256,20 @@ Unchanged: what the gate rejects as noise, silence, coughs, clicks and phantom p
 **Tests:** written first; 7 of 22 failed before the change, among them the replay of the failed call in both context modes. After the final review 1,570 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint and both builds: pass. Live tests: none. API spend: $0.
 
 **Not shown:** real speech. Whether the transcriber hears spelled letters well enough, and whether three unclear replies are pleasant, needs a live call and a person.
+
+## 2026-12-22 — TASK-REL-003 The life of a spelled name — implemented on `feature/spelling-lifecycle`, awaiting review
+
+**Root cause** of the second live spelling failure (#7, live result 5): a turn that ended in a letter without punctuation ("Emily, E") did not start a spelling. So the spelling had no name and no length, and the caller's repetitions were added to the old letters. A part that was unclear was simply missing, and the whole question was asked again.
+
+| Before | Now |
+|---|---|
+| Punctuation decided whether a turn started a spelling | Letters alone, or a name followed by letters that begin with its first letter: "Emily E", "Emily, E,", "Emily, spelled E M", "her name is Emily, E M I", "E. M. I.", "E-M-I-L-Y", "Em" next to single letters. Not "Emily, I think" or "E as in Edward" |
+| An unclear group of letters was lost, and the whole name was asked for again | It is a gap at its place: "Sorry, I didn't catch those letters. I have E. Which letters come after E?" Letters said before that question was heard go after the gap; letters said after it fill it. Repeating the letters around the gap fills nothing |
+| A doubtful letter made the whole name fail at the end | "I'm not sure about the fourth letter. Which letter is fourth?" The next letter replaces exactly that one |
+| Repetitions were appended | The name said again starts over, as does "start over". The whole spelling again replaces it. An overlap ("E, M, I" then "I, L, Y") is merged only if the name's length proves it; too many letters: "Please spell it again from the start." Without a name, letters stay as said ("Lulu", "Anna") |
+| Every turn was acknowledged with the full instructions | The first time "Got it: E. Please go on ..."; then only the letters, with a reminder every fourth time |
+| No limit | 40 letters or 30 turns, then the screen |
+
+Unchanged: person, field and change isolation; grounding of the whole spelling, letter by letter; read-back and confirmation; revisions; the input gate's rules. No additional model call.
+
+**Tests:** `tests/voice/spelling-lifecycle.test.ts`: 26 forms that are or are not spelling, 8 splits of the same name in both context modes, an interrupted acknowledgement, gaps, doubtful letters, too few and too many letters, 10 restarts, repetitions and corrections, limits. Also both failed live calls, replayed from their recorded turn splits, gate decisions and timing; transcripts are not stored, so they are reconstructed, with and without punctuation. The second call now ends with the name read back on the caller's third try, and never asks for the whole name again. 1,641 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint, both builds: pass. Live tests: none. API spend: $0.

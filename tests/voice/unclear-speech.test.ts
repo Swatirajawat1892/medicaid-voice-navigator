@@ -57,7 +57,7 @@ describe.each(CONTEXT_MODES)("the failed spelling call of 2026-12-22, replayed (
     expect(decided(t).reason).not.toMatch(/clarify_limit/);
     expect(replies(t)).toBe(before + 1);
     expect(t.line()).toMatch(/still/i);
-    expect(t.line()).toMatch(/type it on screen|spell/i);
+    expect(t.line()).toMatch(/on screen|spell/i);
     // Nothing was guessed from unsure letters.
     expect(app.answer("applicant.first_name")).toMatchObject({ candidate: null, confirmed: null });
   });
