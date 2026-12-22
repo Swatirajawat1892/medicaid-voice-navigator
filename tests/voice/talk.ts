@@ -4,7 +4,7 @@ import { ExecutionContext } from "@/core/application/execution-context";
 import { type ApplicationView, projectApplication } from "@/core/application/view";
 import { createFormState, type FormState, getAnswer } from "@/core/form-engine";
 import type { UtteranceTurn } from "@/core/harness/confirmation-evidence";
-import { ApplicationConversation, type ApplicationPort, type ConversationEvent, type Reply } from "@/core/voice/conversation";
+import { ApplicationConversation, type ApplicationPort, type ConversationDeps, type ConversationEvent, type Reply } from "@/core/voice/conversation";
 import type { ConfirmationPlan } from "@/core/voice/policy";
 import type { ContextMode } from "@/core/voice/selection";
 import { ohioMedicaidRegistry as reg } from "@forms/ohio-medicaid/2025-11";
@@ -59,10 +59,10 @@ export function memoryApplication(initial: FormState = createFormState(reg)) {
 export type MemoryApplication = ReturnType<typeof memoryApplication>;
 
 /** SYNTHETIC. A conversation with a scripted assistant that says exactly what its instructions ask for. */
-export async function talk(app: MemoryApplication = memoryApplication(), plan?: ConfirmationPlan, o: { context?: ContextMode } = {}) {
+export async function talk(app: MemoryApplication = memoryApplication(), plan?: ConfirmationPlan, o: { context?: ContextMode; sameAnswers?: ConversationDeps["sameAnswers"] } = {}) {
   const events: ConversationEvent[] = [];
   const call = `call ${randomUUID()}`; // every call has its own binding
-  const c = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, record: (e) => events.push(e), commandId: (a) => commandIdFor(call, a), ...(plan ? { plan } : {}), context: o.context ?? testContext });
+  const c = await ApplicationConversation.open({ registry: reg, port: app.port, phrases: spokenChoices, record: (e) => events.push(e), commandId: (a) => commandIdFor(call, a), ...(plan ? { plan } : {}), ...(o.sameAnswers ? { sameAnswers: o.sameAnswers } : {}), context: o.context ?? testContext });
   const turns: UtteranceTurn[] = [];
   let replies = 0;
   let calls = 0;

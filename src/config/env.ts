@@ -58,6 +58,10 @@ const EnvSchema = z.object({
   // Saved applications: "grouped" reads a few related answers back together
   // (forms/.../confirmation.ts), "immediate" each one on its own.
   VOICE_CONFIRMATION: z.enum(["grouped", "immediate"]).default("grouped"),
+  // Saved applications: "answer" saves a clear, grounded yes or no to an ordinary
+  // yes/no question without reading it back (forms/.../confirmation.ts lists the
+  // ones that are always read back); "read_back" reads every answer back.
+  VOICE_YES_NO: z.enum(["read_back", "answer"]).default("read_back"),
   // Saved applications, EXPERIMENTAL (TASK-COST-002): "bounded" sends each reply
   // only the parts of the conversation it needs; "full" all of it, as before.
   VOICE_CONTEXT: z.enum(CONTEXT_MODES).default("full"),
@@ -66,6 +70,9 @@ const EnvSchema = z.object({
   // Local diagnostics: a folder for one file per ended voice session (timings,
   // gate decisions, token probabilities). Never words, answers or names. Unset: none.
   VOICE_DIAGNOSTICS_DIR: z.string().min(1).optional(),
+  // SYNTHETIC DEMO ONLY: a folder for one local transcript file per call (what was
+  // said, and why answers were taken or refused). Set by the demo launcher; unset: none.
+  VOICE_TRANSCRIPTS_DIR: z.string().min(1).optional(),
   // Mastra model-router ID for the Studio text agent.
   MASTRA_AGENT_MODEL: z.string().regex(/^openai\/[a-z0-9.-]+$/).default("openai/gpt-5.4-mini"),
 }).refine((e) => !(e.VOICE_INPUT_GATE === "guarded" && e.OPENAI_TRANSCRIPTION_MODEL === "off"), {
@@ -124,6 +131,7 @@ export function describeEnv(env: AppEnv) {
     transcriptWaitMs: env.VOICE_TRANSCRIPT_WAIT_MS,
     interruption: env.VOICE_INTERRUPTION,
     confirmation: env.VOICE_CONFIRMATION,
+    yesNo: env.VOICE_YES_NO,
     context: env.VOICE_CONTEXT,
     agentModel: env.MASTRA_AGENT_MODEL,
     appBuild: APP_BUILD,

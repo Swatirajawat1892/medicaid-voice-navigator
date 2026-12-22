@@ -116,11 +116,12 @@ describe("repeated unclear speech", () => {
       lines.push(t.line());
       await t.replies(t.line());
     }
-    expect(lines[0]).toMatch(/^Sorry, I didn't catch that\./);
+    // The question was heard to the end: the first time a short request is enough (manual call of 2026-12-22).
+    expect(lines[0]).toBe("Sorry, I didn't catch that. Could you say that again?");
     expect(lines[1]).toMatch(/still/i);
     expect(lines[1]).toMatch(/screen/);
     expect(lines[2]).toMatch(/screen/);
-    for (const l of lines) expect(l).toMatch(/first name/i); // the same question, every time
+    for (const l of lines.slice(1)) expect(l).toMatch(/first name/i); // then the same question, every time
     const before = replies(t);
     await t.says("Emily.", { p: UNSURE });
     expect(decided(t)).toMatchObject({ status: "rejected", reason: "clarify_limit:low_confidence" });
@@ -205,10 +206,12 @@ describe("nothing else changes", () => {
     await t.says("Emily, E, M, I, L, Y.");
     await t.replies(null, { tool: ["propose_answer", { value: "Emily" }] });
     await t.replies(t.line());
-    for (const p of [UNSURE, UNSURE]) {
+    for (const [n, p] of [UNSURE, UNSURE].entries()) {
       await t.says("Yes, that's correct.", { p });
       expect(app.answer("applicant.first_name").confirmed).toBeNull();
-      expect(t.line()).toContain("E-M-I-L-Y");
+      // The read-back was heard to the end: first a short request, then the read-back again.
+      if (n === 0) expect(t.line()).toBe("Sorry, I didn't catch that. Could you say that again?");
+      else expect(t.line()).toContain("E-M-I-L-Y");
       await t.replies(t.line());
     }
     await t.says("Yes, that's correct.");

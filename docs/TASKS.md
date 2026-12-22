@@ -201,5 +201,14 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] **Owner: manual test (docs/DEMO.md checklist).** Then decide about merging.
 - Paused by the owner: automated paid benchmarking, spelling improvements.
 
+## TASK-UX-001 — Fixes from the first manual call (P0) — implemented 2026-12-22 on `feature/demo-call-ux`
+- [x] Streamlined yes/no (`VOICE_YES_NO=answer`, on in the demo launcher; default `read_back`). Always read back: forms/.../confirmation.ts `READ_BACK_ALWAYS`.
+- [x] Email said in pieces, spelled, with digits or "at the rate"; split by a pause.
+- [x] A reply waits 1.5 s for the rest of a phone number or email address (at most 3 times in a row).
+- [x] Person 1's name from Step 1 once the contact is confirmed to be listed first.
+- [x] First unclear reply: a short request instead of the whole question.
+- [x] Local transcript per demo call (`VOICE_TRANSCRIPTS_DIR`, demo launcher only).
+- [ ] **Owner: manual retest (docs/DEMO.md checklist).**
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

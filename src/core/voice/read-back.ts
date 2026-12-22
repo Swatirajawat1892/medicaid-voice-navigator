@@ -195,8 +195,9 @@ export function saysBack(transcript: string, r: ReadBack): boolean {
       return digits(said) === digits(r.display);
     }
     case "email": {
+      // Read out in pieces ("s one smith at example dot org") it has more than one reading; the value must be one of them.
       const heard = readEmails(said);
-      return heard.length === 1 && heard[0] === r.display.toLowerCase();
+      return heard.includes(r.display.toLowerCase());
     }
     case "enum": case "multi_select": {
       // Exactly these choices. "Male or female?" names the value too, but asks instead of reading back.

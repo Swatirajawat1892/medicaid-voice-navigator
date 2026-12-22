@@ -53,6 +53,9 @@ export class ApplicationBackend implements ConversationBackend {
     });
   }
 
+  waitsForMore(turns: UtteranceTurn[]): string | null {
+    return this.deps.conversation.waitsForMore(turns);
+  }
   expectsSpelling(): boolean {
     return this.deps.conversation.expectsSpelling();
   }

@@ -331,13 +331,82 @@ export function readPhoneDigits(text: string): string {
   return readDigits(out.join(" "));
 }
 
-/** An address as written ("a.b@example.org") or spoken ("a dot b at example dot org"). */
+/**
+ * Every address the words can mean, written ("a.b@example.org") or spoken in
+ * pieces: "s one smith at example dot org", "S-M-I-T-H at example.org", "smith
+ * at the rate example dot com". Several readings when the words allow several
+ * ("one" can be "1" or the word); the grounding takes an address only if the
+ * model heard one of them. Words in front ("my email is") are not part of it.
+ */
 export function readEmails(text: string): string[] {
   const written = [...text.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g)].map((m) => m[0].toLowerCase().replace(/\.$/, ""));
   if (written.length) return unique(written);
-  const t = ` ${text.toLowerCase().replace(/[,;!?]/g, " ").replace(/\.(?=\s|$)/g, " ").replace(/\s+/g, " ").trim()} `;
-  const m = / ((?:[a-z0-9._-]+(?: (?:dot|underscore|dash|hyphen) )?)+) at ([a-z0-9-]+(?:(?: dot |\.)[a-z0-9-]+)+) /.exec(t);
-  if (!m) return [];
-  const join = (s: string) => s.replace(/ dot /g, ".").replace(/ underscore /g, "_").replace(/ (?:dash|hyphen) /g, "-").replace(/ /g, "");
-  return [`${join(m[1]!)}@${join(m[2]!)}`];
+  const t = text.toLowerCase()
+    .replace(/\bat the rate(?: of)?\b|\bat (?:sign|symbol)\b/g, " at ")
+    .replace(/[,;!?"“”]/g, " ")
+    // A dot inside a word is part of it ("gmail.com", "j.smith"); at the end it ends the sentence.
+    .replace(/\.(?=\s|$)/g, " ");
+  const tokens = t.split(/\s+/).filter(Boolean);
+  // The last "at" that is followed by a domain: "I'm at home" has none.
+  for (let at = tokens.length - 1; at > 0; at--) {
+    if (tokens[at] !== "at") continue;
+    const domain = readDomain(tokens.slice(at + 1));
+    if (!domain) continue;
+    let local = tokens.slice(0, at);
+    // "My email address is", "it's", "sure, it's": words in front of the address.
+    while (local.length > 0 && EMAIL_LEAD.has(local[0]!.replace(/[’']/g, ""))) local = local.slice(1);
+    if (local.length === 0 || local.length > MAX_EMAIL_PIECES) return [];
+    return unique(localReadings(local).filter((l) => /^[a-z0-9][a-z0-9._%+-]*$/.test(l) && !/\.\.|\.$/.test(l)).map((l) => `${l}@${domain}`));
+  }
+  return [];
+}
+
+const EMAIL_LEAD = new Set(["my", "email", "e-mail", "mail", "address", "is", "its", "it", "thats", "that", "sure", "yes", "yeah", "okay", "ok", "so", "um", "uh", "well", "the", "and"]);
+/** More words than this before "at" is a sentence, not an address. */
+const MAX_EMAIL_PIECES = 16;
+const SEPARATORS: Record<string, string> = { dot: ".", period: ".", point: ".", underscore: "_", dash: "-", hyphen: "-" };
+
+/** "example dot org", "example.org", "g mail dot com". Null: no domain with a dot. */
+function readDomain(tokens: readonly string[]): string | null {
+  let out = "", dots = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const w = tokens[i]!;
+    if (w === "dot") {
+      const next = tokens[i + 1];
+      if (!next || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(next)) return null;
+      out += `.${next}`;
+      dots++;
+      i++;
+      continue;
+    }
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(w)) break;
+    // A word after the domain was complete ("... dot com please") ends it.
+    if (dots > 0 || (out.includes(".") && !w.includes("."))) break;
+    out += w;
+    if (w.includes(".")) dots++;
+  }
+  return dots > 0 && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(out) ? out : null;
+}
+
+/** The part before "at", piece by piece. Number words give two readings: digits and the words themselves. */
+function localReadings(pieces: readonly string[]): string[] {
+  const asDigits: string[] = [], asWords: string[] = [];
+  for (let i = 0; i < pieces.length; i++) {
+    const w = pieces[i]!;
+    const times = w === "double" ? 2 : w === "triple" ? 3 : 1;
+    const x = times > 1 ? pieces[++i] : w;
+    if (x === undefined) return [];
+    if (Object.hasOwn(SEPARATORS, x)) {
+      asDigits.push(SEPARATORS[x]!);
+      asWords.push(SEPARATORS[x]!);
+      continue;
+    }
+    // "J-O-H-N" is spelled; "mary-jane" keeps its dash.
+    const parts = x.split("-");
+    const piece = parts.length > 1 && parts.every((p) => p.length === 1) ? parts.join("") : x;
+    const digit = Object.hasOwn(UNITS, piece) && UNITS[piece]! < 10 && piece !== "oh" ? String(UNITS[piece]) : piece;
+    asDigits.push(digit.repeat(times));
+    asWords.push(piece.repeat(times));
+  }
+  return unique([asDigits.join(""), asWords.join("")]);
 }

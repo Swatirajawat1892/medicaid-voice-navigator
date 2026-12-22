@@ -52,6 +52,8 @@ export interface ConversationBackend {
   /** `unclear`, for "clarify": how many unclear turns in a row this is, and whether no further one will be answered. */
   planResponse(kind: ResponseKind, turns: UtteranceTurn[], unclear?: Unclear): ResponsePlan | Promise<ResponsePlan>;
   onResponseStarted?(responseId: string, basisTurn: number): void;
+  /** The user stopped in the middle of a phone number or email address: wait a moment for the rest before replying. */
+  waitsForMore?(turns: UtteranceTurn[]): string | null;
   /** A name is being spelled: the input gate takes "M." for a letter. */
   expectsSpelling?(): boolean;
   /** What is being asked about now: question, person and a change being asked for. Unclear turns are counted for one of these. */
