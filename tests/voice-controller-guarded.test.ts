@@ -130,13 +130,22 @@ describe("guarded input gate (VoiceSessionController)", () => {
     expect((await h.state()).answers[FIRST_NAME]!.status).toBe("proposed");
   });
 
-  it("never asks to clarify twice in a row (second unclear turn is rejected silently)", async () => {
+  it("asks again for short unclear speech, at most three times in a row (TASK-REL-002); longer unclear speech in a row is the room", async () => {
     const h = await harness();
-    await h.userSays("u1", "Yes, that's right.", { min: 0.05 });
-    await h.respond("r1", [h.say("Sorry, I didn't catch that.")]);
-    await h.userSays("u2", "No, that's right.", { min: 0.05 });
-    expect(h.turn("u2")).toMatchObject({ decision: "rejected", reason: "clarify_limit:low_confidence" });
-    expect(h.creates()).toHaveLength(1);
+    for (const [i, id] of ["u1", "u2", "u3"].entries()) {
+      await h.userSays(id, "No, that's right.", { min: 0.05 });
+      expect(h.turn(id)).toMatchObject({ decision: "clarify" });
+      expect(h.creates()).toHaveLength(i + 1);
+      await h.respond(`r${i + 1}`, [h.say("Sorry, I didn't catch that.")]);
+    }
+    await h.userSays("u4", "No, that's right.", { min: 0.05 });
+    expect(h.turn("u4")).toMatchObject({ decision: "rejected", reason: "clarify_limit:low_confidence" });
+    expect(h.creates()).toHaveLength(3);
+    const k = await harness();
+    await k.userSays("k1", "No, that's right.", { min: 0.05 });
+    await k.respond("q1", [k.say("Sorry, I didn't catch that.")]);
+    await k.userSays("k2", "Did you remember to call your sister about the dinner on Sunday evening?", { min: 0.05 });
+    expect(k.turn("k2")).toMatchObject({ decision: "rejected", reason: "clarify_limit:low_confidence" });
   });
 
   it.each([

@@ -162,5 +162,13 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] The failed call of 2026-12-17 replayed with eight kinds of malformed arguments, with full and with bounded context.
 - [ ] **Owner: review and merge.** Not shown: how a real model and real speech behave with it.
 
+## TASK-REL-002 — Unclear speech is answered, not dropped (P0) — implemented 2026-12-22, awaiting review
+- [x] The failed spelling call of the live benchmark replayed for free; it failed before the change, in both context modes.
+- [x] Up to three unclear turns in a row are answered, each with a little more help; the second and third offer the screen. Then the assistant waits.
+- [x] Long unclear speech in a row (television, talk in the room) is still not answered; a sentence of unsure words is never taken as an answer.
+- [x] Review: a name can be spelled one letter at a time, over any number of turns, with corrections ("No, N."), for one question of one person only; nothing is guessed.
+- [x] Review: the limit of unclear replies counts per question, person and change; an answer on screen starts it again, an unrelated change does not.
+- [ ] **Owner: review and merge.** Then the live plan in docs/MODEL_BENCHMARKING.md (PR #7).
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

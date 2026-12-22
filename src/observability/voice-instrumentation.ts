@@ -152,10 +152,10 @@ export class VoiceRecorder implements VoiceTelemetry {
 
   /** Times planning and tool calls at the interface between the voice controller and what the conversation is about. */
   backend<T extends object>(backend: T): T {
-    type Any = { planResponse(kind: string, turns: { userTurnSeq: number }[]): unknown; execute(call: { name: string; callId: string; responseId: string }): unknown; onApplicationChanged?(): unknown };
+    type Any = { planResponse(kind: string, turns: { userTurnSeq: number }[], ...more: unknown[]): unknown; execute(call: { name: string; callId: string; responseId: string }): unknown; onApplicationChanged?(): unknown };
     const inner = backend as unknown as Any;
     return intercept(backend, {
-      planResponse: ((kind: string, turns: { userTurnSeq: number }[]) => {
+      planResponse: ((kind: string, turns: { userTurnSeq: number }[], ...more: unknown[]) => {
         let op: Operation | null = null;
         let turn: Turn | null = null;
         quietly(this.signals, () => {
@@ -164,7 +164,7 @@ export class VoiceRecorder implements VoiceTelemetry {
           op = this.open(turn, turn.op.child("harness.plan_reply", { trigger: kind }));
           this.planned = null;
         });
-        const result = this.within(op, () => inner.planResponse(kind, turns), kind);
+        const result = this.within(op, () => inner.planResponse(kind, turns, ...more), kind);
         watch(result, () => this.close(turn, op), (e) => this.close(turn, op, (e as { name?: string })?.name === "AccessEndedError" ? "ACCESS_ENDED" : "INTERNAL_ERROR"));
         return result;
       }) as never,

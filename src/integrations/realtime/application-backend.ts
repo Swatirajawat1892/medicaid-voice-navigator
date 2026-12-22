@@ -1,12 +1,11 @@
 import type { UtteranceTurn } from "../../core/harness/confirmation-evidence";
 import type { ResponseRecord } from "../../core/harness/voice-turn-tracker";
 import { AccessEndedError, type ApplicationConversation, type Reply } from "../../core/voice/conversation";
-import type { BackendCall, BackendResult, ConversationBackend, ResponseKind, ResponsePlan } from "./conversation-backend";
+import type { BackendCall, BackendResult, ConversationBackend, ResponseKind, ResponsePlan, Unclear } from "./conversation-backend";
 
 /** Far more than one or two sentences: only stops a reply that does not end. */
 const MAX_SPOKEN_TOKENS = 900;
-/** Said before the question again: unclear audio was discarded, or noise cut the assistant off. */
-const UNCLEAR = "Sorry, I didn't catch that.";
+/** Said before the question again: noise cut the assistant off. Unclear speech: see ApplicationConversation.unclear. */
 const NOISE = "Let me say that again.";
 /** Session defaults. Every reply carries its own instructions and tools; without them the assistant must not act. */
 export const APPLICATION_SESSION_INSTRUCTIONS = "You are the Medicaid Application Navigator, an AI assistant in a synthetic demo. Follow the instructions that come with each reply. Without them, only say that you are getting ready. Never ask for Social Security or other ID numbers.";
@@ -32,11 +31,11 @@ export class ApplicationBackend implements ConversationBackend {
     return this.deps.conversation.revision;
   }
 
-  planResponse(kind: ResponseKind, turns: UtteranceTurn[]): Promise<ResponsePlan> {
+  planResponse(kind: ResponseKind, turns: UtteranceTurn[], unclear?: Unclear): Promise<ResponsePlan> {
     const c = this.deps.conversation;
     return this.exclusive(async () => {
       try {
-        const r: Reply = await (kind === "greeting" ? c.greeting() : kind === "clarify" ? c.repeat(UNCLEAR) : kind === "resume" ? c.repeat(NOISE) : kind === "continuation" ? c.continue(turns) : c.respond(turns));
+        const r: Reply = await (kind === "greeting" ? c.greeting() : kind === "clarify" ? c.unclear(unclear ?? { attempt: 1, last: false }) : kind === "resume" ? c.repeat(NOISE) : kind === "continuation" ? c.continue(turns) : c.respond(turns));
         return { forced: r.forced, forget: r.forget, ...(r.select ? { select: r.select } : {}), response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice, ...(r.toolChoice === "none" ? { max_output_tokens: MAX_SPOKEN_TOKENS } : {}),
           // The reply is a tool call: words in front of it would only be filler, so they are not spoken.
           ...(r.forced ? { output_modalities: ["text"] } : {}),
@@ -52,6 +51,13 @@ export class ApplicationBackend implements ConversationBackend {
         return { forced: false, ...(c.bounded ? { select: { turns: [], lastReply: false, toolResults: false } } : {}), response: { instructions: TROUBLE, tools: [], tool_choice: "none" } };
       }
     });
+  }
+
+  expectsSpelling(): boolean {
+    return this.deps.conversation.expectsSpelling();
+  }
+  recoveryScope(): string | null {
+    return this.deps.conversation.recoveryScope();
   }
 
   onResponseStarted(responseId: string, basisTurn: number): void {

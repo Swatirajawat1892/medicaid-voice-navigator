@@ -1281,3 +1281,24 @@ Unchanged: grounding of every value, read-back, the user's own yes, revision che
 - First, free: the stand-in for OpenAI now plays audio for a realistic time and can be interrupted. Before that, `interruption` could not be rehearsed. Then the rehearsal of all eight scenarios passed, as did the fault rehearsal and the free tests (1,603 unit tests, lint).
 - Live, approved: eight scenarios, at most 8 calls, $2.20. `address` passed, `spelling` failed, and the batch stopped. Nothing wrong was saved; the end of both calls was confirmed. Cause: the input gate drops a second unclear turn without a reply. The model was not at fault.
 - Spent: $0.0434 recorded, of which $0.0047 was for recording caller sentences. Six scenarios were not called.
+
+## 2026-12-22 — TASK-REL-002 Unclear speech — implemented on `feature/input-gate-recovery`, awaiting review
+
+**Root cause.** In the live `spelling` call, "Emily, E, M, I." came in two turns, and the transcriber was unsure of the second. The gate asked to repeat. The caller went on with "L, Y.", which was unsure as well, and the gate dropped it without a reply under the rule "never ask twice without an accepted turn in between". The caller heard nothing, and the call ended. The model was not involved.
+
+| Before | Now |
+|---|---|
+| The second unclear turn in a row was dropped silently | Short unclear turns get up to three replies in a row: "Sorry, I didn't catch that." / "Sorry, I still didn't catch that. You can spell it slowly, one letter at a time, or type it on screen." / "... You can type it on screen at any time, or try once more." Each time with the same question. Then the assistant waits until something was understood |
+| A long sentence of unsure words (television) could be accepted | It is unclear, and a second one in a row gets no reply |
+| A spelling counted over two turns at most, and "M." alone was taken for a hum | The conversation collects a spelling for one question of one person, one letter or a few at a time, without a limit: "Got it: E, M. Please go on." Corrections ("No, N.", "M, sorry, N.", "start over") work. It is complete with "that's it" or when it is as long as the name said; then it is grounded letter by letter and read back. While a name is asked for, the gate takes single letters for letters; elsewhere they are still noise |
+| The count of unclear replies ran on when the question changed on screen | It counts per question, person and change: an answer on screen starts it again, an unrelated change does not. After the last reply the page is told which question's box to point to (`typeOnScreen`) |
+
+Unchanged: what the gate rejects as noise, silence, coughs, clicks and phantom phrases; grounding, read-back and confirmation (an unclear yes still confirms nothing, and the read-back is said again); revisions; interruption; the current question, person, pending answers and a change being asked about. No additional model call: the replies are fixed text and the current question.
+
+**Review (same day):** single letters, the count per question and the limits as settings. 14 new tests failed before; 1,566 unit tests now pass.
+
+**Final review:** unsure single letters while spelling are asked for again within the limit (they were dropped as a hum). Letters are dropped as soon as the question, person or change being asked about is another, also if the same question comes back; an unrelated change on screen keeps them. The test for this found that a stale letter could be taken for the name said before the spelling; a name now only comes from the same visit to the question. 3 of 4 new tests failed before; 1,570 unit tests now pass.
+
+**Tests:** written first; 7 of 22 failed before the change, among them the replay of the failed call in both context modes. After the final review 1,570 unit and 106 PostgreSQL tests in both context modes, both browser walkthroughs, typecheck, lint and both builds: pass. Live tests: none. API spend: $0.
+
+**Not shown:** real speech. Whether the transcriber hears spelled letters well enough, and whether three unclear replies are pleasant, needs a live call and a person.
