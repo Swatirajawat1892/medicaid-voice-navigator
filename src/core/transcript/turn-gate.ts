@@ -1,4 +1,4 @@
-import { assessTranscript, type TokenLogprob, type TranscriptQuality } from "./quality";
+import { assessTranscript, LOW_CONFIDENCE_MIN_TOKEN_PROB, type TokenLogprob, type TranscriptQuality } from "./quality";
 
 /**
  * Input acceptance gate for one committed user audio turn (TASK-002.2).
@@ -60,6 +60,12 @@ const PHANTOM_PHRASES = new Set([
 ]);
 
 const LONG_UTTERANCE_WORDS = 3;
+/**
+ * A repeated unclear turn is answered only if it is as short as a reply to a question. Background talk and television are
+ * longer; a spelled name in parts ("L, Y.") or a ZIP code is not.
+ */
+export const ADDRESSED_MAX_WORDS = 8;
+export const ADDRESSED_MAX_MS = 6000;
 const LONG_UTTERANCE_MIN_TOKEN_PROB = 0.06;
 
 /** VAD speech durations include ~300 ms prefix padding; below this nothing intelligible fits. */
@@ -111,10 +117,22 @@ export function evaluateCandidateTurn(input: GateInput): GateResult {
     // every low-confidence noise phantom was <= 3 words or below 0.06. It stays
     // flagged: a name in it needs confident tokens for the name itself.
     const words = tokens.filter((t) => !NOISE_TOKENS.has(t)).length;
-    if (words > LONG_UTTERANCE_WORDS && (quality.minTokenProb ?? 0) >= LONG_UTTERANCE_MIN_TOKEN_PROB) {
+    // One weak word in a clear sentence, not a sentence of weak words: that is how television and background talk come out.
+    const weak = input.logprobs?.filter((l) => /[\p{L}\p{N}]/u.test(l.token ?? "") && Math.exp(l.logprob) < LOW_CONFIDENCE_MIN_TOKEN_PROB).length ?? 0;
+    const mostlyWeak = weak * 2 > (input.logprobs?.filter((l) => /[\p{L}\p{N}]/u.test(l.token ?? "")).length ?? 0);
+    if (words > LONG_UTTERANCE_WORDS && !mostlyWeak && (quality.minTokenProb ?? 0) >= LONG_UTTERANCE_MIN_TOKEN_PROB) {
       return { decision: "accept", reason: "accepted_low_confidence", quality };
     }
     return { decision: "clarify", reason: "low_confidence", quality };
   }
   return { decision: "accept", reason: "accepted", quality };
+}
+
+/**
+ * Whether an unclear turn may be answered although the last one was unclear too: it is as long as a reply to a question, not as
+ * long as a conversation in the room. Only for turns the gate asked to clarify; noise was rejected before.
+ */
+export function soundsAddressed(input: GateInput): boolean {
+  const words = lexicalTokens(input.transcript ?? "").filter((t) => !NOISE_TOKENS.has(t)).length;
+  return words > 0 && words <= ADDRESSED_MAX_WORDS && (input.speechMs === null || input.speechMs <= ADDRESSED_MAX_MS);
 }

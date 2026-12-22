@@ -151,3 +151,6 @@
 | A change the user asks for may interrupt answers that are confirmed together | Otherwise the question asked after "that didn't go through" would be about something else. The group goes on afterwards | Done (TASK-REL-001), reviewer to confirm |
 | After three failed changes in a row the user is sent to the screen | No loops | Done (TASK-REL-001) |
 | How the arguments of a tool call failed is recorded: our own argument names and the kind of fault, never content | In the failed live call it could not be found out | Done (TASK-REL-001) |
+| Unclear speech that is as short as a reply (at most 8 words and 6 seconds) is answered up to three times in a row; the second and third reply offer the screen, and the third says the assistant will wait | The rule "never twice" left a caller in silence after one unclear spelled letter (live benchmark, 2026-12-22). Three bounds it; the length keeps the room out | Done (TASK-REL-002), reviewer to confirm |
+| A sentence in which most words are unsure is unclear, not accepted | Television came through as an answer before. A clear sentence with one unsure word is still accepted | Done (TASK-REL-002), reviewer to confirm |
+| A spelling may continue over up to four turns, but only letter by letter | Pauses split a spelling into more than two turns. Older sentences do not join in | Done (TASK-REL-002) |

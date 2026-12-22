@@ -99,15 +99,20 @@ export async function simulatedCall(o: { context?: ContextMode; app?: MemoryAppl
       if (text) await ev({ type: `output_audio_buffer.${r.heard ?? "stopped"}`, response_id: id });
       return id;
     },
-    says: async (text: string, p = 0.95) => {
+    /** `low`: words heard with this probability instead. `ms`: how long the speech took. `next`: speech that starts before this turn is transcribed. */
+    says: async (text: string, p: number | { p?: number; low?: Record<string, number>; ms?: number; next?: () => Promise<void> } = 0.95) => {
+      const o = typeof p === "number" ? { p } : p;
       const item = add({ id: `item_${++n}`, kind: "user", text: 0, audio: audioTokens(text), said: text });
       userTurns++;
       await ev({ type: "input_audio_buffer.speech_started", audio_start_ms: n * 1000 });
-      await ev({ type: "input_audio_buffer.speech_stopped", audio_end_ms: n * 1000 + 900 });
+      await ev({ type: "input_audio_buffer.speech_stopped", audio_end_ms: n * 1000 + (o.ms ?? 900) });
       await ev({ type: "input_audio_buffer.committed", item_id: item.id });
-      await ev({ type: "conversation.item.input_audio_transcription.completed", item_id: item.id, transcript: text, logprobs: text.split(/(?=\s)/).map((token) => ({ token, logprob: Math.log(p) })) });
+      await o.next?.();
+      await ev({ type: "conversation.item.input_audio_transcription.completed", item_id: item.id, transcript: text, logprobs: text.split(/(?=\s)/).map((token) => ({ token, logprob: Math.log(o.low?.[token.trim().replace(/[.,!?]/g, "")] ?? o.p ?? 0.95) })) });
       return item.id;
     },
+    /** The speech of the next turn begins, as when a pause splits one answer. Ended by `says`. */
+    starts: async () => { await ev({ type: "input_audio_buffer.speech_started", audio_start_ms: (n + 1) * 1000 }); },
     get userTurns() { return userTurns; },
     /** Says the line, hears the answer, calls the tool if the reply has to. */
     tell: async (text: string, value: unknown, tool = "propose_answer") => {

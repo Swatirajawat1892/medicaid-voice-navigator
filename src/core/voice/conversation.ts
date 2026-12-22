@@ -478,6 +478,21 @@ export class ApplicationConversation {
     if (this.wish?.asking) { this.lead = null; this.instead = `First say: "${lead}" Then: ${this.wish.asking}`; }
     return this.reply(this.compose({ said: "", acts: false, again: true }), "none");
   }
+  /**
+   * The user said something that could not be understood. Nothing is recorded; the question, the person, what waits for a yes
+   * and a change being asked about stay as they are. Each time a little more help, and the last time the screen, because the
+   * assistant does not answer further unclear speech until something was understood.
+   */
+  async unclear(o: { attempt: number; last: boolean }): Promise<Reply> {
+    const f = "field" in this.step ? this.step.field : null, spelled = f?.dataType === "person_name" || f?.dataType === "email";
+    const lead = o.last
+      ? "Sorry, I'm still having trouble hearing you. You can type it on screen at any time, or try once more."
+      : o.attempt >= 2
+        ? `Sorry, I still didn't catch that. ${spelled ? "You can spell it slowly, one letter at a time, or type it on screen." : "You can say it again, or type it on screen."}`
+        : "Sorry, I didn't catch that.";
+    this.deps.record({ kind: "question", status: "unclear_speech", retry: o.attempt, ...(f ? whereIs(f) : {}) });
+    return this.repeat(lead);
+  }
   /** The user asked on the page to hear the question again, after it could not be said. */
   retry() {
     this.recovered = null;

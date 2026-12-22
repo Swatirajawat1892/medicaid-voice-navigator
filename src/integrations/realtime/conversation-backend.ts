@@ -18,6 +18,8 @@ export interface ResponsePlan {
   select?: Selection;
 }
 
+export interface Unclear { attempt: number; last: boolean }
+
 export interface BackendCall {
   name: string;
   arguments: string;
@@ -47,7 +49,8 @@ export interface ConversationBackend {
   readonly selectsContext?: boolean;
   /** State version when a reply starts. */
   version(): Promise<number>;
-  planResponse(kind: ResponseKind, turns: UtteranceTurn[]): ResponsePlan | Promise<ResponsePlan>;
+  /** `unclear`, for "clarify": how many unclear turns in a row this is, and whether no further one will be answered. */
+  planResponse(kind: ResponseKind, turns: UtteranceTurn[], unclear?: Unclear): ResponsePlan | Promise<ResponsePlan>;
   onResponseStarted?(responseId: string, basisTurn: number): void;
   /** IDs of pending values this reply reads back. */
   readBackIds(responseId: string, transcript: string, hasAudio: boolean): Promise<string[]>;

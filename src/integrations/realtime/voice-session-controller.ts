@@ -1,7 +1,7 @@
 import type { Executor } from "../../core/harness/executor";
 import type { ConfirmationEvidence, UtteranceTurn } from "../../core/harness/confirmation-evidence";
 import type { TokenLogprob, TranscriptQuality } from "../../core/transcript/quality";
-import { evaluateCandidateTurn } from "../../core/transcript/turn-gate";
+import { evaluateCandidateTurn, soundsAddressed } from "../../core/transcript/turn-gate";
 import { ERROR_MESSAGES } from "../../core/harness/errors";
 import type { TurnContext } from "../../core/harness/operations";
 import { VoiceTurnTracker, type ResponseRecord } from "../../core/harness/voice-turn-tracker";
@@ -118,6 +118,8 @@ const MAX_ORPHANS = 10;
 const MAX_ARCHIVED_TURNS = 400;
 /** Noise that cut the assistant off: how often in a row it says its question again by itself. */
 const MAX_RESUMES = 3;
+/** Unclear turns in a row that are answered. The last of these replies offers the screen; after it the assistant waits. */
+export const MAX_CLARIFICATIONS = 3;
 /** After a change on screen made the current question obsolete: wait until the edits stop before asking the next one. */
 const EDITS_SETTLE_MS = 1500;
 /** Max wait for each provider acknowledgement while replacing audio with text. */
@@ -635,8 +637,10 @@ export class VoiceSessionController {
     c.quality = result.quality;
     let decision: Candidate["decision"] = result.decision === "accept" ? "accepted" : result.decision === "reject" ? "rejected" : "clarify";
     let reason = result.reason;
-    if (this.guarded && decision === "clarify" && this.clarifyStreak >= 1) {
-      // Never ask twice in a row without an accepted turn in between.
+    // Asked again for unclear speech that sounds meant for the assistant, up to a limit; the last time the screen is offered.
+    // Longer unclear speech in a row is taken for the room, not the user. Never more without an accepted turn in between.
+    const addressed = soundsAddressed({ status: c.transcriptStatus === "pending" ? "timeout" : c.transcriptStatus, transcript: c.transcript, logprobs: c.logprobs, speechMs: c.speechMs });
+    if (this.guarded && decision === "clarify" && this.clarifyStreak >= 1 && (this.clarifyStreak >= MAX_CLARIFICATIONS || !addressed)) {
       decision = "rejected";
       reason = `clarify_limit:${reason}`;
     }
@@ -783,7 +787,7 @@ export class VoiceSessionController {
     const eventId = `gate_resp_${++this.eventCounter}`;
     // Building the reply may take a moment (saving an answer): nothing else may be requested meanwhile.
     if (this.guarded) this.responsePending = { kind, candidate, eventId };
-    const planned = this.backend.planResponse(kind, this.acceptedTurns(candidate?.seq ?? Number.MAX_SAFE_INTEGER));
+    const planned = this.backend.planResponse(kind, this.acceptedTurns(candidate?.seq ?? Number.MAX_SAFE_INTEGER), kind === "clarify" ? { attempt: this.clarifyStreak, last: this.clarifyStreak >= MAX_CLARIFICATIONS } : undefined);
     let plan: Awaited<typeof planned>;
     try {
       plan = planned instanceof Promise ? await planned : planned;
