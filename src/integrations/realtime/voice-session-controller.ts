@@ -1,7 +1,7 @@
 import type { Executor } from "../../core/harness/executor";
 import type { ConfirmationEvidence, UtteranceTurn } from "../../core/harness/confirmation-evidence";
 import type { TokenLogprob, TranscriptQuality } from "../../core/transcript/quality";
-import { evaluateCandidateTurn, soundsAddressed } from "../../core/transcript/turn-gate";
+import { ADDRESSED, evaluateCandidateTurn, soundsAddressed } from "../../core/transcript/turn-gate";
 import { ERROR_MESSAGES } from "../../core/harness/errors";
 import type { TurnContext } from "../../core/harness/operations";
 import { VoiceTurnTracker, type ResponseRecord } from "../../core/harness/voice-turn-tracker";
@@ -139,6 +139,8 @@ export interface ControllerDeps {
   transcriptWaitMs?: number;
   /** "guarded" (default): server input gate. "off": VAD auto-responds (TASK-002.1). */
   gate?: "guarded" | "off";
+  /** EXPERIMENTAL limits for answering unclear speech again (turn-gate.ts, ADDRESSED); defaults there. */
+  unclear?: { addressedMaxWords?: number; addressedMaxMs?: number };
   /** Guarded only: replace an accepted audio item with its transcript text. */
   inputMode?: "audio" | "text";
   /**
@@ -182,6 +184,8 @@ export class VoiceSessionController {
   private speechEndAudioMs: number | null = null;
   private assistantInterrupted = false;
   private clarifyStreak = 0;
+  /** What the unclear turns were about: the limit counts per question, person and change being asked about. */
+  private clarifyScope: string | null = null;
   private resumes = 0;
   private playing = false;
   private speechOverlaps = false;
@@ -633,13 +637,19 @@ export class VoiceSessionController {
       transcript: c.transcript,
       logprobs: c.logprobs,
       speechMs: c.speechMs,
-    });
+    }, { spelling: this.backend.expectsSpelling?.() ?? false });
     c.quality = result.quality;
     let decision: Candidate["decision"] = result.decision === "accept" ? "accepted" : result.decision === "reject" ? "rejected" : "clarify";
     let reason = result.reason;
     // Asked again for unclear speech that sounds meant for the assistant, up to a limit; the last time the screen is offered.
     // Longer unclear speech in a row is taken for the room, not the user. Never more without an accepted turn in between.
-    const addressed = soundsAddressed({ status: c.transcriptStatus === "pending" ? "timeout" : c.transcriptStatus, transcript: c.transcript, logprobs: c.logprobs, speechMs: c.speechMs });
+    const addressed = soundsAddressed({ status: c.transcriptStatus === "pending" ? "timeout" : c.transcriptStatus, transcript: c.transcript, logprobs: c.logprobs, speechMs: c.speechMs }, { maxWords: this.deps.unclear?.addressedMaxWords ?? ADDRESSED.maxWords, maxMs: this.deps.unclear?.addressedMaxMs ?? ADDRESSED.maxMs });
+    // Another question, person or change than the unclear turns before: the count starts again. A change elsewhere on screen does not.
+    if (decision === "clarify") {
+      const scope = this.backend.recoveryScope?.() ?? null;
+      if (scope !== this.clarifyScope) this.clarifyStreak = 0;
+      this.clarifyScope = scope;
+    }
     if (this.guarded && decision === "clarify" && this.clarifyStreak >= 1 && (this.clarifyStreak >= MAX_CLARIFICATIONS || !addressed)) {
       decision = "rejected";
       reason = `clarify_limit:${reason}`;

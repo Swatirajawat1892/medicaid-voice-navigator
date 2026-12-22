@@ -222,30 +222,17 @@ const capitalize = (letters: string) => letters.charAt(0).toUpperCase() + letter
 export function currentAnswerTurns(turns: NameTurn[]): NameTurn[] {
   const latest = turns.at(-1);
   if (!latest) return [];
-  const chain = [latest];
-  // A spelling with pauses can take several turns: "Emily, E," "M, I," "L, Y." Each earlier one must lead into the next.
-  for (let i = turns.length - 2; i >= 0 && chain.length < MAX_ANSWER_TURNS; i--) {
-    const prev = turns[i]!, next = chain[0]!;
-    if (prev.userTurnSeq !== next.userTurnSeq - 1 || !continues(prev, next, next === latest)) break;
-    chain.unshift(prev);
-  }
-  return chain;
-}
-/** Turns one answer can take, letters in groups included. */
-const MAX_ANSWER_TURNS = 4;
-/** `next` only continues `prev`: letters without a new name, or `prev` ended on a cue or in letters. */
-function continues(prev: NameTurn, next: NameTurn, latest: boolean): boolean {
-  const lt = tokenize(next.transcript);
-  const lr = letterRuns(next.transcript, lt);
-  const hasName = namingSlots(next.transcript, lt, lr).length > 0 || (lr.length === 0 && bareName(next.transcript, lt, lr) !== null);
+  const prev = turns.at(-2);
+  if (!prev || prev.userTurnSeq !== latest.userTurnSeq - 1) return [latest];
+  const lt = tokenize(latest.transcript);
+  const lr = letterRuns(latest.transcript, lt);
+  const latestHasName = namingSlots(latest.transcript, lt, lr).length > 0 || (lr.length === 0 && bareName(latest.transcript, lt, lr) !== null);
   const pt = tokenize(prev.transcript);
   const prevEndsOnCue = CUES.some((c) => c.every((s, k) => pt[pt.length - c.length + k]?.norm === s));
   const prevEndsInLetters = letterRuns(prev.transcript, pt).some((r) => r.last === pt.length - 1);
-  // Further back, only letters lead on: an older sentence that ended on a cue was answered by the turn after it.
-  const lettersOnly = lr.length > 0 && !hasName;
-  // "Emily, E," ends in the first letter of a spelling, which is no run of letters yet.
-  const prevEndsInALetter = prevEndsInLetters || (pt.length > 1 && pt.at(-1)!.norm.length === 1 && /,\s*$/.test(prev.transcript));
-  return latest ? lettersOnly || prevEndsOnCue || (prevEndsInLetters && lr.length > 0) : lettersOnly && (prevEndsInALetter || prevEndsOnCue);
+  const continuation = lr.length > 0 && !latestHasName;
+  if (continuation || prevEndsOnCue || (prevEndsInLetters && lr.length > 0)) return [prev, latest];
+  return [latest];
 }
 
 /**

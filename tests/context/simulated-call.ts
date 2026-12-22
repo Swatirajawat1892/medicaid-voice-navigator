@@ -40,7 +40,7 @@ export interface Request {
 }
 type Refuse = (refs: string[]) => boolean;
 
-export async function simulatedCall(o: { context?: ContextMode; app?: MemoryApplication; plan?: ConfirmationPlan; refuse?: Refuse; binding?: string } = {}) {
+export async function simulatedCall(o: { context?: ContextMode; app?: MemoryApplication; plan?: ConfirmationPlan; refuse?: Refuse; binding?: string; unclear?: ConstructorParameters<typeof VoiceSessionController>[0]["unclear"] } = {}) {
   const app = o.app ?? memoryApplication();
   const events: ConversationEvent[] = [];
   const binding = o.binding ?? "binding";
@@ -69,7 +69,7 @@ export async function simulatedCall(o: { context?: ContextMode; app?: MemoryAppl
     }
     return true;
   };
-  const c: VoiceSessionController = new VoiceSessionController({ backend: new ApplicationBackend({ conversation, onAccessEnded: () => undefined, record: () => undefined }), send, clock: () => (clock += 10), gate: "guarded", transcriptWaitMs: 60 });
+  const c: VoiceSessionController = new VoiceSessionController({ backend: new ApplicationBackend({ conversation, onAccessEnded: () => undefined, record: () => undefined }), send, clock: () => (clock += 10), gate: "guarded", transcriptWaitMs: 60, ...(o.unclear ? { unclear: o.unclear } : {}) });
   const ev = async (e: Record<string, unknown>) => {
     await c.handle(e as { type: string });
     await c.idle();

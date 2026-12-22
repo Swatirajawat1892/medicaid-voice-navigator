@@ -27,6 +27,7 @@ function helper() {
   only(app, "applicant.first_name");
   return app;
 }
+const FIRST_NAME = "applicant.first_name";
 const replies = (t: SimulatedCall) => t.timeline("response_requested").length;
 const decided = (t: SimulatedCall) => t.timeline("turn_decided").at(-1)!;
 /** Letters as the transcriber heard them in the failed call: below 0.2, the limit for "low confidence", and above 0.01. */
@@ -227,5 +228,52 @@ describe("nothing else changes", () => {
       await t.replies(t.line());
     }
     expect(t.conversation.snapshot().key).toBe(open);
+  });
+});
+
+describe("the limit is about one question", () => {
+  async function exhausted() {
+    const app = helper(), t = await simulatedCall({ app });
+    await t.replies(t.line());
+    for (let i = 0; i < 3; i++) { await t.says("Emily.", { p: UNSURE }); await t.replies(t.line()); }
+    return { app, t };
+  }
+  it("after the last unclear reply the page offers the box for this question, and the line says where", async () => {
+    const { t } = await exhausted();
+    expect(t.conversation.snapshot().typeOnScreen).toBe(FIRST_NAME);
+    expect(t.line()).toMatch(/type it on screen/);
+    await t.says("Emily.", { p: UNSURE });
+    expect(decided(t).status).toBe("rejected");
+  });
+  it("then a manual answer and a new question: the next unclear reply is the first one again", async () => {
+    const { app, t } = await exhausted();
+    const a = addressOf(FIRST_NAME);
+    app.onScreen({ type: "confirm", address: a, candidateId: app.onScreen({ type: "propose", address: a, raw: "Emily" }).candidateId! });
+    await t.c.applicationChanged();
+    expect(t.conversation.snapshot()).toMatchObject({ typeOnScreen: null });
+    await t.says("Example.", { p: UNSURE });
+    expect(decided(t).status).toBe("clarify");
+    expect(t.line()).toMatch(/^Sorry, I didn't catch that\./);
+    expect(t.line()).not.toMatch(/first name/i);
+  });
+  it("an unrelated change on screen does not start the count again", async () => {
+    const app = helper(), t = await simulatedCall({ app });
+    await t.replies(t.line());
+    for (let i = 0; i < 2; i++) { await t.says("Emily.", { p: UNSURE }); await t.replies(t.line()); }
+    app.onScreen({ type: "propose", address: addressOf("applicant.phone"), raw: "6145550142" });
+    await t.c.applicationChanged();
+    await t.says("Emily.", { p: UNSURE });
+    expect(t.line()).toMatch(/type it on screen at any time/);
+    await t.replies(t.line());
+    await t.says("Emily.", { p: UNSURE });
+    expect(decided(t)).toMatchObject({ status: "rejected", reason: "clarify_limit:low_confidence" });
+  });
+  it("the limits for \"sounds like a reply\" are settings of the controller, not facts", async () => {
+    const app = helper(), t = await simulatedCall({ app, unclear: { addressedMaxWords: 2 } });
+    await t.replies(t.line());
+    await t.says("Emily.", { p: UNSURE });
+    await t.replies(t.line());
+    await t.says("It is Emily.", { p: UNSURE });
+    expect(decided(t)).toMatchObject({ status: "rejected" });
   });
 });

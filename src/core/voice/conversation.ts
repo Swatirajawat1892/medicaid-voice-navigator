@@ -10,6 +10,7 @@ import { ADDRESS_PARTS, NAMES_A_PART, otherThanAddress, partsFromDisplay, readAd
 import { answerLine, asksCurrent, buildContext, correctable, type VoiceContext } from "./context";
 import { callsOff, wantsChange } from "./intent";
 import { kindOf, soundedLike } from "./plausible";
+import { onlyLetters, Spelling } from "./spelling";
 import { type ContextMode, MAX_TURNS, PARTIAL_VIEW, refersBack, type Selection } from "./selection";
 import { doubtfulIn, ground, type GroundingInput, heardTogether, readPeople, soundsLikeAnswer, voiceSupport } from "./grounding";
 import { asksForSomething, entryNameOf, mentions, ownerOf, plainWords, promptFor } from "./prompts";
@@ -197,6 +198,13 @@ export class ApplicationConversation {
    */
   private wish: { said: string; since: number; turn: number; asking: string | null; /** Answers that were offered, in the order they were said. */ options: string[] } | null = null;
   private changeTries = 0;
+  /** A name being spelled letter by letter, for one question of one person. `whole`: the complete spelling, while it is checked. */
+  private spelling: Spelling | null = null;
+  private spelled: { key: string; turn: UtteranceTurn } | null = null;
+  /** The newest user turn a reply was made for. Turns after it that came together are read in order. */
+  private readTo = -1;
+  /** The question for which the user was told to type the answer on screen. */
+  private typeHere: string | null = null;
   /** Turns that asked for a change of something else: no part of the open question's answer. */
   private readonly asides = new Set<number>();
   private readonly collectors = new Map<string, PartsCollector>();
@@ -351,6 +359,8 @@ export class ApplicationConversation {
     return first === undefined ? turns.slice(-1) : turns.filter((t) => t.userTurnSeq > first && (t === turns.at(-1) || !this.asides.has(t.userTurnSeq)));
   }
   private groundingInput(f: FieldView, step: Step, turns: readonly UtteranceTurn[]): Omit<GroundingInput, "value"> {
+    // A spelling collected over several turns is judged as one: only its letters, each with its own confidence.
+    if (this.spelled?.key === f.key && turns.at(-1)?.userTurnSeq === this.spelled.turn.userTurnSeq) turns = [this.spelled.turn];
     const last = turns.at(-1)?.userTurnSeq ?? -1;
     const askedAt = this.asked.get(step.id)?.last;
     const partial = this.amount?.key === f.key ? this.amount : null;
@@ -486,11 +496,12 @@ export class ApplicationConversation {
   async unclear(o: { attempt: number; last: boolean }): Promise<Reply> {
     const f = "field" in this.step ? this.step.field : null, spelled = f?.dataType === "person_name" || f?.dataType === "email";
     const lead = o.last
-      ? "Sorry, I'm still having trouble hearing you. You can type it on screen at any time, or try once more."
+      ? "Sorry, I'm still having trouble hearing you. You can type it on screen at any time, in the box for this question, or try once more."
       : o.attempt >= 2
         ? `Sorry, I still didn't catch that. ${spelled ? "You can spell it slowly, one letter at a time, or type it on screen." : "You can say it again, or type it on screen."}`
         : "Sorry, I didn't catch that.";
     this.deps.record({ kind: "question", status: "unclear_speech", retry: o.attempt, ...(f ? whereIs(f) : {}) });
+    if (o.last && f) this.typeHere = f.key;
     return this.repeat(lead);
   }
   /** The user asked on the page to hear the question again, after it could not be said. */
@@ -552,6 +563,8 @@ export class ApplicationConversation {
     const last = turns.at(-1);
     const said = last?.transcript ?? "";
     const before = this.step.id;
+    const unread = turns.filter((t) => t.userTurnSeq > this.readTo);
+    this.readTo = last?.userTurnSeq ?? this.readTo;
     // What was said still counts if the change on screen was about something else.
     const changed = (await this.refresh()) && this.step.id !== before;
     if (!changed) this.notes = this.notes.filter((n) => !n.startsWith("The application was just changed"));
@@ -566,6 +579,8 @@ export class ApplicationConversation {
     }
     // The answer was given while looking at, or hearing about, an older state.
     if (changed) return this.reply(this.compose({ said: "", acts: false }), "none");
+    const spelt = last && !changed ? this.spell(step, turns, unread, last) : null;
+    if (spelt) return spelt;
     const open = last && this.wish?.asking ? this.answerWish(turns, last) : null;
     if (open) return open;
     if (last && step.kind === "answer" && this.reopened === step.field.key && step.field.confirmed !== null && callsOff(said)) {
@@ -604,6 +619,44 @@ export class ApplicationConversation {
     if (step.kind === "answer" && ["text", "address"].includes(step.field.dataType) && this.asked.has(step.id) && last && !last.quality?.uncertain && !isRequest(said) && !this.wantsOther(said, step)) return this.reply(context, { type: "function", name: "propose_answer" });
     if ("field" in step && soundsLikeAnswer(this.groundingInput(step.field, step, turns)) && !this.wantsOther(said, step)) return this.reply(context, { type: "function", name: "propose_answer" });
     return this.reply(context, "auto");
+  }
+  /** Whether the input gate should take a single letter for a letter: a name is asked for, or being spelled. */
+  expectsSpelling(): boolean {
+    const s = this.step;
+    return s.kind === "answer" && s.field.dataType === "person_name" && (this.asked.has(s.id) || this.spelling?.key === s.field.key);
+  }
+  /** What unclear turns are counted for. */
+  recoveryScope(): string {
+    return `${this.step.id}|${this.wish?.asking ? `change:${this.wish.since}` : ""}`;
+  }
+  /**
+   * Letters of a name, one or a few at a time. Each turn is acknowledged with the letters so far, so that a wrong one can be
+   * corrected at once. Complete: the user said so, or there are as many letters as in the name they said. Then the reply must
+   * be the tool call, and grounding checks the spelling as one turn. Null: these words are not about the spelling.
+   */
+  private spell(step: Step, turns: readonly UtteranceTurn[], unread: readonly UtteranceTurn[], last: UtteranceTurn): Reply | null {
+    if (step.kind !== "answer" || step.field.dataType !== "person_name") { this.spelling = null; return null; }
+    if (this.spelling?.key !== step.field.key) this.spelling = null;
+    const s = this.spelling ?? new Spelling(step.field.key);
+    // Doubtful words are never letters: the gate asked for them again, or they are left to the usual checks.
+    const took = unread.filter((t) => !t.quality?.uncertain && (this.spelling !== null || onlyLetters(t.transcript ?? "") || /\b\p{L}\b[,.]/u.test(t.transcript ?? ""))).map((t) => s.take(t));
+    if (!took.some(Boolean)) return null;
+    // "Surbhi." and then "S, U, R,": the name said just before, as an answer to this question, gives the spelling its length.
+    if (this.spelling === null && s.spoken === null) {
+      const first = unread.find((t) => took[unread.indexOf(t)]), prev = turns.find((t) => first && t.userTurnSeq === first.userTurnSeq - 1);
+      const asked = this.asked.get(step.id)?.first ?? Number.MAX_SAFE_INTEGER;
+      const r = prev && prev.userTurnSeq > asked && !prev.quality?.uncertain ? resolveNameEvidence([{ userTurnSeq: prev.userTurnSeq, transcript: prev.transcript ?? "" }], { about: step.field.aboutSpeaker ? "speaker" : "other" }) : null;
+      if (r?.status === "resolved" && r.source === "spoken" && r.spoken) s.spoken = { name: r.spoken, p: (prev?.logprobs?.length ? Math.min(...prev.logprobs.map((l) => Math.exp(l.logprob))) : null) };
+    }
+    this.spelling = s;
+    if (s.ready) {
+      this.spelled = { key: step.field.key, turn: s.asTurn(last.userTurnSeq) };
+      return this.reply(this.compose({ said: s.asTurn(last.userTurnSeq).transcript ?? "", acts: true }), { type: "function", name: "propose_answer" });
+    }
+    this.lead = s.letters.length ? `Got it: ${s.said}.` : "Okay, let's start again.";
+    this.ask = s.spoken ? "Please go on." : "Please go on, one letter at a time. When you're done, just say: that's it.";
+    this.deps.record({ kind: "structured", status: "collecting", code: "spelling", retry: s.letters.length, ...whereIs(step.field) });
+    return this.reply(this.compose({ said: "", acts: false }), "none");
   }
   /** The reply has to be the tool call for this change. */
   private forWish(w: { said: string; since: number; turn: number }): Reply {
@@ -1157,7 +1210,10 @@ export class ApplicationConversation {
   private async propose(f: FieldView, step: Step, value: unknown, turns: readonly UtteranceTurn[], action: string, turnId: string): Promise<ToolOutcome> {
     const other = this.aboutSomebodyElse(f, turns.at(-1)?.transcript ?? "");
     if (!other && f.dataType === "address") return this.proposeAddress(f, step, value, turns, action, turnId);
+    const whole = this.spelled?.key === f.key ? this.spelled : null;
     const g = other ? ({ ok: false, code: "WRONG_PERSON", ask: `The user spoke about somebody else. Say that this question is about ${other}, and ask it again.` } as const) : ground({ ...this.groundingInput(f, step, turns), value });
+    // Used once, whatever came of it.
+    if (whole) { this.spelled = null; this.spelling = null; }
     this.deps.record({ kind: "grounding", code: g.ok ? "GROUNDED" : g.code, status: f.dataType, fieldId: f.address.fieldId, ...(f.address.recordId ? { recordId: f.address.recordId } : {}) });
     if (!g.ok) {
       if ("amount" in g && g.amount !== undefined) {
@@ -1167,6 +1223,8 @@ export class ApplicationConversation {
       if (g.code === "NET_PAY") this.amount = null;
       // The user does not want to answer now: do that, instead of sending the model back to find another tool.
       if (g.code === "USER_POSTPONED") return this.setAside(f, readPostpone(turns.at(-1)?.transcript ?? "").blank && !f.required ? "declined" : "deferred", action, turnId);
+      // A spelling that did not hold up is spelled again as a whole, so that no old letter stays in it.
+      if (whole && g.code === "SPELLING_UNCERTAIN") return this.askAgain(f, g.code, `${g.ask} Then ask the user to spell the whole name again, one letter at a time.`, `I'm not sure about ${/letters? [\d, ]+|the rest of the spelling|the last \w+ letters/.exec(g.ask)?.[0] ?? "the spelling"}.`);
       return this.askAgain(f, g.code, g.ask, "lead" in g ? g.lead : undefined);
     }
     const r = await this.run({ type: "propose", address: f.address, raw: g.raw }, `${action}:propose`, turnId);
@@ -1729,6 +1787,8 @@ export class ApplicationConversation {
       /** "failed": the question could not be said, also not on the automatic second try. */
       delivery: this.undelivered ? ("failed" as const) : ("ok" as const),
       saving: this.uncertain === null ? ("ok" as const) : ("unclear" as const), started: this.opened,
+      /** Voice could not understand the answer to this question: the page points to its box. Null once the question changed. */
+      typeOnScreen: this.typeHere !== null && "field" in s && s.field.key === this.typeHere ? this.typeHere : null,
     };
   }
 }

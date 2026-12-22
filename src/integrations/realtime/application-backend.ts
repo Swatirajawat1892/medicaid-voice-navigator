@@ -53,6 +53,13 @@ export class ApplicationBackend implements ConversationBackend {
     });
   }
 
+  expectsSpelling(): boolean {
+    return this.deps.conversation.expectsSpelling();
+  }
+  recoveryScope(): string | null {
+    return this.deps.conversation.recoveryScope();
+  }
+
   onResponseStarted(responseId: string, basisTurn: number): void {
     this.deps.conversation.onReplyStarted(responseId, basisTurn);
   }
