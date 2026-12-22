@@ -11,7 +11,7 @@ export const MISTAKE = "arguments";
 const tokens = (s) => Math.ceil(String(s).length * 0.2211) + 13;
 
 export async function startFakeRealtime({ fault = null, model, effort, pauseMs = 60 } = {}) {
-  let socket = null, toPage = () => undefined, n = 0, active = null, queue = [], chain = Promise.resolve(), asked = 0, hungUp = 0, calls = 0, mistaken = false;
+  let socket = null, toPage = () => undefined, n = 0, active = null, queue = [], chain = Promise.resolve(), asked = 0, hungUp = 0, calls = 0, mistaken = false, playing = null;
   const items = new Map(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const emit = (e, { page = true, server = true, changed } = {}) => { if (server && socket?.readyState === 1) socket.send(JSON.stringify(e)); if (page) toPage(JSON.stringify(changed ?? e)); };
   const session = () => ({ type: "realtime", model: fault === "model" ? "gpt-realtime-2.1" : model, ...(effort && fault !== "effort" ? { reasoning: { effort } } : {}) });
@@ -44,7 +44,12 @@ export async function startFakeRealtime({ fault = null, model, effort, pauseMs =
     const done = { type: "response.done", response: { id, status: fault === "failed" && asked === 4 ? "failed" : "completed", output, usage } };
     emit(done, fault === "usage" && asked === 2 ? { changed: { ...done, response: { ...done.response, usage: { ...usage, output_tokens: out + 7, total_tokens: usage.total_tokens + 7 } } } } : {});
     active = null;
-    if (!call) { await sleep(pauseMs * 2); emit({ type: "output_audio_buffer.stopped", response_id: id }); }
+    if (!call) {
+      // Audio takes time to play, about 150 ms a word here, so that the caller can speak into it. Like WebRTC, speech clears it.
+      playing = id;
+      await sleep(Math.max(pauseMs * 2, text.split(/\s+/).length * 150));
+      if (playing === id) { playing = null; emit({ type: "output_audio_buffer.stopped", response_id: id }); }
+    }
   }
   function fromServer(e) {
     if (e.type === "response.create") chain = chain.then(() => respond(e)).catch((x) => failure(`rehearsal_${x.name}`, e.event_id));
@@ -74,6 +79,7 @@ export async function startFakeRealtime({ fault = null, model, effort, pauseMs =
       queue = [...calls];
       items.set(item_id, { id: item_id, type: "message", role: "user" });
       emit({ type: "input_audio_buffer.speech_started", audio_start_ms: at, item_id });
+      if (playing) { emit({ type: "output_audio_buffer.cleared", response_id: playing }); playing = null; }
       await sleep(pauseMs);
       emit({ type: "input_audio_buffer.speech_stopped", audio_end_ms: at + 900, item_id });
       emit({ type: "input_audio_buffer.committed", item_id, previous_item_id: null });
