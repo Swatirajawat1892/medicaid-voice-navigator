@@ -46,6 +46,32 @@ The same program, model, effort, recordings and scenario; only the context diffe
 
 **Extrapolated, not measured:** at the same cost per minute, 30 minutes would cost about **$0.51 with bounded** and **$0.60 with full context**. For bounded context this is reasonable because its input stays level. For full context it is too low: its input grows with every turn, and 3 minutes show only the beginning of that. Only a 30-minute call can tell (below).
 
+### Next: a 30-minute call (`thirty`), prepared for free
+
+Three minutes show only the beginning of how the input grows. `thirty` is a whole application from the first question: Maria applies for herself and lists her husband Daniel, 107 turns and 45 confirmations. It has what people do: "What does that mean?", "Sorry, can you repeat that?", "Hold on, what was the question?", a denied read-back, a skipped question and, at turn 92, a change of an answer given at the start. It is generated once from the real application with the mocked provider (`scripts/testing/thirty-generate.ts`) and stored as `scripts/testing/scenarios/thirty.json`, so every configuration hears the same 25 sentences. It lasts about 22 minutes at the pace of the live `long` calls (11.6 s a turn) and fits into its limit of 28 minutes at the cautious 14 s a turn. It is not one of the nine scenarios that decide whether a configuration passes.
+
+Free checks: it runs through with a mocked model in both context modes, 45 of 45 confirmations right, nothing wrong saved; rehearsed with the stand-in, every one of its replies is compared with usage. The rehearsal found that the live check read only the first 100 traces of a call, so usage of a long call could not be compared in full. Fixed.
+
+**By estimate, not measured** (mocked provider, list prices; this arithmetic was about a quarter too low for the one scenario that was also run live):
+
+| | Bounded | Full |
+|---|---|---|
+| Input tokens in all | 78,456 | 121,987 |
+| Tool-call replies, first third -> last third | 870 -> 1,013 | 1,304 -> 4,626 |
+| Cost of the call | $0.27 | $0.44 |
+
+**Plan C, each run with its own approval:**
+
+| Step | Run | Reserved (limit) | Expected, recorded |
+|---|---|---|---|
+| C1 | `mini-minimal`, `thirty`, bounded | $2.80 (`--max-usd=2.90 --max-minutes=40`) | about $0.35-0.55 |
+| C2 | Only after C1: the same with `mini-minimal:full` | $2.80 (same) | about $0.45-0.90 |
+
+- 15 of its 25 sentences are not recorded yet (less than $0.01, `--make-audio`).
+- `--max-minutes=40`: the run's own limit is 30 minutes and includes starting the servers, so a 28-minute call needs more.
+- C1 and C2 together reserve more than the daily limit of $5: on separate days, or with that limit raised for the day.
+- Measured as in B1 and B2: tokens, cached share, cost per minute, latency by kind of reply, input by place in the call, fallbacks, accuracy. A 30-minute figure from C1 is then a measurement, not an extrapolation.
+
 ### A: `spelling`, version 3: failed
 
 0 of 1 answers, nothing wrong saved; $0.0245 recorded, 104 s. Configuration, end and usage confirmed. The caller re-spelled the whole name four times; each time the spelling came as three turns, the middle one unclear, and the collected letters then ended up empty (a restart or letters that could not be placed for sure), so the caller started again, until its limit of 8 replies. Which of the two happened cannot be told: transcripts are not stored. The cause is in the transcription of spelled letter groups from these recordings and in how our collector and caller deal with it, not in the model, whose only tool call was right. Next step: replay this course for free with the possible transcripts, before any further spelling call.
