@@ -4,7 +4,7 @@ import type { ApplicationView } from "../../src/core/application/view";
 export interface Access { view(): Promise<ApplicationView>; command(c: ApplicationCommand): Promise<{ candidateId?: string; recordId?: string }> }
 export interface Step { say?: string; answer?: boolean; cut?: string; noise?: boolean; silence?: boolean; edit?: { key: string; raw: unknown }; model?: [string, unknown | ((instructions: string) => unknown)][]; confirmed?: string[]; request?: { what: string; answer?: string; model?: [string, unknown][] }; spell?: { name: string; field: string }; adds?: Record<string, { group: string; parent?: string; field?: string; value?: string }> }
 export interface Scenario { title: string; minutes: number; start: "empty" | "example"; known(view: ApplicationView): Record<string, string | undefined>; needs: string[]; setup(o: Access): Promise<void>; steps: Step[]; pending: RegExp[] }
-export const SCENARIOS: Readonly<Record<"references" | "correction" | "address" | "spelling" | "people" | "yes_no" | "group" | "interruption" | "manual" | "long", Scenario>>;
+export const SCENARIOS: Readonly<Record<"references" | "correction" | "address" | "spelling" | "people" | "yes_no" | "group" | "interruption" | "manual" | "long" | "thirty", Scenario>>;
 export const SCENARIOS_VERSION: number;
 export function spellingReply(heard: string, name: string): { say: string; help: boolean } | null;
 export function spellingPhrases(name: string): string[];
