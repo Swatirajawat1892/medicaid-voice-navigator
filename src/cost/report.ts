@@ -33,6 +33,14 @@ export interface SessionCost {
   wholeReasons?: string | null;
   pricesVersion: string | null;
   tokens: Record<LaneName, number> | null;
+  /** Reasoning effort as configured, if one was sent. */
+  effort?: string | null;
+  /** From the end of the user's speech to the first sound of the reply, once per turn. Null: not recorded. */
+  latencyP50Ms?: number | null;
+  latencyP90Ms?: number | null;
+  /** Replies that failed, and errors the provider reported. */
+  failed?: number | null;
+  providerErrors?: number | null;
 }
 
 const LANE_KEYS: Record<LaneName, string> = {
@@ -54,6 +62,7 @@ export function sessionFrom(span: { startedAt: string; endedAt?: string | null; 
     usd: status ? usd("costMicroUsd") : null, transcriptionUsd: usd("transcriptionMicroUsd"), cancelledUsd: usd("cancelledMicroUsd"),
     responses: num("responses"), cancelled: num("cancelled"), recoveries: num("recoveries"), confirmations: num("confirmations"), confirmedFields: num("confirmedFields"),
     reachedEnd: m.reachedEnd === true, applicationRef: word("applicationRef"), cacheHitPercent: num("cacheHitPercent"), contextMode: word("contextMode") === "bounded" ? "bounded" : "full", maxInputTokens: num("maxInputTokens"), inputUnknown: num("inputUnknown"), wholeReplies: num("wholeReplies"), wholeReasons: word("wholeReasons"), pricesVersion: word("pricesVersion"),
+    effort: word("reasoningEffort"), latencyP50Ms: num("latencyP50Ms"), latencyP90Ms: num("latencyP90Ms"), failed: num("failed"), providerErrors: num("providerErrors"),
     tokens: status ? (Object.fromEntries(LANES.map((l) => [l, num(LANE_KEYS[l]) ?? 0])) as Record<LaneName, number>) : null,
   };
 }
@@ -186,6 +195,32 @@ export function costReport(sessions: readonly SessionCost[], o: ReportOptions): 
   if (o.paidTests && Object.keys(o.paidTests).length) {
     lines.push("", "PAID TEST SCRIPTS, own estimates by time (they overlap with the automated sessions above, so do not add them up):");
     for (const [k, v] of Object.entries(o.paidTests)) lines.push(`  ${k}: ${money(v)}`);
+  }
+  return lines.join("\n").trimEnd();
+}
+
+/**
+ * One line per call, newest first, people before automated tests: what a person testing the application wants to see after a
+ * call. ESTIMATES from list prices; latency from the end of the user's speech to the first sound of the reply.
+ */
+export function callsTable(sessions: readonly SessionCost[]): string {
+  if (sessions.length === 0) return "No voice sessions in this period.";
+  const label: Record<Traffic, string> = { human: "PEOPLE (your own calls)", synthetic: "AUTOMATED TESTS (synthetic caller)", unlabelled: "NOT LABELLED" };
+  const sum = (t: Record<LaneName, number> | null, ...k: LaneName[]) => (t ? k.reduce((n, x) => n + t[x], 0) : null);
+  const lines: string[] = [];
+  for (const traffic of TRAFFIC) {
+    const mine = sessions.filter((s) => s.traffic === traffic).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    if (!mine.length) continue;
+    lines.push(`${label[traffic]}: ${mine.length} call${mine.length === 1 ? "" : "s"}`, "  started (UTC)     min  configuration                          replies  errors  latency p50/p90   tokens in/out    cost");
+    for (const s of mine) {
+      const config = `${s.model}${s.effort ? `, ${s.effort}` : ""}, ${s.contextMode ?? "full"}`;
+      const errors = (s.failed ?? 0) + (s.providerErrors ?? 0);
+      const latency = s.latencyP50Ms != null ? `${s.latencyP50Ms}/${s.latencyP90Ms} ms` : "-";
+      const tokens = s.tokens ? `${sum(s.tokens, "input_text", "input_text_cached", "input_audio", "input_audio_cached")}/${sum(s.tokens, "output_text", "output_audio")}` : "-";
+      const cost = s.usd === null ? "unknown" : `${money(s.usd)}${s.status === "complete" ? "" : ` (${s.status})`}`;
+      lines.push(`  ${s.startedAt.slice(0, 16).replace("T", " ")}  ${((s.durationMs ?? 0) / 60_000).toFixed(1).padStart(4)}  ${config.padEnd(38)} ${String(s.responses ?? "-").padStart(7)}  ${String(errors).padStart(6)}  ${latency.padEnd(16)}  ${tokens.padEnd(15)}  ${cost}`);
+    }
+    lines.push("");
   }
   return lines.join("\n").trimEnd();
 }

@@ -194,5 +194,12 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [ ] **Owner: one call with a real microphone in the new page (costs money, needs approval).**
 - [ ] Real iPad, screen reader, 400% zoom.
 
+## Demo integration (P0) — prepared 2026-12-22, awaiting the owner's manual test
+- [x] `main`, the UI of PR #6 and the configurations and cost tracking of PR #7 in one branch (`feature/demo-integration`). docs/DEMO.md.
+- [x] Two configurations to start: `npm run demo:baseline`, `npm run demo:optimized`. Defaults of `main` unchanged.
+- [x] Your calls apart from automated tests, one line each with latency, errors, tokens and cost: `npm run demo:calls`.
+- [ ] **Owner: manual test (docs/DEMO.md checklist).** Then decide about merging.
+- Paused by the owner: automated paid benchmarking, spelling improvements.
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

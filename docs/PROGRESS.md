@@ -1379,3 +1379,9 @@ Unchanged: person, field and change isolation; grounding of the whole spelling, 
 ### TASK-COST-003, plans A, B1, B2 — 2026-12-22
 
 Approved together, at most $1.50, run one after the other on their own. B1 (`long`, bounded) and B2 (`long`, full) passed with 6 of 6 answers; bounded context kept the input of spoken replies level (+5% from first to last third), full context grew it by 84%. Recorded $0.0527 and $0.0606; at the same rate 30 minutes would cost about $0.51 and $0.60, the latter too low. A (`spelling`) failed again, nothing wrong saved, $0.0245. Spent: $0.1388 recorded including caller sentences. Details in MODEL_BENCHMARKING.md, live results 6-8.
+
+## 2026-12-22 — Demo integration — on `feature/demo-integration`, awaiting the owner's manual test
+
+The owner stopped automated paid benchmarking and paused spelling work. This branch joins `main`, the UI of PR #6 and PR #7. Conflicts: the task list, and the test that finds scripts able to reach the provider (PR #6 finds them by what they can do; PR #7 added a rehearsal route that only points to this computer). Added for the demo only: a launcher with two configurations and its own ports and database, latency (p50, p90) and provider errors in each session's record, and one line per call in the report.
+
+**Tests:** 1,837 unit and 106 PostgreSQL tests in both context modes, all browser walkthroughs including the UI's, typecheck, lint, both builds: pass. A whole voice call through the new page with the stand-in for OpenAI: pass. Both configurations started (offline, without a key) and reported the right model, effort and context. Live tests: none. API spend: $0.
