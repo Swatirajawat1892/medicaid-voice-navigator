@@ -18,6 +18,8 @@ export interface ResponsePlan {
   select?: Selection;
 }
 
+export interface Unclear { attempt: number; last: boolean }
+
 export interface BackendCall {
   name: string;
   arguments: string;
@@ -47,8 +49,13 @@ export interface ConversationBackend {
   readonly selectsContext?: boolean;
   /** State version when a reply starts. */
   version(): Promise<number>;
-  planResponse(kind: ResponseKind, turns: UtteranceTurn[]): ResponsePlan | Promise<ResponsePlan>;
+  /** `unclear`, for "clarify": how many unclear turns in a row this is, and whether no further one will be answered. */
+  planResponse(kind: ResponseKind, turns: UtteranceTurn[], unclear?: Unclear): ResponsePlan | Promise<ResponsePlan>;
   onResponseStarted?(responseId: string, basisTurn: number): void;
+  /** A name is being spelled: the input gate takes "M." for a letter. */
+  expectsSpelling?(): boolean;
+  /** What is being asked about now: question, person and a change being asked for. Unclear turns are counted for one of these. */
+  recoveryScope?(): string | null;
   /** IDs of pending values this reply reads back. */
   readBackIds(responseId: string, transcript: string, hasAudio: boolean): Promise<string[]>;
   /** Asked after every reply: it left out something the user must hear, so request one more. Must be bounded. */
