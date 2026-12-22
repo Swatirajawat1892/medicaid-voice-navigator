@@ -71,7 +71,7 @@ describe.each(CONTEXT_MODES)("one letter at a time (context: %s)", (context) => 
     await t.says("No, that's not right.");
     await t.replies(t.line());
     await t.says("Kristopher, K.");
-    expect(t.line()).toMatch(/Got it: K\./);
+    expect(t.line()).toMatch(/(?:Got it: )?K\./);
     await t.replies(t.line());
     await spell(t, "RISTOPHER");
     // Its length is known from the spoken name: the last letter completes it.
@@ -88,9 +88,9 @@ describe("letters that are unsure, missing or corrected", () => {
     await spell(t, "EMILY", { low: { L: 0.25 } });
     await t.replies(t.line());
     await t.says("That's it.");
-    await t.replies(null, { tool: ["propose_answer", { value: "Emily" }] });
+    expect(t.last().toolChoice).toBe("none");
     expect(app.answer(FIRST).candidate).toBeNull();
-    expect(t.now()).toMatch(/letter 4/);
+    expect(t.line()).toBe("I'm not sure about the fourth letter. Which letter is fourth?");
   });
   it("a spelling that is shorter than the name said is not completed by guessing", async () => {
     const app = helper(), t = await started(app);
@@ -112,11 +112,11 @@ describe("letters that are unsure, missing or corrected", () => {
   it("\"No, N.\" replaces the letter before; \"M, sorry, N.\" as well; \"start over\" clears them", async () => {
     const app = helper(), t = await started(app);
     for (const say of ["A.", "M.", "No, N.", "A, sorry, N."]) { await t.says(say); await t.replies(t.line()); }
-    expect(t.line()).toMatch(/Got it: A, N, N\b/);
+    expect(t.line()).toMatch(/(?:Got it: )?A, N, N\b/);
     await t.says("Start over.");
     await t.replies(t.line());
     for (const say of ["A.", "N.", "N.", "A."]) { await t.says(say); await t.replies(t.line()); }
-    expect(t.line()).toMatch(/Got it: A, N, N, A\b/);
+    expect(t.line()).toMatch(/(?:Got it: )?A, N, N, A\b/);
     await t.says("That's it.");
     await t.replies(null, { tool: ["propose_answer", { value: "Anna" }] });
     expect(app.answer(FIRST).candidate?.value).toBe("Anna");
@@ -196,7 +196,7 @@ describe("no spelling is carried over", () => {
     await t.replies(null, { tool: ["correct_answer", { question: `${ids.lucia}/person.first_name`, value: "Lucy" }] });
     await t.replies(t.line());
     await spell(t, "LU");
-    expect(t.line()).toMatch(/Got it: L, U\b/);
+    expect(t.line()).toMatch(/(?:Got it: )?L, U\b/);
     expect(t.line()).not.toMatch(/D, A/);
   });
 });
@@ -225,7 +225,7 @@ describe("final review", () => {
     expect(t.conversation.snapshot().key).toBe(FIRST);
     await settle(t);
     await spell(t, "AL");
-    expect(t.line()).toMatch(/Got it: A, L\./);
+    expect(t.line()).toMatch(/(?:Got it: )?A, L\./);
     await t.replies(t.line());
     await t.says("That's it.");
     await t.replies(null, { tool: ["propose_answer", { value: "Al" }] });
@@ -242,7 +242,7 @@ describe("final review", () => {
     void p;
     await settle(t);
     await spell(t, "AL");
-    expect(t.line()).toMatch(/Got it: A, L\./);
+    expect(t.line()).toMatch(/(?:Got it: )?A, L\./);
   });
   it("an unrelated change on screen keeps the letters", async () => {
     const app = helper(), t = await started(app);
@@ -251,6 +251,6 @@ describe("final review", () => {
     await t.c.applicationChanged();
     expect(t.conversation.snapshot().key).toBe(FIRST);
     await spell(t, "ILY");
-    expect(t.line()).toMatch(/Got it: E, M, I, L, Y\./);
+    expect(t.line()).toMatch(/(?:Got it: )?E, M, I, L, Y\./);
   });
 });

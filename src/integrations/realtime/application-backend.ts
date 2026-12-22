@@ -35,7 +35,7 @@ export class ApplicationBackend implements ConversationBackend {
     const c = this.deps.conversation;
     return this.exclusive(async () => {
       try {
-        const r: Reply = await (kind === "greeting" ? c.greeting() : kind === "clarify" ? c.unclear(unclear ?? { attempt: 1, last: false }) : kind === "resume" ? c.repeat(NOISE) : kind === "continuation" ? c.continue(turns) : c.respond(turns));
+        const r: Reply = await (kind === "greeting" ? c.greeting() : kind === "clarify" ? c.unclear(unclear ?? { attempt: 1, last: false }, turns) : kind === "resume" ? c.repeat(NOISE) : kind === "continuation" ? c.continue(turns) : c.respond(turns));
         return { forced: r.forced, forget: r.forget, ...(r.select ? { select: r.select } : {}), response: { instructions: r.instructions, tools: r.tools, tool_choice: r.toolChoice, ...(r.toolChoice === "none" ? { max_output_tokens: MAX_SPOKEN_TOKENS } : {}),
           // The reply is a tool call: words in front of it would only be filler, so they are not spoken.
           ...(r.forced ? { output_modalities: ["text"] } : {}),

@@ -10,7 +10,7 @@ import { ADDRESS_PARTS, NAMES_A_PART, otherThanAddress, partsFromDisplay, readAd
 import { answerLine, asksCurrent, buildContext, correctable, type VoiceContext } from "./context";
 import { callsOff, wantsChange } from "./intent";
 import { kindOf, soundedLike } from "./plausible";
-import { onlyLetters, Spelling } from "./spelling";
+import { onlyLetters, soundsSpelled, Spelling, type SpellingAsk } from "./spelling";
 import { type ContextMode, MAX_TURNS, PARTIAL_VIEW, refersBack, type Selection } from "./selection";
 import { doubtfulIn, ground, type GroundingInput, heardTogether, readPeople, soundsLikeAnswer, voiceSupport } from "./grounding";
 import { asksForSomething, entryNameOf, mentions, ownerOf, plainWords, promptFor } from "./prompts";
@@ -132,6 +132,8 @@ interface ReplyRecord {
   context: VoiceContext;
   /** The read-back was really said. */
   said: boolean;
+  /** The reply asked for a missing part of a spelling. */
+  gapAsk: boolean;
   /** This reply marked its question as asked; `before`: what was there earlier, for when it turns out to be cut off. */
   asked: { before: { first: number; last: number } | undefined } | null;
 }
@@ -185,7 +187,9 @@ export class ApplicationConversation {
   private uncertain: string | null = null;
   private chain = 0;
   private opened = false;
-  private draft: { context: VoiceContext; asksBasis: boolean } | null = null;
+  private draft: { context: VoiceContext; asksBasis: boolean; gapAsk?: boolean } | null = null;
+  /** The next reply asks for a missing part of a spelling. */
+  private gapAsking = false;
   private readonly clock: () => number;
   private readonly plan: ConfirmationPlan;
   /** A pending answer the user is changing: it is asked, not read back. */
@@ -410,7 +414,8 @@ export class ApplicationConversation {
     });
     if (this.saveTrouble) context.expects = null;
     this.saveTrouble = false;
-    this.draft = { context, asksBasis: this.asksBasis };
+    this.draft = { context, asksBasis: this.asksBasis, gapAsk: this.gapAsking };
+    this.gapAsking = false;
     this.notes = [];
     this.instead = null;
     this.lead = null;
@@ -497,7 +502,16 @@ export class ApplicationConversation {
    * and a change being asked about stay as they are. Each time a little more help, and the last time the screen, because the
    * assistant does not answer further unclear speech until something was understood.
    */
-  async unclear(o: { attempt: number; last: boolean }): Promise<Reply> {
+  async unclear(o: { attempt: number; last: boolean }, turns: readonly UtteranceTurn[] = []): Promise<Reply> {
+    // Understood words just before the unclear ones ("Emily, E" and then unclear letters) belong to the spelling first.
+    const step = this.step, unread = turns.filter((t) => t.userTurnSeq > this.readTo);
+    if (unread.length && step.kind === "answer" && step.field.dataType === "person_name") {
+      this.readTo = unread.at(-1)!.userTurnSeq;
+      this.spell(step, turns, unread, unread.at(-1)!);
+      this.lead = null;
+      this.ask = null;
+      this.spelled = null;
+    }
     const f = "field" in this.step ? this.step.field : null, spelled = f?.dataType === "person_name" || f?.dataType === "email";
     const lead = o.last
       ? "Sorry, I'm still having trouble hearing you. You can type it on screen at any time, in the box for this question, or try once more."
@@ -506,6 +520,13 @@ export class ApplicationConversation {
         : "Sorry, I didn't catch that.";
     this.deps.record({ kind: "question", status: "unclear_speech", retry: o.attempt, ...(f ? whereIs(f) : {}) });
     if (o.last && f) this.typeHere = f.key;
+    // In the middle of a spelling: only the part that was not understood is asked for, never the whole name again.
+    this.dropStaleSpelling();
+    if (this.spelling && this.spelling.letters.length + (this.spelling.spoken ? 1 : 0) > 0 && !o.last) {
+      this.spelling.missed();
+      await this.refresh();
+      return this.spellingReply(this.spelling, o.attempt >= 2 ? "Sorry, I still didn't catch those letters. You can also type the name on screen." : "Sorry, I didn't catch those letters.");
+    }
     return this.repeat(lead);
   }
   /** The user asked on the page to hear the question again, after it could not be said. */
@@ -654,13 +675,20 @@ export class ApplicationConversation {
   private spell(step: Step, turns: readonly UtteranceTurn[], unread: readonly UtteranceTurn[], last: UtteranceTurn): Reply | null {
     if (step.kind !== "answer" || step.field.dataType !== "person_name") { this.spelling = null; return null; }
     this.dropStaleSpelling();
-    const s = this.spelling ?? new Spelling(this.recoveryScope());
+    const about = step.field.aboutSpeaker ? "speaker" : "other";
+    const fresh = unread.filter((t) => !t.quality?.uncertain);
+    // The name alone again: what was spelled before no longer counts, and the name is an answer of its own.
+    if (this.spelling && fresh.length && !fresh.some((t) => soundsSpelled(t, about)) && resolveNameEvidence([{ userTurnSeq: last.userTurnSeq, transcript: last.transcript ?? "" }], { about }).status === "resolved") {
+      this.spelling = null;
+      return null;
+    }
+    const s = this.spelling ?? new Spelling(this.recoveryScope(), about);
     // Doubtful words are never letters: the gate asked for them again, or they are left to the usual checks.
-    const took = unread.filter((t) => !t.quality?.uncertain && (this.spelling !== null || onlyLetters(t.transcript ?? "") || /\b\p{L}\b[,.]/u.test(t.transcript ?? ""))).map((t) => s.take(t));
+    const took = fresh.filter((t) => this.spelling !== null || soundsSpelled(t, about)).map((t) => s.take(t));
     if (!took.some(Boolean)) return null;
     // "Surbhi." and then "S, U, R,": the name said just before, as an answer to this question, gives the spelling its length.
     if (this.spelling === null && s.spoken === null) {
-      const first = unread.find((t) => took[unread.indexOf(t)]), prev = turns.find((t) => first && t.userTurnSeq === first.userTurnSeq - 1);
+      const first = fresh.find((t) => soundsSpelled(t, about)), prev = turns.find((t) => first && t.userTurnSeq === first.userTurnSeq - 1);
       const asked = this.asked.get(step.id)?.first ?? Number.MAX_SAFE_INTEGER;
       // Only from this visit to the question, and a name, not a letter of an earlier spelling.
       const r = prev && prev.userTurnSeq > asked && prev.userTurnSeq >= this.scopeAt.from && !prev.quality?.uncertain && !onlyLetters(prev.transcript ?? "") ? resolveNameEvidence([{ userTurnSeq: prev.userTurnSeq, transcript: prev.transcript ?? "" }], { about: step.field.aboutSpeaker ? "speaker" : "other" }) : null;
@@ -671,9 +699,46 @@ export class ApplicationConversation {
       this.spelled = { key: step.field.key, turn: s.asTurn(last.userTurnSeq) };
       return this.reply(this.compose({ said: s.asTurn(last.userTurnSeq).transcript ?? "", acts: true }), { type: "function", name: "propose_answer" });
     }
-    this.lead = s.letters.length ? `Got it: ${s.said}.` : "Okay, let's start again.";
-    this.ask = s.spoken ? "Please go on." : "Please go on, one letter at a time. When you're done, just say: that's it.";
-    this.deps.record({ kind: "structured", status: "collecting", code: "spelling", retry: s.letters.length, ...whereIs(step.field) });
+    return this.spellingReply(s, null);
+  }
+  /** What is said while a name is spelled: the letters so far, short after the first time, or exactly the part that is missing. */
+  private spellingReply(s: Spelling, sorry: string | null): Reply {
+    const f = "field" in this.step ? this.step.field : null;
+    const next: SpellingAsk = s.next();
+    const ordinal = (n: number) => ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"][n - 1] ?? `number ${n}`;
+    const list = (xs: readonly string[]) => (xs.length === 1 ? xs[0]! : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)!}`);
+    switch (next.kind) {
+      case "too_long":
+        this.spelling = null;
+        this.lead = "That's more than I can take by voice. Please type the name on screen.";
+        this.ask = null;
+        if (f) this.typeHere = f.key;
+        return this.reply(this.compose({ said: "", acts: false, again: true }), "none");
+      case "unresolved":
+        this.lead = "Sorry, I'm not sure where those letters go.";
+        this.ask = "Please spell the whole name again from the start.";
+        break;
+      case "too_many":
+        this.lead = `Sorry, I have more letters than the name ${next.name} has.`;
+        this.ask = "Please spell it again from the start.";
+        break;
+      case "gap":
+        this.gapAsking = true;
+        this.lead = sorry ?? "I missed some letters.";
+        this.ask = next.before.length ? `I have ${next.before.join(", ")}. Which letters come after ${next.before.at(-1)!}?` : "Which letters does it start with?";
+        break;
+      case "positions":
+        this.lead = `I'm not sure about the ${list(next.at.map(ordinal))} letter${next.at.length > 1 ? "s" : ""}.`;
+        this.ask = next.at.length === 1 ? `Which letter is ${ordinal(next.at[0]!)}?` : `Please say just those ${next.at.length} letters.`;
+        break;
+      default:
+        // The first time with what to do; then only the letters, and the reminder now and then.
+        this.lead = s.letters.length ? `${s.acks === 0 ? "Got it: " : ""}${s.said}.` : "Okay, let's start again.";
+        this.ask = s.acks === 0 || s.acks % 4 === 0 || !s.letters.length ? (s.spoken ? "Please go on." : "Please go on, one letter at a time. When you're done, just say: that's it.") : null;
+        if (this.ask === null) { this.ask = this.lead; this.lead = ""; }
+    }
+    s.acks++;
+    this.deps.record({ kind: "structured", status: "collecting", code: "spelling", retry: s.letters.length, ...(f ? whereIs(f) : {}) });
     return this.reply(this.compose({ said: "", acts: false }), "none");
   }
   /** The reply has to be the tool call for this change. */
@@ -1242,7 +1307,7 @@ export class ApplicationConversation {
       // The user does not want to answer now: do that, instead of sending the model back to find another tool.
       if (g.code === "USER_POSTPONED") return this.setAside(f, readPostpone(turns.at(-1)?.transcript ?? "").blank && !f.required ? "declined" : "deferred", action, turnId);
       // A spelling that did not hold up is spelled again as a whole, so that no old letter stays in it.
-      if (whole && g.code === "SPELLING_UNCERTAIN") return this.askAgain(f, g.code, `${g.ask} Then ask the user to spell the whole name again, one letter at a time.`, `I'm not sure about ${/letters? [\d, ]+|the rest of the spelling|the last \w+ letters/.exec(g.ask)?.[0] ?? "the spelling"}.`);
+      if (whole && g.code === "SPELLING_UNCERTAIN") return this.askAgain(f, g.code, `${g.ask} Then ask the user to spell the name again, one letter at a time.`, `I'm not sure about ${/letters? [\d, ]+|the rest of the spelling|the last \w+ letters/.exec(g.ask)?.[0] ?? "the spelling"}.`);
       return this.askAgain(f, g.code, g.ask, "lead" in g ? g.lead : undefined);
     }
     const r = await this.run({ type: "propose", address: f.address, raw: g.raw }, `${action}:propose`, turnId);
@@ -1681,7 +1746,7 @@ export class ApplicationConversation {
     const s = context.step;
     this.replies.set(replyId, {
       step: s, revision: context.revision, basisTurn, asksBasis, readBackId: s.kind === "confirm" ? s.candidateId : s.kind === "review" ? `review:${s.field.key}` : null,
-      readBack: context.readBack, expects: context.expects, context, said: false, asked: null,
+      readBack: context.readBack, expects: context.expects, context, said: false, asked: null, gapAsk: this.draft.gapAsk ?? false,
     });
     if (this.replies.size > 40) this.replies.delete(this.replies.keys().next().value as string);
     this.draft = null;
@@ -1752,6 +1817,7 @@ export class ApplicationConversation {
   onPlayback(replyId: string, outcome: "delivered" | "interrupted", currentTurn: number): boolean {
     const r = this.replies.get(replyId);
     if (outcome === "delivered") this.heardUpTo = currentTurn;
+    if (outcome === "delivered" && r?.gapAsk) this.spelling?.gapAskHeard(currentTurn);
     this.cutOff = outcome === "interrupted";
     if (r && outcome === "interrupted" && r.asked && r.readBackId === null) {
       // The question was cut off: a yes, no or skip after it may not be about it.
