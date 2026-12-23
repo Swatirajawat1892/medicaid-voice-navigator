@@ -12,6 +12,8 @@ import path from "node:path";
 export interface TranscriptSink {
   user(turn: number, text: string | null, decision: string, reason: string): void;
   assistant(text: string, status: string): void;
+  /** What the model asked a tool to do, written only when it was refused: the reason is then visible. */
+  refusedCall(name: string, args: string, code: string | undefined): void;
   /** A conversation or tool event; only those that explain a decision are written. */
   event(e: { kind: string; code?: string | undefined; reason?: string | undefined; status?: string | undefined; fieldId?: string | undefined; toolName?: string | undefined; origin?: string | undefined; parts?: string | undefined }): void;
 }
@@ -55,6 +57,7 @@ export function transcriptFile(dir: string, sessionId: string, about: string, cl
   };
   return {
     user: (turn, text, decision, reason) => write(`${at()} You [${turn}]${decision === "accepted" ? "" : ` (${decision}: ${reason})`}: ${text ?? "(no transcript)"}`),
+    refusedCall: (name, args, code) => write(`${at()}   - model's ${name} was: ${args.length > 300 ? `${args.slice(0, 300)}...` : args} (${code ?? "refused"})`),
     assistant: (text, status) => { if (text.trim()) write(`${at()} Assistant${status === "completed" ? "" : ` (${status})`}: ${text.trim()}`); },
     event: (e) => {
       const d = describe(e);

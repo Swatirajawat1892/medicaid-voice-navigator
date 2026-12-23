@@ -60,7 +60,7 @@ describe("email and phone", () => {
   it("an incomplete phone number keeps its digits and asks for the rest; too many digits are said to be too many", () => {
     expect(g("applicant.phone", null, "6145550100", [turn("614 555", 1)])).toEqual(asks("PART_MISSING", "I have 614 555. What are the last 4 digits?"));
     expect(g("applicant.phone", null, "6145550100", [turn("614 555", 1), turn("0100", 2)])).toEqual(ok("6145550100"));
-    expect(g("applicant.phone", null, "6145550100", "614 555 0100 22")).toEqual(asks("PART_MISSING", "I heard more than ten digits. Could you say the whole number again, please?"));
+    expect(g("applicant.phone", null, "6145550100", "614 555 0100 22")).toEqual(asks("PART_MISSING", "I heard more than ten digits. The form takes a ten-digit number, without a country code. Could you say it again, please?"));
   });
 });
 
