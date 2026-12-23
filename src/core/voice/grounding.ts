@@ -3,9 +3,9 @@ import { US_STATES } from "../form-engine/value-normalizer";
 import { evaluateProposalSupport, normalizeWords, type UtteranceTurn } from "../harness/confirmation-evidence";
 import { resolveNameEvidence, sameName } from "../harness/name-evidence";
 import { valueTokenMinProb } from "../transcript/quality";
-import { readAddress } from "./address";
+import { partOfStreet, readAddress } from "./address";
 import { type AnswerKind, kindOf, soundedLike, withoutHowOften } from "./plausible";
-import { hasPhrase, readAmounts, readDates, readDigits, readEmails, readFrequencies, readPayBasis, readPhoneDigits, readPlainYesNo, readPostpone, readsAsZero, readYesNo } from "./speech";
+import { hasPhrase, type Polarity, readAmounts, readDateParts, readDates, readDigits, readEmails, readFrequencies, readPayBasis, readPhoneDigits, readPlainYesNo, readPostpone, readsAsZero, readYesNo } from "./speech";
 
 /**
  * Grounding: is the value the model wants to record what the user actually
@@ -21,7 +21,7 @@ export type Grounding =
   /** `raw` goes to the form engine, which normalizes and validates it. */
   | { ok: true; raw: unknown }
   /** `ask`: what to ask the user. Fixed text, plus names or options already on the form. */
-  | { ok: false; code: GroundingCode; ask: string; /** An amount that was clear while something else was not. */ amount?: number; /** Said to the user before the question is asked again. */ lead?: string };
+  | { ok: false; code: GroundingCode; ask: string; /** An amount that was clear while something else was not. */ amount?: number; /** Said to the user before the question is asked again. */ lead?: string; /** Said instead of the question: exactly what is missing ("Which day in August 2027?"). */ question?: string };
 
 export interface GroundingInput {
   field: FieldView;
@@ -45,7 +45,7 @@ export interface GroundingInput {
 }
 
 const MIN_VALUE_TOKEN_PROB = 0.2;
-const no = (code: GroundingCode, ask: string, extra: { amount?: number; lead?: string } = {}): Grounding => ({ ok: false, code, ask, ...extra });
+const no = (code: GroundingCode, ask: string, extra: { amount?: number; lead?: string; question?: string } = {}): Grounding => ({ ok: false, code, ask, ...extra });
 const yes = (raw: unknown): Grounding => ({ ok: true, raw });
 const text = (t: readonly UtteranceTurn[]) => t.map((x) => x.transcript ?? "").join(" ").trim();
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -188,9 +188,16 @@ function groundBoolean(i: GroundingInput, latest: string): Grounding {
   const want = i.value === true || i.value === "yes" ? "yes" : i.value === false || i.value === "no" ? "no" : null;
   // "Yes" only means something as the reply to this question.
   if (!i.asked) return no("NOT_ASKED_YET", "Ask exactly this question first, then wait for the answer.");
-  const said = readYesNo(latest);
+  const said = yesFromPhrases(i, latest);
   if (said === "unclear" || want === null) return no("ANSWER_YES_OR_NO", "Ask the question again and ask for a clear yes or no.");
   return said === want ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask the question again and ask for a clear yes or no.");
+}
+
+/** Yes or no, also from the words of a yes listed for this question ("U.S. citizen"). Any "no" word keeps the plain reading. */
+export function yesFromPhrases(i: Pick<GroundingInput, "phrases">, said: string): Polarity {
+  const plain = readYesNo(said);
+  if (plain !== "unclear" || !i.phrases.yes?.length || readPostpone(said).later) return plain;
+  return matchChoices(said, [{ value: "yes", label: "yes" }], { yes: i.phrases.yes }).length === 1 && !/\b(?:not|no|never|dont|don['’]t|isn['’]?t|aren['’]?t|maybe|think)\b/i.test(said) ? "yes" : "unclear";
 }
 
 /** Options named in the text. Longer phrases win, so "self-employed" is not also "employed". */
@@ -219,7 +226,9 @@ function groundChoices(i: GroundingInput, latest: string, several: boolean): Gro
   let heard = matchChoices(said, i.field.choices, i.phrases);
   const none = i.field.choices.find((c) => i.field.input.exclusive.includes(c.value));
   const w = normalizeWords(latest);
-  if (heard.length === 0 && none && i.asked && (readPlainYesNo(latest) === "no" || hasPhrase(w, "none") || hasPhrase(w, "no one") || hasPhrase(w, "nobody") || hasPhrase(w, "nothing"))) heard = [none.value];
+  // "None" needs no question to have been heard to the end (the user may have answered while it was said); a bare "no" does.
+  const noneSaid = w.length <= 3 && (hasPhrase(w, "none") || hasPhrase(w, "nothing") || hasPhrase(w, "no one") || hasPhrase(w, "nobody"));
+  if (heard.length === 0 && none && (noneSaid || (i.asked && (readPlainYesNo(latest) === "no" || hasPhrase(w, "none") || hasPhrase(w, "no one") || hasPhrase(w, "nobody") || hasPhrase(w, "nothing"))))) heard = [none.value];
   if (heard.length === 0) return no("CHOICE_UNCLEAR", `It was not clear which choice the user meant. Offer the choices: ${listChoices(i.field)}.`);
   // Two choices in one sentence for a single answer, or options the model left out or added.
   if (!several && heard.length > 1) return no("SEVERAL_READINGS", "The user named more than one choice. Ask which one it is.");
@@ -246,11 +255,27 @@ function groundDate(i: GroundingInput, latest: string): Grounding {
     return corrected && dates.at(-1)!.iso === i.value ? yes(i.value) : no("SEVERAL_READINGS", "The user gave more than one date. Ask which one is right.");
   }
   if (dates.length === 1) return dates[0]!.iso === i.value ? yes(i.value) : no("NOT_WHAT_WAS_SAID", "Ask for the date again: month, day and year.");
+  // Said in pieces since the question: "August" ... "2027" ... "twelve". Each part once; nothing is filled in.
+  const parts = readDateParts(i.turns.map((t) => t.transcript!));
+  if (parts.iso) return parts.iso === i.value ? yes(i.value) : no("NOT_WHAT_WAS_SAID", "Ask for the date again: month, day and year.");
+  const missing = !parts.several && !partial ? missingDatePart(parts) : null;
+  if (missing) return no("DATE_INCOMPLETE", `Ask only: "${missing}"`, { question: missing });
   const seen = readDates(text(i.turns));
   if (seen.some((d) => d.problem === "IMPOSSIBLE")) return no("DATE_IMPOSSIBLE", "That date does not exist. Ask for the month, day and year again.");
   if (seen.some((d) => d.problem === "NO_YEAR" || d.problem === "SHORT_YEAR")) return no("DATE_INCOMPLETE", "Ask for the year with all four digits. Do not fill it in yourself.");
   if (seen.some((d) => d.problem === "NO_DAY")) return no("DATE_INCOMPLETE", "Ask for the missing month or day. Do not fill it in yourself.");
   return no("NOT_WHAT_WAS_SAID", "Ask for the date: month, day and year.");
+}
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/** The question for what is still missing of a date said in pieces. Null: too little to build on. */
+function missingDatePart(p: ReturnType<typeof readDateParts>): string | null {
+  const month = p.month === null ? null : MONTH_NAMES[p.month - 1]!;
+  if (month && p.year !== null && p.day === null) return `Which day in ${month} ${p.year}?`;
+  if (month && p.day !== null && p.year === null) return `${month} ${p.day}, and which year?`;
+  if (month && p.day === null && p.year === null) return `Which day in ${month}, and which year?`;
+  if (!month && p.year !== null) return p.day !== null ? `Which month? I have the ${p.day}${["th", "st", "nd", "rd"][p.day % 10 < 4 && Math.floor(p.day / 10) !== 1 ? p.day % 10 : 0]}, ${p.year}.` : `Which month and day in ${p.year}?`;
+  return null;
 }
 
 function groundInteger(i: GroundingInput, latest: string): Grounding {
@@ -278,7 +303,9 @@ function groundMoney(i: GroundingInput, latest: string): Grounding {
   if (amount === null || amount === undefined) return no("NOT_WHAT_WAS_SAID", "Ask for the amount again.");
   if (Math.abs(amount - proposed) > 0.004) return no("NOT_WHAT_WAS_SAID", "Ask for the amount again.", {});
   if (!i.field.input.grossOnly) return yes(String(amount));
-  const basis = readPayBasis(text(i.turns)) ?? (i.basisAsked && readYesNo(latest) === "yes" ? "gross" : i.basisAsked && readYesNo(latest) === "no" ? "net" : null);
+  // "How much do you earn, before taxes?" - "900 dollars.": the question already said before taxes, so the amount is.
+  const asksGross = i.asked && heard.length === 1 && /\bbefore taxes\b/i.test(i.field.question);
+  const basis = readPayBasis(text(i.turns)) ?? (i.basisAsked && readYesNo(latest) === "yes" ? "gross" : i.basisAsked && readYesNo(latest) === "no" ? "net" : asksGross ? "gross" : null);
   if (basis === "net") return no("NET_PAY", "The form needs the amount before taxes. Ask for the pay before taxes, or offer to skip it for now.");
   if (basis !== "gross") return no("BASIS_MISSING", "Ask only: is that amount before taxes?", { amount });
   return yes({ amount: String(amount), basis: "gross" });
@@ -385,14 +412,36 @@ function groundPhone(i: GroundingInput): Grounding {
   const clean = (t: string) => readPhoneDigits(t).replace(/^1(?=\d{10}$)/, "");
   // An amount or a date said in between has digits too, and none of them belongs to the number.
   const heard = windows(i.turns.filter((t) => !["amount", "date", "address", "zip", "frequency", "duration"].includes(kindOf(t.transcript!) ?? ""))).map(clean).find((d) => d.length === 10);
-  if (heard === undefined) return no("PART_MISSING", "The number needs ten digits. Ask for the whole number, digit by digit.");
+  if (heard === undefined) {
+    // What was said since the last reply without digits, in order: kept, and only the rest is asked for.
+    let digits = "";
+    for (const t of [...i.turns].reverse()) {
+      const d = clean(t.transcript!);
+      if (!d) break;
+      digits = d + digits;
+    }
+    if (digits.length > 10) return no("PART_MISSING", "That was more than ten digits. Ask for the whole number again.", { question: "I heard more than ten digits. Could you say the whole number again, please?" });
+    if (digits.length >= 3) return no("PART_MISSING", "Ask only for the rest of the number.", { question: `I have ${digits.match(/.{1,3}/g)!.join(" ")}. What are the last ${10 - digits.length === 1 ? "digit" : `${10 - digits.length} digits`}?` });
+    return no("PART_MISSING", "The number needs ten digits. Ask for the whole number, digit by digit.");
+  }
   return heard === want ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask for the whole number again, digit by digit.");
 }
 
 function groundEmail(i: GroundingInput): Grounding {
   // An address split by a pause ("s one smith" ... "at example dot com") is complete at the first window that has one.
-  const heard = windows(i.turns).map(readEmails).find((r) => r.length > 0) ?? [];
-  if (heard.length === 0) return no("NOT_WHAT_WAS_SAID", "Ask for the email address again, slowly, or suggest typing it on screen.");
+  let heard = windows(i.turns).map(readEmails).find((r) => r.length > 0) ?? [];
+  // "Priya" ... (asked for the rest) ... "gmail.com": the domain alone completes the name said just before it.
+  const latest = i.turns.at(-1)!.transcript!.trim(), before = i.turns.at(-2)?.transcript ?? "";
+  if (heard.length === 0 && before && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.?$/i.test(latest) && !/@|\bat\b/i.test(before)) heard = readEmails(`${before.replace(/[.,]\s*$/, "")} at ${latest}`);
+  if (heard.length === 0) {
+    // Only one half was heard: ask for the other half, not for the whole address again.
+    const all = text(i.turns).toLowerCase();
+    const domain = /(?:^|\s)(?:@|at)\s*([a-z0-9-]+(?:(?:\.|\s+dot\s+)[a-z0-9-]+)+)/.exec(all)?.[1];
+    if (domain) return no("PART_MISSING", "Ask only for the part before the at sign.", { question: `What comes before "at ${domain.replace(/\s+dot\s+|\./g, " dot ")}"?` });
+    const words = normalizeWords(all);
+    if (words.length > 0 && words.length <= 4 && !/@|\bat\b/.test(all) && kindOf(all) === null && readYesNo(all) === "unclear") return no("PART_MISSING", "Ask only for the part after the at sign.", { question: "And what comes after the at sign?" });
+    return no("NOT_WHAT_WAS_SAID", "Ask for the email address again, slowly, or suggest typing it on screen.");
+  }
   // The words can allow more than one reading ("one" or "1"): the model must have heard one of them.
   const want = String(i.value).trim().toLowerCase();
   return heard.includes(want) ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask the user to repeat the email address slowly, or suggest typing it on screen.");
@@ -416,6 +465,8 @@ function groundAddress(i: GroundingInput): Grounding {
     const value = v[key];
     if (typeof value !== "string" || !value.trim()) return no("PART_MISSING", `Ask for the ${name}.`);
     // "OH" and "Ohio" are the same state.
+    // "Neal" of "Neal Street" is no city.
+    if (key === "city" && partOfStreet(said, value)) return no("PART_MISSING", "The city was not clear. Ask for the city.");
     const ok = heard(value) || (key === "state" && Object.entries(US_STATES).some(([code, name]) => [code, name].some((x) => x.toLowerCase() === value.trim().toLowerCase()) && (heard(code) || heard(name))));
     if (!ok) return no(words.length && key !== "line1" ? "PART_MISSING" : "NOT_WHAT_WAS_SAID", `The ${name} was not clear. Ask for the ${name}.`);
   }
@@ -436,10 +487,10 @@ export function soundsLikeAnswer(i: Omit<GroundingInput, "value">): boolean {
       const r = resolveNameEvidence(i.allTurns.filter((t) => t.status === "completed" && t.transcript !== null).map((t) => ({ userTurnSeq: t.userTurnSeq, transcript: t.transcript!, logprobs: t.logprobs ?? null })), { about: i.field.aboutSpeaker ? "speaker" : "other" });
       return r.status === "resolved" || r.status === "ambiguous";
     }
-    case "boolean": return i.asked && readYesNo(latest) !== "unclear";
+    case "boolean": return i.asked && yesFromPhrases(i, latest) !== "unclear";
     case "enum": return readFrequencies(latest).length > 0 || matchChoices(latest, i.field.choices, i.phrases).length > 0;
     case "multi_select": return matchChoices(latest, i.field.choices, i.phrases).length > 0;
-    case "date": return readDates(latest).length > 0;
+    case "date": return readDates(latest).length > 0 || readDateParts(i.turns.map((t) => t.transcript ?? "")).iso !== null;
     case "integer": case "money": return readAmounts(latest).length > 0 || readsAsZero(latest) || i.basisAsked;
     case "record_refs": return readPeople(latest, i.people, i.speakerIsPrimary).ids.length > 0;
     case "phone": return readPhoneDigits(latest).length >= 7;

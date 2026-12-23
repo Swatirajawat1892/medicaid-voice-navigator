@@ -97,10 +97,10 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     if (!a.streaming && !a.audible) setVolume(1);
   }, []);
   /** Stops what the assistant is saying. The server does it; nothing in the application changes. */
-  const interrupt = useCallback(async () => {
+  const interrupt = useCallback(async (reason?: "speech") => {
     const { sessionId, token } = active.current;
     if (!sessionId || !token) return;
-    await fetch(`${API}/sessions/${sessionId}/interrupt`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
+    await fetch(`${API}/sessions/${sessionId}/interrupt${reason ? `?reason=${reason}` : ""}`, { method: "POST", headers: { "x-voice-session-token": token } }).catch(() => undefined);
   }, []);
   const sendMetric = useCallback((kind: string, valueMs: number) => {
     const { sessionId, token } = active.current;
@@ -142,6 +142,8 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
         active.current.monitor?.markSpeechStopped();
         break;
       case "output_audio_buffer.started":
+        // A new reply is heard at full volume, also after one that was silenced by an interruption.
+        setVolume(1);
         setModelAudioStreaming(true);
         tellGate({ streaming: true });
         // A reply that was already on its way when the person paused.
@@ -313,10 +315,18 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
           setVolume(DUCKED_VOLUME);
           return sendMetric("possible_speech", 0);
         }
-        setVolume(1);
-        if (e.kind === "sound_held") return sendMetric("sound_held", e.ms);
+        if (e.kind === "sound_held") {
+          setVolume(1);
+          return sendMetric("sound_held", e.ms);
+        }
         sendMetric(e.reason, e.ms);
-        if (e.reason === "sustained_speech") active.current.monitor?.markSpeechPassed(e.sinceOnsetMs);
+        if (e.reason === "sustained_speech") {
+          // The user talks over the assistant: silence it here at once instead of waiting until the provider
+          // has heard the held speech, and stop the reply there too (it then counts as not delivered).
+          setVolume(0);
+          active.current.monitor?.markSpeechPassed(e.sinceOnsetMs);
+          void interrupt("speech");
+        } else setVolume(1);
       });
       if (stale()) {
         gate?.close();
@@ -389,7 +399,7 @@ export function useVoiceSession(openSession: () => Promise<Response> = openFirst
     } catch {
       if (!stale()) await fail("CONNECT_FAILED");
     }
-  }, [fail, fetchState, onServerEvent, openSession, reportClientAudio, sendMetric, tellGate, applyMicrophone]);
+  }, [fail, fetchState, onServerEvent, openSession, reportClientAudio, sendMetric, tellGate, applyMicrophone, interrupt]);
 
   /** Deliberate typed input of the first name (becomes a proposal, not a confirmation). */
   const proposeTyped = useCallback(

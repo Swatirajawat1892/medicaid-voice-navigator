@@ -259,7 +259,14 @@ export function readDates(text: string): SpokenDate[] {
     let day: number | null = null;
     // "the 14th of March"
     const before = w[i - 1] === "of" ? i - 2 : i - 1;
-    const prior = before >= 0 && !used.has(before) && (w[i - 1] === "of" || /^\d{1,2}(st|nd|rd|th)$/.test(w[before]!)) ? (readDay(w, before - 1 >= 0 && Object.hasOwn(TENS, w[before - 1]!) ? before - 1 : before)) : null;
+    let prior = before >= 0 && !used.has(before) && (w[i - 1] === "of" || /^\d{1,2}(st|nd|rd|th)$/.test(w[before]!)) ? (readDay(w, before - 1 >= 0 && Object.hasOwn(TENS, w[before - 1]!) ? before - 1 : before)) : null;
+    // "12 July 1997", "twelve July 1997": a plain number right before the month is its day when a year follows the month.
+    if (!prior && i > 0 && !used.has(i - 1)) {
+      const start = i >= 2 && Object.hasOwn(TENS, w[i - 2]!) && !used.has(i - 2) ? i - 2 : i - 1;
+      const d = readDay(w, start);
+      const y = readYear(w, w[i + 1] === "of" ? i + 2 : i + 1);
+      if (d && d.next === i && y && "year" in y) prior = d;
+    }
     if (prior) day = prior.day;
     else {
       if (w[k] === "the") k++;
@@ -290,6 +297,38 @@ export function readDates(text: string): SpokenDate[] {
     }
   }
   return out.filter((d, i) => out.findIndex((x) => x.iso === d.iso && x.problem === d.problem) === i);
+}
+
+/**
+ * A date said in pieces over several turns ("August" ... "2027" ... "twelve"): the month by name, a
+ * four-digit year and a day, each said once. A bare number counts as the day only in a short reply or
+ * right next to the month, and never when the month is not named (it could be the month). `iso` only
+ * when all three are known, consistent and the date exists. Different values for one part: `several`.
+ */
+export function readDateParts(texts: readonly string[]): { month: number | null; day: number | null; year: number | null; iso: string | null; several: boolean } {
+  const months = new Set<number>(), days = new Set<number>(), years = new Set<number>();
+  for (const text of texts) {
+    const w = wordsWithHyphens(text.replace(/[,.]/g, " "));
+    const used = new Set<number>();
+    for (let i = 0; i < w.length; i++) {
+      const y = readYear(w, i);
+      if (y && "year" in y) { years.add(y.year); for (let u = i; u < y.next; u++) used.add(u); i = y.next - 1; }
+    }
+    const at = w.findIndex((t, i) => !used.has(i) && monthOf(t) !== null && (t !== "may" || w.length <= 3));
+    if (at >= 0) { months.add(monthOf(w[at])!); used.add(at); }
+    for (let i = 0; i < w.length; i++) {
+      if (used.has(i)) continue;
+      const d = readDay(w, i);
+      if (!d) continue;
+      const near = at >= 0 && (d.next === at || i === at + 1 || (w[at + 1] === "the" && i === at + 2));
+      if (near || w.length - used.size <= 3) days.add(d.day);
+      i = d.next - 1;
+    }
+  }
+  const one = (x: Set<number>) => (x.size === 1 ? [...x][0]! : null);
+  const month = one(months), day = one(days), year = one(years);
+  const iso = month !== null && day !== null && year !== null && realDate(year, month, day) ? `${year}-${pad(month)}-${pad(day)}` : null;
+  return { month, day, year, iso, several: months.size > 1 || days.size > 1 || years.size > 1 };
 }
 
 // ---------------------------------------------------------------------------
@@ -338,10 +377,13 @@ export function readPhoneDigits(text: string): string {
  * ("one" can be "1" or the word); the grounding takes an address only if the
  * model heard one of them. Words in front ("my email is") are not part of it.
  */
-export function readEmails(text: string): string[] {
+export function readEmails(raw: string): string[] {
+  // "Priya @gmail.com": the transcriber writes the sign, sometimes with spaces around it.
+  const text = raw.replace(/\s*@\s*/g, "@");
   const written = [...text.matchAll(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g)].map((m) => m[0].toLowerCase().replace(/\.$/, ""));
   if (written.length) return unique(written);
   const t = text.toLowerCase()
+    .replace(/@/g, " at ")
     .replace(/\bat the rate(?: of)?\b|\bat (?:sign|symbol)\b/g, " at ")
     .replace(/[,;!?"“”]/g, " ")
     // A dot inside a word is part of it ("gmail.com", "j.smith"); at the end it ends the sentence.

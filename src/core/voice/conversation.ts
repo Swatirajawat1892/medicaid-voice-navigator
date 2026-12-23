@@ -6,13 +6,13 @@ import type { FormRegistry } from "../form-engine";
 import { evaluateEvidence, normalizeWords, type UtteranceTurn } from "../harness/confirmation-evidence";
 import { resolveNameEvidence } from "../harness/name-evidence";
 import { valueTokenMinProb } from "../transcript/quality";
-import { ADDRESS_PARTS, NAMES_A_PART, otherThanAddress, partsFromDisplay, readAddress } from "./address";
+import { ADDRESS_PARTS, NAMES_A_PART, otherThanAddress, partOfStreet, partsFromDisplay, readAddress } from "./address";
 import { answerLine, asksCurrent, buildContext, correctable, type VoiceContext } from "./context";
 import { callsOff, wantsChange } from "./intent";
 import { kindOf, soundedLike } from "./plausible";
 import { onlyLetters, soundsSpelled, Spelling, type SpellingAsk } from "./spelling";
 import { type ContextMode, MAX_TURNS, PARTIAL_VIEW, refersBack, type Selection } from "./selection";
-import { doubtfulIn, ground, type GroundingInput, heardTogether, readPeople, soundsLikeAnswer, voiceSupport } from "./grounding";
+import { doubtfulIn, ground, type GroundingInput, heardTogether, readPeople, soundsLikeAnswer, voiceSupport, yesFromPhrases } from "./grounding";
 import { asksForSomething, entryNameOf, mentions, ownerOf, plainWords, promptFor } from "./prompts";
 import { fitsOf } from "./target";
 import { buildGroupReadBack, buildReadBack, normalizeAddressWords, type ReadBack, saysBack, speakable } from "./read-back";
@@ -252,7 +252,8 @@ export class ApplicationConversation {
     const s = currentStep(this.ix, { focusKey: this.focusKey, reopened: this.reopened, personId: this.personId, onScreen: this.onScreen, plan: this.plan, editing: this.editing, alone: this.alone });
     const asking = s.kind === "answer" ? this.collectors.get(s.field.key)?.asking : null;
     if (s.kind !== "answer" || !asking) return s;
-    const ask = asking === "which" ? "Which part is wrong: the street, the apartment, the city, the state or the ZIP code?" : this.collectors.get(s.field.key)!.def(asking).ask;
+    const c = this.collectors.get(s.field.key)!;
+    const ask = asking === "which" ? "Which part is wrong: the street, the apartment, the city, the state or the ZIP code?" : asking === "line1" && c.street ? `What is the house number on ${c.street}?` : c.def(asking).ask;
     return { ...s, id: `${s.id}#${asking}`, part: { key: asking, ask } };
   }
 
@@ -1143,7 +1144,7 @@ export class ApplicationConversation {
   private confirmsItself(f: FieldView, step: Step, turns: readonly UtteranceTurn[]): boolean {
     const last = turns.at(-1);
     return answerConfirms(this.plan, f.address.fieldId, f.dataType) && step.kind === "answer" && step.field.key === f.key && f.confirmed === null && f.previous === null
-      && this.reopened !== f.key && this.wish === null && !!last && !last.quality?.uncertain && readYesNo(last.transcript ?? "") !== "unclear";
+      && this.reopened !== f.key && this.wish === null && !!last && !last.quality?.uncertain && yesFromPhrases({ phrases: this.deps.phrases[f.address.fieldId] ?? {} }, last.transcript ?? "") !== "unclear";
   }
 
   /**
@@ -1287,6 +1288,11 @@ export class ApplicationConversation {
   private async takeParts(f: FieldView, c: PartsCollector, reading: Reading, last: UtteranceTurn, turnId: string, action: string): Promise<ToolOutcome> {
     const asked = c.asking;
     c.readUpTo = last.userTurnSeq;
+    // "Neal Street, Ohio" ... "101": the street waits for its number, and the number completes it.
+    const street = reading.street && "value" in reading.street ? reading.street.value : null, house = reading.house && "value" in reading.house ? reading.house.value : null;
+    if (street) c.street = street;
+    if (house && c.street && !reading.line1) reading.line1 = { value: `${house} ${c.street}` };
+    if (reading.line1 && "value" in reading.line1) c.street = null;
     const had = new Set([...c.parts.keys()]);
     const { changed, problem } = c.apply(reading, last.userTurnSeq);
     if (changed.length) this.failures.delete(f.key);
@@ -1332,7 +1338,8 @@ export class ApplicationConversation {
       const theirs = v.trim().replace(/\s+county$/i, "");
       if (!mine) {
         // The server did not find this part by itself, but every word of it was said, and it can be one.
-        const possible = !other && [null, "address"].includes(kindOf(theirs)) && (d.key !== "city" || !wantsChange(last.transcript) || NAMES_A_PART.test(last.transcript));
+        // A city is never taken from the name of a street ("Neal" of "Neal Street"), and a street line needs its house number.
+        const possible = !other && [null, "address"].includes(kindOf(theirs)) && (d.key !== "city" || !wantsChange(last.transcript) || NAMES_A_PART.test(last.transcript)) && !(d.key === "city" && partOfStreet(last.transcript, theirs)) && !(d.key === "line1" && !/\d/.test(theirs));
         if (possible && heardTogether(last.transcript, theirs)) reading[d.key] = { value: theirs };
       } else if ("value" in mine && mine.value !== null && (d.key === "line1" || d.key === "city") && !sameWords(mine.value, theirs)) reading[d.key] = { problem: `I'm not sure I heard ${d.name} right.` };
     }
@@ -1374,6 +1381,11 @@ export class ApplicationConversation {
       if (g.code === "USER_POSTPONED") return this.setAside(f, readPostpone(turns.at(-1)?.transcript ?? "").blank && !f.required ? "declined" : "deferred", action, turnId);
       // A spelling that did not hold up is spelled again as a whole, so that no old letter stays in it.
       if (whole && g.code === "SPELLING_UNCERTAIN") return this.askAgain(f, g.code, `${g.ask} Then ask the user to spell the name again, one letter at a time.`, `I'm not sure about ${/letters? [\d, ]+|the rest of the spelling|the last \w+ letters/.exec(g.ask)?.[0] ?? "the spelling"}.`);
+      // Exactly what is missing is asked, in a given sentence, so the model does not make up a check of its own.
+      if ("question" in g && g.question) {
+        this.ask = g.question;
+        return this.askAgain(f, g.code, g.ask, "");
+      }
       return this.askAgain(f, g.code, g.ask, "lead" in g ? g.lead : undefined);
     }
     const r = await this.run({ type: "propose", address: f.address, raw: g.raw }, `${action}:propose`, turnId);

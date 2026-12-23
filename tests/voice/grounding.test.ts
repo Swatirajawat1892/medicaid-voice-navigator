@@ -70,8 +70,10 @@ describe("choices", () => {
   });
   it("spoken phrases belong to real choices, and no phrase means two of them", () => {
     for (const [id, map] of Object.entries(spokenChoices)) {
-      const options = ohioMedicaidForm.fields.find((f) => f.id === id)!.options!;
+      const options = ohioMedicaidForm.fields.find((f) => f.id === id)!.options ?? [];
       for (const [value, phrases] of Object.entries(map)) {
+        // Yes/no questions have no printed options: their "yes" phrases are checked in the yes/no test.
+        if (value === "yes" && ohioMedicaidForm.fields.find((f) => f.id === id)!.dataType === "boolean") continue;
         expect(options.map((o) => o.value), id).toContain(value);
         for (const p of phrases) expect(matchChoices(p, options.map(({ value: v, label }) => ({ value: v, label })), map), `${id}: ${p}`).toEqual([value]);
       }
@@ -100,10 +102,13 @@ describe("dates", () => {
 describe("money and frequency", () => {
   const pay = ["employment.gross_pay", ids.job2] as const;
   const often = ["employment.pay_frequency", ids.job2] as const;
-  it("an amount alone is not gross pay, and take-home pay is refused", () => {
-    expect(g(...pay, { amount: "1200" }, "$1,200.")).toEqual({ ok: false, code: "BASIS_MISSING", ask: expect.any(String), amount: 1200 });
+  it("an amount alone is not gross pay unless it answers a question that said before taxes; take-home pay is refused", () => {
+    // The question was not heard: the amount alone says nothing about taxes.
+    expect(g(...pay, { amount: "1200" }, "$1,200.", { asked: false })).toEqual({ ok: false, code: "BASIS_MISSING", ask: expect.any(String), amount: 1200 });
+    expect(g(...pay, { amount: "1200", basis: "gross" }, "That's $1,200.", { asked: false })).toEqual(refused("BASIS_MISSING")); // the model's word is not enough
+    // Manual call of 2026-12-22: "How much do you earn per pay period, before taxes?" - "Nine hundred dollars."
+    expect(g(...pay, { amount: "1200" }, "$1,200.")).toEqual(ok({ amount: "1200", basis: "gross" }));
     expect(g(...pay, { amount: "1200" }, "$1,200 before taxes.")).toEqual(ok({ amount: "1200", basis: "gross" }));
-    expect(g(...pay, { amount: "1200", basis: "gross" }, "That's $1,200.")).toEqual(refused("BASIS_MISSING")); // the model's word is not enough
     expect(g(...pay, { amount: "900" }, "I take home $900.")).toEqual(refused("NET_PAY"));
   });
   it("the basis may be the answer to its own question", () => {

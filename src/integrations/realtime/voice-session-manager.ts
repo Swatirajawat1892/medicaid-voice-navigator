@@ -500,8 +500,8 @@ export class VoiceSessionManager {
   }
 
   /** The user holds the talk button. */
-  interrupt(session: VoiceSession): void {
-    if (session.status === "connected") session.controller.interruptNow();
+  interrupt(session: VoiceSession, reason: "push_to_talk" | "barge_in" = "push_to_talk"): void {
+    if (session.status === "connected") session.controller.interruptNow(reason);
   }
 
   /** The user asked on the page to hear the current question again. Changes nothing in the application. */

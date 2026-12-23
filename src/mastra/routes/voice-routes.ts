@@ -65,7 +65,8 @@ export const voiceRoutes = [
     method: "POST",
     handler: async (c) =>
       guarded(c as unknown as Ctx, async () => {
-        voiceSessions.interrupt(sessionOf(c as unknown as Ctx));
+        // "speech": the page heard the user talk over the assistant (barge-in); otherwise the talk button or pause.
+        voiceSessions.interrupt(sessionOf(c as unknown as Ctx), c.req.query("reason") === "speech" ? "barge_in" : "push_to_talk");
         return c.json({ ok: true });
       }),
   }),

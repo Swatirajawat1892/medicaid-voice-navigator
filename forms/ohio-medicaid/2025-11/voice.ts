@@ -19,6 +19,10 @@ export const spokenChoices: Readonly<Record<string, Readonly<Record<string, read
     authorized_representative: ["authorized representative", "representative", "legal guardian", "legally appointed", "power of attorney"],
     helper: ["helping", "im helping", "helper", "helping someone", "just helping", ...HELPING],
   },
+  // Yes/no questions answered with the words of a "yes" ("U.S. citizen"). A "no" word in the reply always wins.
+  "person.is_us_citizen_or_national": { yes: ["us citizen", "citizen", "us national", "american citizen", "american", "national", "citizen of the united states", "born here", "born in the us"] },
+  "person.is_naturalized_citizen": { yes: ["naturalized", "naturalized citizen", "derived citizen", "derived"] },
+  "person.is_married": { yes: ["married", "im married", "i am married"] },
   "person.sex": { male: ["man", "boy", /* how a single spoken "male" was transcribed */ "mail"], female: ["woman", "girl"] },
   "application.health_programs": {
     families: ["families", "family", "children", "adults", "medicaid for families", "adults children or families", "regular medicaid"],

@@ -39,7 +39,7 @@ const CODES = new Set<string>([
   // Model and effort reported by the provider
   ...words("as_requested different not_reported"),
   // TASK-003D.2: notices, revisions, parts, groups, interruptions
-  ...words("none quiet obsolete started reopened left_for_screen confirmed_on_screen not_confirmed not_understood planned asked_again confirmation_asked confirmation_asked_again partial reused speech_detected push_to_talk sustained_speech closing_words sound_held possible_speech pressed released on off active inactive requested corrected unclear missing not_asked unclear_speech spelling spelled_letters"),
+  ...words("none quiet obsolete started reopened left_for_screen confirmed_on_screen not_confirmed not_understood planned asked_again confirmation_asked confirmation_asked_again partial reused speech_detected push_to_talk barge_in sustained_speech closing_words sound_held possible_speech pressed released on off active inactive requested corrected unclear missing not_asked unclear_speech spelling spelled_letters"),
   // TASK-REL-001: changes the user asked for
   "called_off",
 ]);
