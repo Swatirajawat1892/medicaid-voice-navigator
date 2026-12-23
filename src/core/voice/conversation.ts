@@ -628,6 +628,22 @@ export class ApplicationConversation {
     }
     // The answer was given while looking at, or hearing about, an older state.
     if (changed) return this.reply(this.compose({ said: "", acts: false }), "none");
+    // "No, the spelling misses the starting S": about the answer just given, not the question now open.
+    const opened = step.kind === "answer" ? step.field : null;
+    const earlier = last && !changed && opened ? this.correctsEarlier(opened, said, last) : null;
+    if (earlier === "which" && opened) {
+      this.ask = `Which one should I change: ${this.nameOf(this.ix.fields.get(this.lastProposed!.key)!)} or ${this.nameOf(opened)}?`;
+      this.lead = "Sure.";
+      return this.reply(this.compose({ said: "", acts: false }), "none");
+    }
+    if (earlier && earlier !== "which") {
+      this.editing = earlier.key;
+      this.focusKey = earlier.key;
+      // Read back and confirmed on its own, before the question that was open goes on.
+      this.alone.add(earlier.key);
+      this.deps.record({ kind: "change_request", status: "reopened", ...whereIs(earlier) });
+      step = this.step;
+    }
     const spelt = last && !changed ? this.spell(step, turns, unread, last) : null;
     if (spelt) return spelt;
     const open = last && this.wish?.asking ? this.answerWish(turns, last) : null;
@@ -1016,6 +1032,34 @@ export class ApplicationConversation {
       return true;
     }
     return false;
+  }
+
+  /** The answer proposed last, and in reply to which turn: a correction right after it is about it. */
+  private lastProposed: { key: string; turn: number } | null = null;
+  /** What people call a field: the words of its confirmation group ("first name"), else none. */
+  private namesFor(f: FieldView): readonly string[] {
+    return this.plan.batches.flatMap((b) => b.items).find((i) => i.field === f.address.fieldId)?.words.filter((w) => w.includes(" ")) ?? [];
+  }
+  private nameOf(f: FieldView): string {
+    return `the ${this.plan.batches.flatMap((b) => b.items).find((i) => i.field === f.address.fieldId)?.label ?? "previous answer"}`;
+  }
+  /**
+   * The user corrects the answer they gave just before, which is still waiting to be read back, while the next
+   * question is open: "No, the spelling misses the starting S. It is S-H-W-E-T-A." Returns that answer, "which"
+   * when the words name both, or null when the reply is about the open question. Only the same person's answer
+   * from the last two turns; an explicit name for the open question ("my middle name") keeps it there.
+   */
+  private correctsEarlier(open: FieldView, said: string, last: UtteranceTurn): FieldView | "which" | null {
+    const p = this.lastProposed, target = p ? this.ix.fields.get(p.key) : undefined;
+    if (!p || !target?.pending || target.key === open.key || last.userTurnSeq - p.turn > 2 || last.quality?.uncertain) return null;
+    if (this.ix.personOf(target)?.recordId !== this.ix.personOf(open)?.recordId || target.address.recordId !== open.address.recordId) return null;
+    const w = ` ${normalizeWords(said).join(" ")} `;
+    const names = (f: FieldView) => this.namesFor(f).some((x) => w.includes(` ${normalizeWords(x).join(" ")} `));
+    const toEarlier = names(target), toOpen = names(open);
+    if (toEarlier && toOpen) return "which";
+    if (toOpen) return null;
+    const cue = /\b(?:spelling|spelled|spell|misses|missing|miss|missed|wrong|incorrect|mistake|should be|i said|not right|left out|forgot|you wrote|you have it)\b/i.test(said);
+    return toEarlier || cue ? target : null;
   }
 
   private async actOnPostpone(step: Step, turns: readonly UtteranceTurn[], last: UtteranceTurn, turnId: string): Promise<boolean> {
@@ -1415,6 +1459,7 @@ export class ApplicationConversation {
     if (turns.at(-1)?.quality?.uncertain || f.confirmed !== null) this.alone.add(f.key);
     if (this.editing === f.key) this.editing = null;
     if (this.step.kind === "answer") this.notes.push("Noted as a candidate, not confirmed yet. It is read back together with the next answer.");
+    this.lastProposed = { key: f.key, turn: turns.at(-1)?.userTurnSeq ?? 0 };
     const now = this.ix.fields.get(f.key)!;
     return { ok: true, code: null, replayed: r.replayed, output: { ok: true, status: "pending, not confirmed", question: f.key, about: this.ix.personOf(now)?.label ?? null, candidate_id: r.candidateId, value: now.pending?.display, revision: this.revision, next: now.pending ? `Read it back: "${this.readBackOf(now, now.pending.display).sentence}"` : "Follow the new context." } };
   }
