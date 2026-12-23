@@ -1414,3 +1414,9 @@ Third manual call: the phone number was refused three times (two groups of five 
 
 Free tests: unit (1,885), integration (106) and `test:bounded` passed; typecheck, lint, `mastra build` passed. e2e: passed in one of two reruns; the other failed one accessibility check (colour contrast of the transcript heading in the mobile demo view, measured mid fade-in), which this change does not touch. Live tests: none. Spend: $0.
 
+## 2026-12-23 — TASK-UX-004 Correcting the answer just given — on `feature/correct-pending`
+
+Session vs_9d520db8: the first name was proposed (revision 7) and waited to be read back with the middle and last names (grouped confirmation: no read-back after each part). While the middle name was asked, "No, the spelling misses the starting S. It is S-H-W-E-T-A." was proposed as the middle name (revision 8): `correct_answer` only takes confirmed answers, so the reply went to the open question, and the clearly spelled name passed its check. Nothing was confirmed by voice; both names were fixed on screen in the next call. Fixed as in DECISIONS.md; tests/voice/correct-pending.test.ts replays the call's words in both context modes and fails without the fix.
+
+Free tests: `npm run test:all` (1,891 unit, 106 PostgreSQL integration, e2e walkthroughs) and `npm run test:bounded` passed; typecheck, lint, `mastra build` passed. Live tests: none. Spend: $0.
+
