@@ -48,7 +48,9 @@ Do it once with each configuration, then compare with `npm run demo:calls`.
 - [ ] **Address:** say a whole address. Then change the ZIP code ("Change the ZIP code to 43005").
 - [ ] **Correction:** later, change an earlier answer ("I need to change my date of birth to ..."). The old value stays until you confirm the new one.
 - [ ] **Unclear speech:** mumble or cough. The first time it only asks you to say it again; then it repeats the question; after three unclear tries it points to the screen.
-- [ ] **Interrupting:** talk while the assistant speaks. It stops and listens.
+- [ ] **Interrupting:** start talking while the assistant asks a question. It goes quiet within about half a second and listens; your first words are kept. A cough or a click does not stop it.
+- [ ] **Dates:** say a date of birth as "12 July 1997", or in pieces ("August" ... "2027" ... "twelve"). Only a missing part is asked for, then the date is read back once.
+- [ ] **Employer address:** say "Neal Street, Ohio" without the number. It asks for the house number on Neal Street, then the city; nothing is guessed.
 - [ ] **On screen:** type an answer into the form during the call. The conversation moves on and does not ask it again.
 - [ ] **Pause and end:** pause, resume, then end the call. The page shows that the call is over.
 - [ ] **Review:** the review page shows the confirmed answers and what is still open.

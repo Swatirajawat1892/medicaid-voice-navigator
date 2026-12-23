@@ -367,10 +367,15 @@ export class VoiceSessionController {
   }
 
   /** The user holds the talk button: they want to speak now. */
-  interruptNow(): void {
-    if (!this.closed && (this.playing || this.responseActive)) this.stopAssistant("push_to_talk");
+  /**
+   * "barge_in": the page's speech filter decided that the user talks over the assistant. The page has
+   * already muted it; this stops the reply at the provider too, so that the interrupted read-back or
+   * question is recorded as not delivered (no yes can confirm it).
+   */
+  interruptNow(source: "push_to_talk" | "barge_in" = "push_to_talk"): void {
+    if (!this.closed && (this.playing || this.responseActive)) this.stopAssistant(source);
   }
-  private stopAssistant(source: "application_changed" | "push_to_talk" | "repeat_requested") {
+  private stopAssistant(source: "application_changed" | "push_to_talk" | "repeat_requested" | "barge_in") {
     if (!this.playing && !this.responseActive) return;
     if (this.responseActive) this.deps.send({ type: "response.cancel" });
     this.deps.send({ type: "output_audio_buffer.clear" });

@@ -1399,3 +1399,12 @@ The owner's call (gpt-realtime-2.1-mini, minimal, bounded; 7.9 min, about $0.13)
 
 Free tests: `npm run test:all` (1,866 unit, 106 PostgreSQL integration, e2e walkthroughs) and `npm run test:bounded` passed; typecheck, lint and `mastra build` passed. Live tests: none. Estimated API spend: $0. Needs a live check: the owner's manual retest.
 
+## 2026-12-23 — TASK-UX-002 Fixes from the second manual call — on `feature/demo-call-ux-2`
+
+Read from the call's local transcript and its traces (13.5 min, gpt-realtime-2.1-mini, minimal, bounded, about $0.23):
+- Interruption: the page's filter held speech over the assistant until 380 ms were clearly voiced, then turned the assistant back to full volume and waited for the provider to detect the replayed audio. 32 possible speech starts, 6 passed while the assistant spoke; held sounds up to 1.4 s never passed. Now the page silences the assistant at once and the server cancels the reply (threshold 280 ms).
+- Latency (median 1.05 s to 1.53 s): not the changes of TASK-UX-001. Server planning about 25 ms in both calls. Transcription after speech stop: median 400 ms to 530 ms, and about one turn in five took 1.0 to 1.6 s (provider). Same kind of turn: simple replies 1.00 s to 1.19 s; replies after a tool call 2.04 s to 1.92 s. The pause wait was used on 2 turns (email).
+- Dates, address, email, natural answers: see DECISIONS.md.
+
+Free tests: `npm run test:all` (1,877 unit, 106 PostgreSQL integration, e2e walkthroughs) and `npm run test:bounded` passed; typecheck, lint and `mastra build` passed. One run of the unit suite failed once in tests/observability/integration.test.ts because a random metric ID happened to contain a test value ("43004"); it passed five reruns and the next full run. Live tests: none. Estimated API spend: $0. Needs a live check: the owner's manual retest.
+

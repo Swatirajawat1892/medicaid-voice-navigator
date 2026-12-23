@@ -194,6 +194,15 @@ describe("the page's microphone filter", () => {
       expect(g.events.map((e) => e.kind)).toContain("sound_held");
     }
   });
+  it("a long cough is still held; a short phrase over the assistant now passes (manual call of 2026-12-22)", () => {
+    const coughing = speaking();
+    expect(level(run(coughing, cough(800), room(1300)))).toBe(0);
+    expect(coughing.open).toBe(false);
+    const talking = speaking();
+    run(talking, voice(350), room(100));
+    expect(talking.open).toBe(true);
+    expect(talking.events).toContainEqual(expect.objectContaining({ kind: "speech_passed", reason: "sustained_speech" }));
+  });
   it("two short words right after each other, such as \"no, no\", do pass", () => {
     const g = speaking();
     run(g, voice(250), room(200), voice(250));
@@ -206,7 +215,8 @@ describe("the page's microphone filter", () => {
     // Nothing of the 1500 ms is missing, although the first part was held back.
     const loud = out.filter((v) => Math.abs(v) > 0.02).length / RATE * 1000;
     expect(loud).toBeGreaterThan(1150);
-    expect(level(out.subarray(0, RATE * 0.3))).toBe(0);
+    // Held until it is clearly speech (VOICED_MS, 280 ms of voiced sound), then passed on from its beginning.
+    expect(level(out.subarray(0, RATE * 0.25))).toBe(0);
   });
   it("a short yes into the last words is passed on when the assistant has finished", () => {
     const g = speaking();

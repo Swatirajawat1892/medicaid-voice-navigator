@@ -13,7 +13,9 @@ const WINDOW_MS = 30;
 const KEEP_MS = 5000;
 /** Counted back from now: how much clearly voiced sound opens the gate. */
 const LOOK_BACK_MS = 1200;
-const VOICED_MS = 380;
+// 280 ms (was 380): in the manual call of 2026-12-22 speech over the assistant was held up to 1.4 s and
+// often never passed. Coughs, keys and doors are kept out by the voicing test, not by this length.
+const VOICED_MS = 280;
 /** Sent before the first voiced sound, so that no beginning is cut off. */
 const LEAD_MS = 350;
 /** Speech that begins this close to the end of the assistant's audio falls into "Is that right?" and is passed on afterwards. */

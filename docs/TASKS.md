@@ -210,5 +210,14 @@ Owner split the former TASK-003; the voice runtime is frozen for this task.
 - [x] Local transcript per demo call (`VOICE_TRANSCRIPTS_DIR`, demo launcher only).
 - [ ] **Owner: manual retest (docs/DEMO.md checklist).**
 
+## TASK-UX-002 — Fixes from the second manual call (P0) — implemented 2026-12-23 on `feature/demo-call-ux-2`
+- [x] Barge-in silences the assistant at once and cancels the reply; filter threshold 280 ms.
+- [x] Dates: day before month; pieces over several turns; the missing part asked for exactly.
+- [x] Address: a street is never a city; the house number completes a named street.
+- [x] Email with "@" and halves; phone keeps partial digits.
+- [x] "U.S. citizen", "None", amount to a "before taxes" question; no "For <name>:" for the only person.
+- [ ] Open: record clearly settled choices, dates and counts without the model's tool reply (latency).
+- [ ] **Owner: manual retest.**
+
 ## Post-demo
 Full form mapping and appendix coverage, approved EMR sandbox credentials and exact tool schemas, approved model hosting and BAAs, threat model, retention/accessibility and load testing, production deployment. Never treat demo as production-ready.

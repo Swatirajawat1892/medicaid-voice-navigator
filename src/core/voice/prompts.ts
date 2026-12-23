@@ -42,7 +42,10 @@ function entryLabel(ix: ViewIndex, f: FieldView): { own: string | null; others: 
 
 /** Whose answer this is and which entry it belongs to, as far as it has a name. */
 export function ownerOf(ix: ViewIndex, f: FieldView): { who: string | null; others: string[] } {
-  const p = f.aboutSpeaker ? null : ix.personOf(f);
+  // The speaker, and nobody else listed: "For Priya:" in front of each question says nothing new to Priya.
+  const owner = ix.personOf(f);
+  const alone = owner !== null && owner !== undefined && owner.isPrimary && ix.view.speakerIsPrimary && ix.people.length === 1;
+  const p = f.aboutSpeaker || alone ? null : owner;
   const entry = entryLabel(ix, f);
   const parts = [p && p.name !== null ? p.label : null, entry.own].filter((x): x is string => x !== null);
   const people = ix.people.filter((x) => x.name !== null && x.recordId !== p?.recordId).map((x) => x.label);

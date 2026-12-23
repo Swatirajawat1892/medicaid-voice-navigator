@@ -486,7 +486,8 @@ describe("money", () => {
     app.onScreen({ type: "add_record", groupId: "employment", parentId: ids.daniel });
     const job = app.view().sections.flatMap((s) => s.groups).find((g) => g.groupId === "employment")!.records.at(-1)!.recordId;
     const t = await at(await talk(app), key(job, "employment.gross_pay"));
-    t.speaks({ text: "How much does Daniel earn per pay period, before taxes?" });
+    // The question was cut off before "before taxes": the amount alone is not gross pay yet.
+    t.speaks({ text: "How much does Daniel earn per pay", outcome: "interrupted" });
     await t.says("$1,200.");
     expect(await t.calls("propose_answer", { value: "1200" })).toMatchObject({ code: "BASIS_MISSING" });
     expect(app.answer("employment.gross_pay", job).status).not.toBe("proposed");

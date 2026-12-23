@@ -33,6 +33,8 @@ export class PartsCollector {
   readonly failures = new Map<string, number>();
   /** The newest user turn that was already looked at. */
   readUpTo = -1;
+  /** Address only: a street named without its house number ("Neal Street"), kept until the number comes. */
+  street: string | null = null;
 
   constructor(readonly defs: readonly PartDef[], seed: Record<string, string | null> = {}) {
     for (const [k, value] of Object.entries(seed)) if (value !== null && value !== "") this.parts.set(k, { value, turn: 0 });

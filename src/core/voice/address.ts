@@ -28,6 +28,8 @@ const title = (s: string) => s.replace(/(^|[\s'-])(\p{Ll})/gu, (_, a: string, b:
 const INSIDE = new Set("of or the and in on a de la".split(" "));
 /** Kinds of answers that are no part of an address, whichever was asked for. */
 const NO_PART: ReadonlySet<AnswerKind> = new Set<AnswerKind>(["amount", "frequency", "date", "phone", "email", "duration", "verdict"]);
+/** "Neal" in "Neal Street": the name of a street, never a city. */
+export const partOfStreet = (said: string, name: string): boolean => new RegExp(`\\b${name.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+(?:${TYPES})\\b`, "i").test(said);
 export const NAMES_A_PART = /\b(?:address|street|road|city|town|state|zip|zipcode|county|apartment|apt|unit|suite|house)\b/i;
 /** "Change it to Dublin": the part that was asked for. */
 const CHANGE_IT_TO = /\b(?:change|correct|fix|update) (?:it|that|this) to\b/i;
@@ -178,6 +180,25 @@ export function readAddress(said: string, asking: string | null): Reading {
     r.line1 = { value: `${number} ${street}` };
     take(run.a, end);
     break;
+  }
+
+  // "Neal Street" without a house number: a street, never a city. Reported apart (not a part of its own), so that
+  // the number said next can complete it. "101" alone, when the street address was asked for: its house number.
+  if (!r.line1) {
+    for (let k = 1; k < w.length; k++) {
+      if (used.has(k) || !typeRe.test(w[k]!)) continue;
+      let a = k;
+      while (a > 0 && a > k - 3 && !used.has(a - 1) && !isNumberWord(w[a - 1]!) && !AROUND.has(w[a - 1]!) && !words[a - 1]!.stop) a--;
+      if (a === k) continue;
+      r.street = { value: title(words.slice(a, k + 1).map((x) => x.raw).join(" ")) };
+      take(a, k + 1);
+      break;
+    }
+    const free = runs.filter((x) => !used.has(x.a));
+    if (asking === "line1" && free.length === 1 && w.every((x, i) => (i >= free[0]!.a && i < free[0]!.b) || used.has(i) || AROUND.has(x))) {
+      r.house = { value: houseNumber(w.slice(free[0]!.a, free[0]!.b)) };
+      take(free[0]!.a, free[0]!.b);
+    }
   }
 
   // State: a full name, or its two capital letters in front of a number or at the end.
