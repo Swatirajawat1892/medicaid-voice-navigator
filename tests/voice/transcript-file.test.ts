@@ -21,6 +21,7 @@ describe("demo transcript file", () => {
     t.event({ kind: "grounding", code: "GROUNDED", fieldId: "applicant.phone" });
     t.event({ kind: "confirmation", code: "AFFIRMED", reason: "answer_itself", fieldId: "applicant.is_homeless" });
     t.event({ kind: "speech_started" });
+    t.refusedCall("propose_answer", '{"value":"+916145550123"}', "NOT_WHAT_WAS_SAID");
     const [file] = readdirSync(dir);
     const text = readFileSync(path.join(dir, file!), "utf8");
     expect(text).toMatch(/^SYNTHETIC DEMO CALL/);
@@ -30,6 +31,7 @@ describe("demo transcript file", () => {
     expect(text).toContain("waiting for the rest of the answer (phone)");
     expect(text).toContain("answer not taken: NOT_WHAT_WAS_SAID (applicant.phone)");
     expect(text).toContain("confirmed from the answer itself (applicant.is_homeless)");
+    expect(text).toContain(`model's propose_answer was: {"value":"+916145550123"} (NOT_WHAT_WAS_SAID)`);
     expect(text).not.toContain("GROUNDED");
     expect(text).not.toContain("speech_started");
     expect(statSync(path.join(dir, file!)).mode & 0o077).toBe(0);

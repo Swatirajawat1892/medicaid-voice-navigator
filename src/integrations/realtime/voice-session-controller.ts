@@ -1037,6 +1037,7 @@ export class VoiceSessionController {
       });
       answered(this.sendOutput(callId, r.output));
       this.record({ kind: "tool_executed", responseId: response.id, toolCallId: callId, ...r.entry });
+      if (r.entry.status === "rejected") this.deps.transcript?.refusedCall(call.name, call.arguments, r.entry.code);
       if (r.applied) anyApplied = true;
     }
 

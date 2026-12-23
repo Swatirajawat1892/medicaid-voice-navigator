@@ -420,11 +420,16 @@ function groundPhone(i: GroundingInput): Grounding {
       if (!d) break;
       digits = d + digits;
     }
-    if (digits.length > 10) return no("PART_MISSING", "That was more than ten digits. Ask for the whole number again.", { question: "I heard more than ten digits. Could you say the whole number again, please?" });
+    if (digits.length > 10) return no("PART_MISSING", "That was more than ten digits. Ask for the whole number again.", { question: "I heard more than ten digits. The form takes a ten-digit number, without a country code. Could you say it again, please?" });
     if (digits.length >= 3) return no("PART_MISSING", "Ask only for the rest of the number.", { question: `I have ${digits.match(/.{1,3}/g)!.join(" ")}. What are the last ${10 - digits.length === 1 ? "digit" : `${10 - digits.length} digits`}?` });
     return no("PART_MISSING", "The number needs ten digits. Ask for the whole number, digit by digit.");
   }
-  return heard === want ? yes(want) : no("NOT_WHAT_WAS_SAID", "Ask for the whole number again, digit by digit.");
+  if (heard === want) return yes(want);
+  // Manual call of 2026-12-23: a number said as two groups of five was heard right, and the model sent it with a
+  // country or trunk prefix the user never said ("+91", "0"). The form takes ten digits: what was heard is kept, the prefix is not.
+  const prefix = want.length > heard.length && want.endsWith(heard) ? want.slice(0, -heard.length) : null;
+  if (prefix !== null && prefix.length <= 3 && !readPhoneDigits(text(i.turns)).endsWith(want)) return yes(heard);
+  return no("NOT_WHAT_WAS_SAID", "Ask for the whole number again, digit by digit.");
 }
 
 function groundEmail(i: GroundingInput): Grounding {

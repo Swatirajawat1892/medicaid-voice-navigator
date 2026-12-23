@@ -1408,3 +1408,9 @@ Read from the call's local transcript and its traces (13.5 min, gpt-realtime-2.1
 
 Free tests: `npm run test:all` (1,877 unit, 106 PostgreSQL integration, e2e walkthroughs) and `npm run test:bounded` passed; typecheck, lint and `mastra build` passed. One run of the unit suite failed once in tests/observability/integration.test.ts because a random metric ID happened to contain a test value ("43004"); it passed five reruns and the next full run. Live tests: none. Estimated API spend: $0. Needs a live check: the owner's manual retest.
 
+## 2026-12-23 — TASK-UX-003 Phone numbers with a prefix — on `feature/phone-capture`
+
+Third manual call: the phone number was refused three times (two groups of five with a pause; the same in words; then in one piece). The transcripts read the same ten digits each time, so the model's value differed; replaying the grounding shows that only extra prefix digits ("+91", "0") give this refusal. The pause itself worked: transcribing the first group took 3.8 s at the provider, and both groups went into one reply. Fixed as in DECISIONS.md; the local transcript now shows the model's refused value. Test numbers are fictional.
+
+Free tests: unit (1,885), integration (106) and `test:bounded` passed; typecheck, lint, `mastra build` passed. e2e: passed in one of two reruns; the other failed one accessibility check (colour contrast of the transcript heading in the mobile demo view, measured mid fade-in), which this change does not touch. Live tests: none. Spend: $0.
+
